@@ -4,11 +4,9 @@
 
 # Daedalus
 
-Daedalus is my self-hosted AI assistant I build and maintain for myself and my
-wife. I'm Brandon Tuttle, an independent developer, and our two-person
-household guides the design of this personal project. It is also used as an
-educational medium for me as LLMs, agents and technology progress. This started
-as a Gradio app in early 2024 and has progressed into what you see today.
+I'm Brandon Tuttle, an independent developer. I started Daedalus as a Gradio
+app in early 2024. I build it for my wife and me, and I use it to learn how
+LLMs and agents work.
 
 It combines a Next.js chat application, a Rust agent runtime built with Rig,
 Tokio, and Axum, and a Python tool service. Chat history and streaming work with

@@ -1,9 +1,7 @@
 # Operating Daedalus
 
-Use this page to configure accounts, protect stored data, deploy to Kubernetes,
-and diagnose a running installation. For your first text-chat installation,
-follow the [README local setup](../README.md#local-setup). The
-[architecture guide](architecture.md) explains how to add capabilities.
+For a first text-chat installation, follow the [local setup](../README.md#local-setup).
+To add a tool or another service, see the [architecture guide](architecture.md).
 
 Prerequisites for Kubernetes deployment: a working cluster and `kubectl`
 context, Helm 3, Git, Make, Bash, Docker Compose with BuildKit/buildx and registry

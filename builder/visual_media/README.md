@@ -1,8 +1,8 @@
 # Visual Media Function
 
-This builder package registers a single unified `visual_media` tool for Daedalus
-that handles **image generation**, **image editing**, and **image/video
-analysis** (VLM) through one entry point with an `operation` parameter.
+The Python tool service registers `visual_media`. The full workflow exposes it
+as `visual_media_tool`. Set `operation` to generate an image, edit one, or ask
+a question about an image or video.
 
 ## What It Does
 

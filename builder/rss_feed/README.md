@@ -1,9 +1,9 @@
 # RSS Feed Function
 
-This package registers a single feed search function that fetches RSS entries,
-reranks them against a user query, fetches the best match through a public-IP
-validated transport, converts a local response file with MarkItDown, and returns
-a JSON result containing article markdown and source metadata.
+The Python feed tool ranks entries against a query. Discovery returns matching
+entries and their source metadata. Article mode fetches the best match after
+validating the destination IP, then gives MarkItDown a local file and returns
+the article Markdown in JSON.
 
 ## What It Does
 

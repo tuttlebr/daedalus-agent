@@ -1,9 +1,9 @@
 # Apple HIG adaptation for the Daedalus PWA
 
-Daedalus remains a Next.js progressive web app. This implementation adapts
-Apple's interaction and visual guidance for touch on iPhone, resizable iPad
-windows, and pointer/keyboard use on Mac and other desktop browsers. It does
-not use SwiftUI, distribute SF Symbols, or claim native Liquid Glass rendering.
+Daedalus adapts Apple’s interaction and visual guidance for a Next.js progressive
+web app. It supports touch on iPhone, resizable iPad windows, and a pointer and
+keyboard on desktop browsers. The glass effects render in the browser, and the
+interface uses Tabler icons.
 
 ## Design decisions
 

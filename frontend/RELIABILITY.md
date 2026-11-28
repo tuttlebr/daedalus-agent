@@ -1,8 +1,5 @@
 # Request, job and browser-state recovery
 
-These contracts define authentication, concurrent state updates, cancellation,
-and recovery across the frontend, workers, and Redis.
-
 - Enabled accounts come from a cached process snapshot of authentication configuration. Restart every frontend and WebSocket process after changing the configured account list. A removed account cannot use a persisted API session to extend its TTL; the next session read deletes it and clears the cookie. WebSocket handshakes and periodic session revalidation apply the same eligibility check. Session checks do no bcrypt work and do not initialize historical Redis user records. Existing session TTL/rotation rules still apply.
 - Charter settings, scheduled actions, cancellations, and proposal feedback use compare-and-set writes against the current Redis snapshot. Worker commits also verify the active lease and configuration. The charter reads only its own plain-string namespace; retired autonomous feeds, goals, and RedisJSON queues are not supported. Concurrent acknowledged changes are retained, and sustained conflicts return an error instead of overwriting newer state.
 - Image history also updates atomically. Image jobs and direct history submissions share the same history writer; deleting history removes owned assets only when the committed history no longer references them. Autonomous queue admission checks the 100-item limit atomically for both individual and batch submissions.
