@@ -40,15 +40,10 @@ a server-issued revision; see [RELIABILITY.md](RELIABILITY.md).
 
 ## Runtime Model
 
-The production frontend image serves three roles:
-
-1. The frontend deployment runs the Next.js standalone server on port `3000`
-   and the WebSocket sidecar on port `3001` through
-   `scripts/start-runtime.js`.
-2. The separate frontend stream-worker deployment runs `stream-worker.js` from
-   the same image.
-3. nginx proxies `/` and `/api/*` to Next.js and `/ws` to the WebSocket
-   sidecar.
+The frontend deployment uses `scripts/start-runtime.js` to run Next.js on port
+`3000` and the WebSocket server on port `3001`. A separate deployment runs
+`stream-worker.js` from the same image. The nginx proxy sends `/` and `/api/*`
+to Next.js and `/ws` to the WebSocket server.
 
 The normal chat path is:
 

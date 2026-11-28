@@ -1,12 +1,11 @@
 # Tool execution contracts
 
-Daedalus exposes 16 native tools plus explicitly configured MCP capabilities.
-Every retained tool has a distinct execution or retrieval purpose. Shared
-execution guidance lives in `builder/runtime/resources/tool-policy.json`; both
-preparation modes use it in the Rust loop. Python and Rust also share the clock
-description from that file.
+The full workflow lists 17 tools under `functions`, alongside the configured
+MCP groups. The minimal chat workflow lists only the clock. Both preparation
+modes use `builder/runtime/resources/tool-policy.json` for shared execution
+rules. Python and Rust also read the clock description from that file.
 
-## Retained native capabilities
+## Configured tools
 
 | Tool                         | Purpose and selection boundary                                       | Required evidence or inputs                                                                                               |
 | ---------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -24,6 +23,7 @@ description from that file.
 | `webscrape_tool`             | Fetch source content from one known public URL                       | URL; read the page before treating its content as evidence                                                                |
 | `nws_weather_tool`           | Observe official US forecasts and active alerts                      | Coordinates and bounded days; unavailable data is not an all-clear                                                        |
 | `llm_sandbox_tool`           | Run bounded isolated commands and manage/publish files               | Explicit operation; execute takes argv or command; write requires path and content; read/publish require path             |
+| `sandbox_exploration_tool`   | Run offline experiments and recover accepted files across sessions   | The Agent signs a grant for the user and conversation. Artifact reads need a run with an accepted output snapshot.        |
 | `nvidia_docs_tool`           | Search the official documentation supported by its configured routes | Documentation query and supported product; no implicit access to local hosts or GPUs                                      |
 | `source_verifier_tool`       | Plan sources, check a public claim against a URL, or audit citations | Plan: research question; verify: claim and source_url; audit: answer_markdown; these operations have separate arguments   |
 

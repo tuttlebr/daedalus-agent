@@ -1,8 +1,8 @@
 # Long-running agent workflows
 
-Use this guide to diagnose slow runs and understand concurrency, context and
-recovery limits. See [runtime logs](operations.md#runtime-logs) for event fields
-and [runtime compatibility](rust-migration.md) for controlled benchmarks.
+For a slow run, check when the model first returned output and which tool
+calls overlapped. See [runtime logs](operations.md#runtime-logs) for event
+fields and [runtime compatibility](rust-migration.md) for controlled benchmarks.
 
 ## Scheduling and output
 

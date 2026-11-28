@@ -7,9 +7,10 @@ contracts when changing either side of this boundary.
 ## Current ownership
 
 The full backend runs the Rust agent with a loopback-only Python tool service.
-The deployable configuration is `backend/tool-calling-config.yaml`, selected by
-`deploy.sh` and Compose. `backend/local-chat-config.yaml` is a small development
-profile and cannot establish production feature coverage.
+Deployment defaults to `backend/tool-calling-config.yaml`. Compose reads
+`BACKEND_CONFIG_FILE` and uses that same full workflow when the variable is
+unset. For local development, `.env.example` selects
+`backend/local-chat-config.yaml`, which exercises one model and the clock.
 
 | Area                                                                                                                     | Current owner                | Release evidence required                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------- |

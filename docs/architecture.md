@@ -1,9 +1,8 @@
 # Architecture and adaptation
 
-Use this page to follow a chat request and find the code or configuration to
-change. Prerequisite: a working [local chat setup](../README.md#local-setup).
-For source changes, use the toolchains and checks in
-[CONTRIBUTING.md](../CONTRIBUTING.md#development-and-checks).
+You can trace a chat request with the [local chat setup](../README.md#local-setup).
+For the toolchains and tests needed to change it, see
+[development and checks](../CONTRIBUTING.md#development-and-checks).
 
 ## Request path
 
@@ -126,23 +125,27 @@ indicator or clear it when another run completes.
 
 ## Cooperating repositories
 
-The full stack separates four owners. The minimal local setup can use a model
-provider directly and does not require all four services.
+The minimal chat setup calls a provider directly. A full installation can
+connect the Agent to the other five Daedalus repositories.
 
-| Owner               | Responsibilities                                                                        | Agent boundary                                                            |
-| ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Daedalus Agent      | Authentication, queue, agent loop, tool authorization, user scope, result publication   | Calls the configured model endpoint and service APIs                      |
-| Daedalus Switchyard | Automatic classification, explicit aliases, provider transport and model streaming      | Model requests and continuations only                                     |
-| Daedalus Sandbox    | Bubblewrap execution/offline checks; separate exploration v2 jobs and durable artifacts | Direct authenticated execution calls; agent publishes collected artifacts |
-| Daedalus Context    | Curated ingestion, Milvus, embedding/reranking and infrastructure MCP services          | Direct retrieval, ingestion and MCP calls                                 |
+| Owner               | Responsibilities                                                                        | Agent boundary                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Daedalus Agent      | Authentication, queue, agent loop, tool authorization, user scope, result publication   | Calls the configured model endpoint and service APIs                            |
+| Daedalus Switchyard | Automatic classification, explicit aliases, provider transport and model streaming      | Model requests and continuations only                                           |
+| Daedalus Sandbox    | Bubblewrap execution/offline checks; separate exploration v2 jobs and durable artifacts | Direct authenticated execution calls; agent publishes collected artifacts       |
+| Daedalus Context    | Curated ingestion, Milvus, embedding/reranking and infrastructure MCP services          | Direct retrieval, ingestion and MCP calls                                       |
+| Daedalus Hindsight  | Durable memory API, database and adapted upstream images                                | The Agent derives a bank from the authenticated user and calls the API directly |
+| Daedalus Dynamo     | Local inference gateway, model recipes and serving workers                              | A Switchyard target can use the shared gateway or a model's frontend Service    |
 
-Hindsight is an externally owned memory service integrated by context operations;
-its implementation is not part of Daedalus Context. Agent-private document uploads
-retain the agent's authenticated user scope and lifecycle even when they share
-context's ingestion, embedding and storage services. Interactive preparation shares one deadline across
-the session brief, page reads and raw recall. Completed evidence from the authenticated user
-reaches the next model call when a sibling read times out. Past-lookups start raw recall
-alongside page search. Other queries recall only when the pages supply no usable evidence.
+Context can deploy the sibling Hindsight checkout. It also supplies ingestion,
+embedding and storage services for private uploads. The Agent controls which
+user can access an upload and when it is removed.
+
+Interactive preparation shares one deadline across the session brief, page
+reads and raw recall. Completed evidence from the authenticated user reaches
+the next model call even if another read times out. For questions about past
+events, raw recall starts alongside page search. Other queries start recall
+only if the pages supply no usable evidence.
 
 A curated search resolves a domain to a collection alias, embeds the query with
 the query role, searches Milvus, optionally reranks, and returns passages and

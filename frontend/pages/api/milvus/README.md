@@ -3,8 +3,8 @@
 ## Current Contract
 
 `GET /api/milvus/collections` is the session-protected browser endpoint for
-collection metadata. It no longer invents a fixed collection name or returns a
-fallback list.
+collection metadata. It reports the collections the backend found for the
+authenticated user. A backend failure returns an error.
 
 The request path is:
 
