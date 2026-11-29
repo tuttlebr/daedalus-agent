@@ -1,7 +1,7 @@
 # Tool execution contracts
 
-The full workflow lists 17 tools under `functions`, alongside the configured
-MCP groups. The minimal chat workflow lists only the clock. Both preparation
+The full workflow lists its local tools under `functions` and its MCP
+servers under `function_groups`. The minimal chat workflow lists only the clock. Both preparation
 modes use `builder/runtime/resources/tool-policy.json` for shared execution
 rules. Python and Rust also read the clock description from that file.
 
@@ -199,8 +199,7 @@ so they can check compatibility independently of the current implementation.
   service is connected. Credentials come from an environment variable and are
   not included in the saved configuration.
 
-All candidate correctness assertions must pass; faster failures cannot offset
-incorrect tools or answers. Report latency separately for all attempts and pairs
-where both arms succeed. A passing finite workload does not prove arbitrary
-natural-language correctness. Production rollout also needs actual calls and
-semantic output checks against the mounted configuration and deployed digest.
+Require every candidate correctness assertion to pass. Report latency for all
+attempts and separately for pairs where both versions succeed. At rollout,
+exercise the deployed image digest with the mounted configuration and check
+the tool calls and answers on representative requests.

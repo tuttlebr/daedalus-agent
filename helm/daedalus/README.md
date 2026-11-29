@@ -385,9 +385,9 @@ routes and the handlers. See [compatibility API](../../docs/compatibility-api.md
   scraping and therefore retains broad public 80/443 egress when the standard
   NetworkPolicy fallback or Cilium webscrape policy is enabled. In that mode,
   external object-store rules are additive and don't provide strict backend
-  endpoint isolation. Use an in-cluster object store, disable broad webscrape
-  egress with Cilium, or move object reads to a separately credentialed fetcher
-  before claiming end-to-end endpoint isolation.
+  endpoint isolation. To restrict object-store access end to end, use an
+  in-cluster object store, disable broad webscrape egress with Cilium, or move
+  object reads to a fetcher with its own credentials.
 - Use `backend.networkPolicy.extraIngressNamespaces` and
   `backend.networkPolicy.extraEgressNamespaces` to open specific namespaces
   and ports. When Cilium is enabled, the broad Kubernetes HTTPS egress fallback

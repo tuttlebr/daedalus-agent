@@ -91,7 +91,7 @@ Important fields:
 | `caption_*`                                                            | VLM endpoint and credentials for image captioning                                         |
 | `worker_pool_size`                                                     | NvIngestClient worker pool size                                                           |
 | `batch_concurrency` / `max_documents_per_batch`                        | Concurrency limits for batch ingestion                                                    |
-| `ingest_max_retries` / `ingest_retry_delay` / `ingest_timeout_seconds` | Robustness controls                                                                       |
+| `ingest_max_retries` / `ingest_retry_delay` / `ingest_timeout_seconds` | Retry count, retry delay and ingestion timeout                                            |
 | `embedder_name` / `content_field` / `vector_field`                     | Retrieval wiring for the `search` operation                                               |
 | `top_k` / `distance_cutoff` / `output_fields` / `search_params`        | Search defaults                                                                           |
 | `use_reranker` / `reranker_*`                                          | Optional reranking for search                                                             |
@@ -243,10 +243,10 @@ back to a legacy collection on its own. A migration that has been rolled back
 can't be restarted against the same audit log without a new operator review.
 
 Unit tests use a stateful Milvus double. Before production cutover, run the
-command against the deployed Milvus version and prove schema reconstruction,
-index completion, restart from an interrupted batch, application reads from
-the hashed collection, and deployment rollback from the retained legacy
-collection.
+command against the deployed Milvus version. Check the reconstructed schema
+and completed indexes, interrupt and resume a batch, read from the hashed
+collection through the application, then test rollback to the retained
+legacy collection.
 
 - Shared and user-scoped collections intentionally live in the same Milvus database:
   the default one. NV-Ingest's writer reads collection schemas there and cannot
@@ -264,7 +264,7 @@ collection.
 - Large `documentRefs` requests are processed in internal batches controlled by `max_documents_per_batch` and `batch_concurrency`.
 - The frontend can stream large documents to object storage before this tool runs, but actual ingestion success still depends on document format, size, NvIngest capacity, and cluster resources.
 - Uploaded object references and their objects default to a 7-day lifetime before cleanup.
-- A single document ingest is bounded by `ingest_timeout_seconds`; on timeout, any remaining batch items are marked as skipped so the user gets actionable feedback fast.
+- A single document ingest is bounded by `ingest_timeout_seconds`; on timeout, the tool reports the remaining batch items as skipped.
 
 ## Output
 

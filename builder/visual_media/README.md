@@ -4,12 +4,12 @@ The Python tool service registers `visual_media`. The full workflow exposes it
 as `visual_media_tool`. Set `operation` to generate an image, edit one, or ask
 a question about an image or video.
 
-## What It Does
+## Operations
 
-- `operation="generate"` — text-to-image via OpenAI `/v1/images/generations`
-- `operation="edit"` — image edit/augmentation via OpenAI `/v1/images/edits`
-- `operation="analyze"` — read-only image or video Q&A via an OpenAI-compatible
-  Vision Language Model
+- `operation="generate"` creates an image with OpenAI `/v1/images/generations`
+- `operation="edit"` edits an existing image with OpenAI `/v1/images/edits`
+- `operation="analyze"` answers questions about an image or video with an
+  OpenAI-compatible vision language model
 
 Generated images are persisted in Redis through the shared `nat_helpers`
 storage helper and returned as markdown refs like

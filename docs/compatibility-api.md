@@ -148,9 +148,9 @@ with client.messages.stream(model="daedalus", max_tokens=2048, messages=[
     print(stream.get_final_text())
 ```
 
-Tested clients are the official OpenAI and Anthropic SDKs at the versions
-pinned in `frontend/package.json` (`openai` 7.43.0, `@anthropic-ai/sdk` 1.3.0).
-Other applications are not claimed as supported until tested.
+The compatibility suite uses the official OpenAI and Anthropic SDKs pinned
+in `frontend/package.json` (`openai` 7.43.0, `@anthropic-ai/sdk` 1.3.0).
+Check the operations your application uses against the compatibility matrix.
 
 ## Compatibility matrix
 

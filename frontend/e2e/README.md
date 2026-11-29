@@ -71,8 +71,8 @@ the existing loopback model, Redis, S3, publisher and Milvus peers; no host publ
 address or route changes and no production network-check bypasses are used.
 The loopback fixture control
 uses the candidate backend port plus one; it is not an application endpoint.
-The default mock suite remains a
-separate check; passing it does not establish backend integration.
+Use the candidate suite for backend integration and the default mock suite
+for isolated browser behavior.
 
 ## Responses accumulation
 

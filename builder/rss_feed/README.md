@@ -14,8 +14,8 @@ the article Markdown in JSON.
   MarkItDown only a temporary local file
 - Truncates scraped content to fit a token budget
 
-The function is feed-specific. It does not search the open web by itself; use
-`perplexity_search` for web discovery or `webscrape` for a known URL.
+For sources outside the configured feeds, use `perplexity_search` for web
+discovery or `webscrape` for a known URL.
 
 ## Configuration
 
@@ -107,11 +107,8 @@ Failure results use the same JSON envelope with `success: false`:
 
 ## Relationship To Daedalus
 
-This tool is useful when you want a curated feed-specific research source
-inside an agent workflow. It complements the broader search and web-scraping
-tools rather than replacing them. Charter tasks may use relevant feeds as
-evidence for a household responsibility; discoveries are not published as a
-separate autonomous news feed.
+A charter task can use a feed article as evidence for a household
+responsibility. The worker does not publish a separate news feed.
 
 ## Requirements
 

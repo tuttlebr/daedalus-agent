@@ -1,8 +1,8 @@
 # Research output and evaluation
 
-Article research can use recoverable excerpts to reduce recurring tool-output
-payloads. Research mode is opt-in, defaults to disabled, and is not enabled in
-`backend/tool-calling-config.yaml`. It does not impose a total context-window
+Research mode sends excerpts and lets the agent fetch omitted passages as
+needed, reducing how much text it resends on later model calls. It defaults
+to disabled, including in `backend/tool-calling-config.yaml`. It does not impose a total context-window
 budget or make in-flight execution restartable.
 
 ## Output contract
@@ -25,8 +25,8 @@ the growing transcript; see [long-running workflows](long-running-workflows.md).
 
 For exact-output requests, [final-only presentation](tool-correctness.md#final-only-answers)
 withholds text accompanying tool calls and publishes the completed final model
-answer. Tool receipts and control events remain available. This does not rewrite
-an incorrect answer into an evaluator pass.
+answer. Tool receipts and control events remain available. The evaluator scores the
+final answer as returned.
 
 ## Configuration identity
 
@@ -39,8 +39,8 @@ identity as well as the effective workflow and workload.
 The [paired evaluator](../evaluation/tool-correctness/README.md) accepts
 allowlisted workflow overlays and checks routing identity. Keep the model,
 workload and routing fixed when comparing candidates. Missing provider identity,
-usage or cache-hit evidence remains unknown. Service readiness alone does not
-establish correct model generation, tool selection or result consumption.
+usage or cache-hit evidence remains unknown. Exercise the model and check
+which tool it selects and how it uses the result.
 
 ## Validation and promotion
 
@@ -72,5 +72,5 @@ stopped attempt, and use a fresh output directory for each candidate. Store
 manifests, logs, measurements and promotion decisions outside repository
 documentation. Report serialized input, model/tool rounds, latency and usage
 separately: a retrieval round can reduce recurring input while increasing
-latency. Small synthetic trials do not establish billing savings, tail latency,
-arbitrary research quality or complete real-world briefing coverage.
+latency. To assess cost, tail latency or briefing quality in production,
+measure those separately on representative workloads.
