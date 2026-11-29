@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 
 import nat_helpers.hindsight_memory_context as context
 import pytest
@@ -363,3 +364,34 @@ def test_clear_user_memory_caches_removes_bootstrap_and_all_user_sessions(monkey
     assert patterns[1][0].startswith("daedalus:memory:session-lock:v1:")
     assert deleted[0] == f"daedalus:memory:bootstrap:{bootstrap_cache_id}"
     assert len(deleted) == 3
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(
+        (
+            Path(__file__).resolve().parents[1]
+            / "runtime/tests/fixtures/memory-page-excerpts.json"
+        ).read_text()
+    ),
+    ids=lambda case: case["name"],
+)
+def test_ranked_page_excerpt_in_prepared_context(monkeypatch, case):
+    class Pages:
+        async def search_knowledge_pages(self, **_kwargs):
+            return [{"id": "sample"}]
+
+        async def get_knowledge_page(self, **_kwargs):
+            return {"name": "Sample", "body": case["body"]}
+
+    monkeypatch.setattr(context, "_MAX_PAGE_CHARS", case["limit"])
+    pages = run(
+        context._relevant_pages(
+            Pages(),
+            user_id="reader",
+            query=case["query"] or "summarize my history",
+            deadline=None,
+        )
+    )
+    expected = case.get("excerpt", case["body"][: case["limit"]])
+    assert pages == [{"name": "Sample", "body": expected}]

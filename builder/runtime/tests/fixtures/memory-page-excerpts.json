@@ -1,0 +1,72 @@
+[
+  {
+    "name": "scoped section with child exception",
+    "query": "What are the Málaga press checks?",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 135,
+    "excerpt": "# Machine notes\nOnly for the training line.\n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed."
+  },
+  {
+    "name": "several named sections retain source order",
+    "query": "Mixer and Málaga checks?",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 150,
+    "excerpt": "# Machine notes\nOnly for the training line.\n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19."
+  },
+  {
+    "name": "keep compact page whole",
+    "query": "Mixer",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 500
+  },
+  {
+    "name": "no shared subject",
+    "query": "Winter storage",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 92
+  },
+  {
+    "name": "explicit broad synthesis selects page prefix",
+    "query": "",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 135
+  },
+  {
+    "name": "matching section exceeds budget",
+    "query": "Packing station",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 100
+  },
+  {
+    "name": "overview matching every section",
+    "query": "Packing station, mixer and Málaga press",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n## Málaga press\nUse card 31.\n\n### Exceptions\nKeep the red cover closed.\n\n## Mixer\nUse card 19.",
+    "limit": 135
+  },
+  {
+    "name": "unstructured unicode page",
+    "query": "planta",
+    "body": "αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. αβ éíóú. ",
+    "limit": 23
+  },
+  {
+    "name": "page scope and topic qualifiers stay together",
+    "query": "Mixer",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Assembly\nA trainer must attend.\n\n### Shelves\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n### Mixer\nKeep the guard closed.",
+    "limit": 135,
+    "excerpt": "# Machine notes\nOnly for the training line.\n\n## Assembly\nA trainer must attend.\n\n### Mixer\nKeep the guard closed."
+  },
+  {
+    "name": "markers inside fenced block cannot create topics",
+    "query": "Mixer",
+    "body": "# Machine notes\nOnly for the training line.\n\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n~~~~text\n## Málaga press\nInspect the training pump.\n~~~\n## Mixer\n~~~~\n\n## Mixer\nUse card 19.",
+    "limit": 105,
+    "excerpt": "# Machine notes\nOnly for the training line.\n\n## Mixer\nUse card 19."
+  },
+  {
+    "name": "malformed hierarchy keeps prefix",
+    "query": "Mixer",
+    "body": "## Earlier\nIntro.\n\n# Later\n## Packing station\nRetired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. Retired from use. \n\n# Mixer\nOne.",
+    "limit": 65
+  }
+]

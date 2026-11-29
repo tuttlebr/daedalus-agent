@@ -1,4 +1,6 @@
 //! Identity-bound memory preparation with the existing Hindsight/Redis contracts.
+mod page_excerpt;
+
 use crate::{
     config::Config,
     output::{chars, clip},
@@ -332,6 +334,7 @@ impl Memory {
                 &[("q", &hint), ("limit", "2")],
             )
             .await?;
+        let heading_query = if SYNTHESIS.is_match(query) { "" } else { &hint };
         let ids: Vec<_> = response["results"]
             .as_array()
             .into_iter()
@@ -361,7 +364,7 @@ impl Memory {
                             .as_str()
                             .filter(|s| !s.is_empty())
                             .unwrap_or("Knowledge Page");
-                        *page = Some(json!({"name":clip(name,200), "body":clip(body,1800)}));
+                        *page = Some(json!({"name":clip(name,200), "body":page_excerpt::select(body, heading_query, 1800)}));
                     }
                 }),
         )

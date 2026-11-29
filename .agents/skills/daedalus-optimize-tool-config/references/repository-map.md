@@ -37,6 +37,10 @@ when aligning a tool; `builder/tests/test_tool_skill_alignment.py` checks severa
 cross-surface contracts. A source-planning result does not prove its tools are
 reachable, and a read-only label does not override the execution gate.
 
+The skill dispatcher points Hue API and behavior questions to `use-hue-api`.
+Test a worked example and a requested bridge read together. The example can use
+the shipped procedure. The device lookup needs a successful Hue read.
+
 Image generation and editing share `builder/nat_helpers/src/nat_helpers/image_brief.py`
 (`ImageOptions`) and `builder/nat_helpers/src/nat_helpers/openai_images.py`.
 Chat exposes them through `builder/visual_media/src/visual_media/visual_media_function.py`;
