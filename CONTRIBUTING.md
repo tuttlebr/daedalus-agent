@@ -37,10 +37,9 @@ uv pip install --python .venv/bin/python -e ".[test]"
 .venv/bin/python -m pytest -q
 ```
 
-This installs the lightweight test dependencies. Builder tests use stubs for
-external services; passing them does not prove that a tool loads and works in
-the runtime image. Runtime, registration, and provider changes also need a
-request against the backend image built from the pinned dependencies in
+Builder tests use lightweight dependencies and stub external services. For
+runtime, registration, or provider changes, also send a request to the
+backend image built from the pinned dependencies in
 [`builder/Dockerfile`](builder/Dockerfile). `make runtime` checks Rust, builds that
 image, and exercises it over HTTP with local scripted peers.
 

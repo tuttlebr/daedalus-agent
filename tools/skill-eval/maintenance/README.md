@@ -1,16 +1,14 @@
 # Maintenance-skill task evaluation
 
-This adapter evaluates `.agents/skills/daedalus-review-and-remediate` on one
-dimension: support verification and reporting claims with observed evidence.
-Tasks are small, source-linked reductions of confirmed repository defects. They
-do not measure comprehensive audits, deployment safety, or performance engineering.
+The evaluator checks whether `.agents/skills/daedalus-review-and-remediate`
+helps an agent reproduce a defect, test its fix and report what it ran. Each
+task isolates one documented repository defect. The score covers that workflow.
 
-The user explicitly approved hosted model inference through the existing Codex
-connection. Task execution and grading use disposable Docker containers with
+Hosted inference uses the existing Codex connection and requires explicit
+opt-in. Task execution and grading use disposable Docker containers with
 `--network=none`, read-only filesystems and workspace mounts, no host credentials,
 and no evaluator files. Only model inference needs network access. `make eval`
-continues to run the original completely offline scoreboard suite; it never
-silently spends model calls on this adapter.
+runs the offline scoreboard suite.
 
 The actor receives the same task, workspace, check interface, model configuration
 and step budget in both conditions. Installed runs additionally receive the
@@ -86,5 +84,5 @@ The existing CI discovery command includes these tests without credentials or
 model network access. Actual model runs remain an explicit operation. This adapter
 does not add the maintenance skill to the optimizer's automatic allowlist. Its
 shell/Git/deletion workflow requires human review of any exact skill diff plus a
-passing independent held-out evaluation. This work authorizes measurement only;
-the skill and standing instructions remain unchanged.
+passing independent held-out evaluation. Running the evaluator leaves the
+skill and standing instructions in place.

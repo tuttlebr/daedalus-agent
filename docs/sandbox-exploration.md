@@ -19,7 +19,7 @@ The bootstrap creates the exploration control plane and synchronizes the grant-s
 Secret into the `daedalus` namespace. Its bootstrap is specific to that
 installation; adapt its namespaces, storage and policy selectors for other sites.
 
-The Daedalus chart currently defaults to:
+The Daedalus chart defaults to:
 
 ```yaml
 exploration:
@@ -114,9 +114,9 @@ python3 builder/migration/exploration_http_check.py --image YOUR_BACKEND_IMAGE
 python3 builder/migration/exploration_http_check.py --image YOUR_BACKEND_IMAGE --preparation python
 ```
 
-These checks cover registration, grant scope, request validation and artifact
-integrity. They do not qualify host isolation. With the two repositories checked
-out side by side, see the sandbox's [API examples](../../daedalus-sandbox/docs/exploration-api.md),
+The image checks exercise registration, grant scope, request validation and
+artifact integrity. Qualify host isolation in the sandbox environment. With
+the two repositories checked out side by side, see the sandbox's [API examples](../../daedalus-sandbox/docs/exploration-api.md),
 [operations and backups](../../daedalus-sandbox/docs/exploration-operations.md),
 [security boundaries](../../daedalus-sandbox/SECURITY.md) and
 [live qualification record](../../daedalus-sandbox/docs/exploration-validation.md).

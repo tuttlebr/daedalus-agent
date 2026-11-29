@@ -38,7 +38,7 @@ Benchmark the full hybrid image in both modes with identical CPU/memory limits,
 synthetic model/service peers, and Redis. Comparing the same image isolates the
 Rust preparation/authorization paths from dependency or image-version changes.
 Use the retained production baseline for compatibility and rollback comparisons.
-A passing regression budget alone is not evidence of a speedup.
+Report measured timing deltas alongside the regression threshold.
 
 `builder/migration/benchmark.py` records all requests, errors, application timing,
 end-to-end latency, achieved throughput, readiness, CPU, resident memory, file

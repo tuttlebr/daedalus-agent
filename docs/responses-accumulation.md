@@ -51,11 +51,11 @@ Frontend tests cover Redis byte offsets, atomic replacements, stale polls,
 missed-correction repair, finalization and render batching.
 
 The [Responses browser suite](../frontend/e2e/README.md#responses-accumulation)
-runs the built runtime and gateway, real worker/Redis/WebSocket/Next stack, browser
-rendering and reload, and the official OpenAI JavaScript SDK against a synthetic
-provider. This does not certify a deployed image or a live OpenAI model. It covers
-the agent's text, refusal and function-tool workflow; it does not add UI renderers
-or execution support for every hosted tool, audio, image or custom output type.
+exercises the built runtime and gateway with the worker, Redis, WebSocket
+server, Next.js, and official OpenAI JavaScript SDK. A synthetic provider
+sends text, refusals and function calls. The browser renders the result and
+reloads it. Hosted tools, audio, images and custom output types fall outside
+that workflow. Test deployed images with their configured provider.
 
 The event boundaries follow the
 [OpenAI streaming guide](https://developers.openai.com/api/docs/guides/streaming-responses).

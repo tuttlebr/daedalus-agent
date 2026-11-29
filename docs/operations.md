@@ -203,10 +203,9 @@ generated `MILVUS_URI`, `MILVUS_DATABASE`, `DAEDALUS_RAG_READINESS_MODE` and
 `DAEDALUS_REQUIRED_COLLECTIONS` into those values; do not assume a generic env
 entry overrides them. Other generated service endpoints belong in the configured
 backend environment. Verify rendered settings and Secret references separately
-from source defaults, without printing credentials. A context provider probe
-from the backend pod proves reachability and protocol acceptance; also exercise
-the agent's retrieval tool and check source citations before claiming integration
-health.
+from source defaults, without printing credentials. Probe the Context provider from the backend pod to check connectivity and
+protocol support. Then run the Agent's retrieval tool and check that the
+returned passages cite the expected sources.
 
 | Generated Context setting       | Agent Helm destination when `retrieval.enabled` is true  |
 | ------------------------------- | -------------------------------------------------------- |
@@ -423,9 +422,8 @@ starts only disposable local services and covers real provider streaming,
 native tool invocation, incomplete responses, and steering across model and MCP
 waits. Use `--redis-image YOUR_REDIS_IMAGE` to also exercise exact approvals with
 a disposable Redis instance. `make runtime` builds and checks both runtime
-languages; `make helm` validates chart rendering. These checks do not measure
-live provider latency. Benchmark representative conversations before claiming
-an end-to-end speed improvement.
+languages. `make helm` validates chart rendering. To measure end-to-end latency,
+benchmark representative conversations against your provider.
 
 For model/context growth, tool scheduling, interruption semantics and repeatable
 measurement commands, see the [long-running workflow guide](long-running-workflows.md).
@@ -479,7 +477,6 @@ and `model_forward_responded` with an ID of the same form and an `origin` of
 For local Compose, use `docker compose logs --tail=100 backend stream-worker frontend`.
 When diagnosing a failed response, correlate the frontend job ID with the
 backend run ID and inspect the failure stage before changing model or retry
-settings. Completed output can survive a failed run; it is not evidence that
-all requested actions finished. See [tool contracts](tool-correctness.md) and
-[recovery limits](long-running-workflows.md) before retrying a task with external
-side effects.
+settings. A failed run can save partial output. Check the outcome of each
+external action before retrying it. See [tool contracts](tool-correctness.md) and
+[recovery limits](long-running-workflows.md).
