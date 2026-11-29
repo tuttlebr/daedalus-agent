@@ -147,6 +147,12 @@ the next model call even if another read times out. For questions about past
 events, raw recall starts alongside page search. Other queries start recall
 only if the pages supply no usable evidence.
 
+Each page has a 1,800-character allowance. On a longer Markdown page, the
+Agent looks for topic headings that share words with the question. It keeps the
+page introduction and whole matching sections, including their nested
+exceptions, when they fit. Broad history summaries, ambiguous outlines and
+pages without a fitting match use the beginning of the ranked page.
+
 A curated search resolves a domain to a collection alias, embeds the query with
 the query role, searches Milvus, optionally reranks, and returns passages and
 source metadata to the agent. The next model round carries that tool result

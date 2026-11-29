@@ -14,6 +14,7 @@ from typing import Any, TypeVar
 
 from nat_helpers.communication_style import SOURCE_SUMMARY_GUIDANCE
 from nat_helpers.hindsight_client import HindsightClient, derive_bank_id
+from nat_helpers.hindsight_page_excerpt import select_page_excerpt
 from nat_helpers.redis_url import close_redis_client, redis_client
 
 logger = logging.getLogger(__name__)
@@ -435,6 +436,7 @@ async def _relevant_pages(
         ),
         return_exceptions=True,
     )
+    heading_query = "" if _SYNTHESIS_QUERY.search(query) else query[:3000]
     pages: list[dict[str, str]] = []
     for detail in details:
         if not isinstance(detail, dict):
@@ -445,7 +447,7 @@ async def _relevant_pages(
         pages.append(
             {
                 "name": str(detail.get("name") or "Knowledge Page")[:200],
-                "body": body[:_MAX_PAGE_CHARS],
+                "body": select_page_excerpt(body, heading_query, _MAX_PAGE_CHARS),
             }
         )
     return pages
