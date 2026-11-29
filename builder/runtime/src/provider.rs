@@ -203,11 +203,53 @@ pub fn context_length_exceeded(error: &ProviderError) -> bool {
 pub fn error_kind(error: &ProviderError) -> &'static str {
     if context_length_exceeded(error) {
         "context_length_exceeded"
+    } else if malformed_tool_arguments(error) {
+        "malformed_tool_arguments"
     } else if is_gateway_transport_error(error) {
         "upstream_transport"
     } else {
         error.kind().code()
     }
+}
+
+// Keep private argument fragments out of both the error and its telemetry.
+const MALFORMED_TOOL_ARGUMENTS: &str = "Malformed function call arguments in terminal response";
+
+pub fn malformed_tool_arguments(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Response(message) if message == MALFORMED_TOOL_ARGUMENTS)
+}
+
+fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'static str> {
+    let Some(items) = response["output"].as_array() else {
+        return Ok(());
+    };
+    let mut calls = items.iter().filter(|item| item["type"] == "function_call");
+    if calls
+        .clone()
+        .any(|item| item["call_id"].as_str().is_none_or(str::is_empty))
+    {
+        return Err("Invalid completed function call");
+    }
+    if calls.any(|item| {
+        item["arguments"]
+            .as_str()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .is_none_or(|args| !args.is_object())
+    }) {
+        // A filter or other terminal rejection must retain its failure policy.
+        let repairable = (event["type"] == "response.completed"
+            && response["status"] == "completed")
+            || (event["type"] == "response.incomplete"
+                && response["status"] == "incomplete"
+                && response["incomplete_details"]["reason"] == "max_output_tokens");
+        let reason = if repairable {
+            MALFORMED_TOOL_ARGUMENTS
+        } else {
+            "Invalid completed function call"
+        };
+        return Err(reason);
+    }
+    Ok(())
 }
 
 /// A rejected model response is safe to regenerate before any of its tools
@@ -366,20 +408,8 @@ impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
                 // Completed invalid arguments are a rejected response, not
                 // a corrupt SSE envelope eligible for decode recovery. Rig
                 // otherwise silently drops malformed whole-body calls.
-                if completed["output"].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        item["type"] == "function_call"
-                            && (item["call_id"].as_str().is_none_or(str::is_empty)
-                                || item["arguments"]
-                                    .as_str()
-                                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                                    .is_none_or(|args| !args.is_object()))
-                    })
-                }) {
-                    return Err(ProviderError::Response(
-                        "Invalid completed function call".into(),
-                    ));
-                }
+                validate_function_calls(&value, &completed)
+                    .map_err(|reason| ProviderError::Response(reason.into()))?;
                 return self.inner.decode(
                     OpenAiEvent::Responses(ResponsesEvent::Whole(Box::new(
                         serde_json::from_value(completed)?,
@@ -667,6 +697,45 @@ mod tests {
             assert!(!retryable(&ProviderError::from_provider_body(
                 body.to_string()
             )));
+        }
+    }
+
+    #[test]
+    fn terminal_malformed_arguments_are_distinct_from_filters_and_missing_call_ids() {
+        for (event, status, reason, id, recoverable) in [
+            ("response.completed", "completed", "", "c1", true),
+            (
+                "response.incomplete",
+                "incomplete",
+                "max_output_tokens",
+                "c1",
+                true,
+            ),
+            (
+                "response.incomplete",
+                "incomplete",
+                "content_filter",
+                "c1",
+                false,
+            ),
+            ("response.incomplete", "incomplete", "unknown", "c1", false),
+            ("response.completed", "completed", "", "", false),
+        ] {
+            let reason = validate_function_calls(
+                &json!({"type":event}),
+                &json!({"status":status,
+                "incomplete_details":{"reason":reason}, "output":[{"type":"function_call",
+                "call_id":id, "arguments":"{\"private-fragment"}]}),
+            )
+            .unwrap_err();
+            let error = ProviderError::Response(reason.into());
+            assert_eq!(malformed_tool_arguments(&error), recoverable);
+            assert_eq!(
+                error_kind(&error) == "malformed_tool_arguments",
+                recoverable
+            );
+            assert!(!error.to_string().contains("private-fragment"));
+            assert!(!retryable(&error) && !stream_decode_error(&error));
         }
     }
 

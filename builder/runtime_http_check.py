@@ -404,6 +404,7 @@ class Peers:
                             "APPROVAL",
                             "POLICY_CONFLICT",
                             "RENDERER_FALLBACK",
+                            "RENDERER_WIRE_REPAIR",
                             "RENDERER_SUCCESS",
                             "RENDERER_ENCODED",
                             "SKILL_ROUTE",
@@ -550,6 +551,11 @@ class Peers:
                     assert "function_call_output" in serialized
                     text = "The HTML edition could not be validated. Sourced briefing from retained evidence."
                 elif (
+                    scenario == "RENDERER_WIRE_REPAIR"
+                    and body.get("tool_choice") == "none"
+                ):
+                    text = "Unexpected fallback in the corrected-edition fixture."
+                elif (
                     "Tools with repeated invalid arguments have been disabled"
                     in serialized
                     and "IGNORE_FALLBACK" not in serialized
@@ -584,7 +590,7 @@ class Peers:
                         and result_count < 3
                     )
                     or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
-                    or scenario == "RENDERER_FALLBACK"
+                    or scenario in ("RENDERER_FALLBACK", "RENDERER_WIRE_REPAIR")
                     or (
                         scenario
                         in ("CONTRACT_REPAIR", "CONTRACT_UNKNOWN", "CONTRACT_REUSED")
@@ -684,6 +690,8 @@ class Peers:
                         and scenario == "RENDERER_FALLBACK"
                         and result_count >= 3
                     ):
+                        names = ["briefing_renderer_tool"]
+                    if scenario == "RENDERER_WIRE_REPAIR" and has_result:
                         names = ["briefing_renderer_tool"]
                     if scenario == "AUTONOMY_OUTPUT" and has_result:
                         names = ["submit_autonomous_result"]
@@ -810,7 +818,11 @@ class Peers:
                             arguments = json.dumps(
                                 {"edition": '{"private":"PRIVATE_INVALID_EDITION"}'}
                             )
-                        if scenario in ("RENDERER_SUCCESS", "RENDERER_ENCODED"):
+                        if name == "briefing_renderer_tool" and scenario in (
+                            "RENDERER_SUCCESS",
+                            "RENDERER_ENCODED",
+                            "RENDERER_WIRE_REPAIR",
+                        ):
                             renderer = next(
                                 tool for tool in body["tools"] if tool["name"] == name
                             )
@@ -831,6 +843,10 @@ class Peers:
                                     else edition
                                 }
                             )
+                            if scenario == "RENDERER_WIRE_REPAIR" and not isinstance(
+                                body.get("tool_choice"), dict
+                            ):
+                                arguments = '{"edition":{"lead":"UNFINISHED_FIXTURE'
                         if name == "submit_autonomous_result":
                             arguments = json.dumps(
                                 {
@@ -1387,6 +1403,7 @@ def check(
             "briefing_renderer_tool",
             "fixture_mcp",
         ]
+        config["workflow"]["daily_summary_final_tools"] = ["briefing_renderer_tool"]
         levels = ("max", "xhigh", "high", "medium", "low", "instant")
         config["workflow"]["model_routes"] = {
             level: f"fixture/{level}" for level in levels
@@ -2172,6 +2189,23 @@ def check(
                 ), rendered
                 assert "Function Complete: briefing_renderer_tool" in rendered, rendered
                 assert len(peers.requests) == before + 1
+                before = len(peers.requests)
+                repaired = chat(
+                    "Run my daily briefing. RENDERER_WIRE_REPAIR",
+                    "renderer-wire-repair",
+                )
+                assert (
+                    '"finish_reason":"stop"' in repaired
+                    and "<!doctype html>" in repaired.lower()
+                )
+                assert repaired.count("Function Complete: current_datetime_tool") == 1
+                assert repaired.count("Function Start: briefing_renderer_tool") == 1
+                assert len(peers.requests) == before + 3
+                correction = peers.requests[-1]
+                assert [tool["name"] for tool in correction["tools"]] == [
+                    "briefing_renderer_tool"
+                ]
+                assert "UNFINISHED_FIXTURE" not in json.dumps(correction) + repaired
                 if preparation == "rust":
                     before = len(peers.requests)
                     encoded = chat(
