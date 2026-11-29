@@ -120,12 +120,18 @@ renderer inputs retain their existing types; Python preparation does not apply
 this compatibility decoding. The original provider call remains in model history,
 and a valid decoded edition executes once with the same call ID.
 
-In daily briefings, exhausted renderer argument corrections get one text-only
-synthesis attempt from completed evidence, capped by
-`workflow.daily_summary_synthesis_retry_timeout_seconds` (75 seconds as shipped)
-in Rust preparation. All tools are disabled for that attempt; invalid batches and their sibling calls never run.
-The fallback discloses that HTML validation failed. Other schema failures and
-explicit required-tool contracts retain their failure behavior.
+During a daily briefing, the model can finish a Responses turn with unreadable
+function arguments after research has succeeded. The Agent discards every
+proposal in that turn. If the renderer is available and a model round remains,
+the Agent requests one fresh edition using the collected evidence. Only the
+renderer is available for this correction. Its usual sourcing and HTML checks
+apply before it delivers the edition.
+
+If that correction produces unusable arguments or the renderer rejects the
+edition, the Agent uses the completed evidence for one sourced text briefing.
+The same fallback handles repeated renderer schema errors and briefings with
+no renderer round left. This last request has tools disabled and is capped by
+`workflow.daily_summary_synthesis_retry_timeout_seconds` (75 seconds as shipped).
 
 The chat API accepts `tool_choice: "auto"`, `"none"`, `"required"`, or a named
 function in Chat Completions or Responses form. Required/named choices require
