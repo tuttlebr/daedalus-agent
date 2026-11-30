@@ -56,6 +56,13 @@ without tools for discussion, quoted instructions, prohibitions, or clarificatio
 It neither infers authorization nor forces a call. This adds a model round for
 such no-call responses; semantic correctness still requires evaluation.
 
+The shared policy also covers requests that describe a situation. The model
+answers a hypothetical, dry run or what-if from the facts in the request and its
+procedures. It reads live or private data when the user asks for a tool or live
+check, asks about their own data, or requests an action. The runtime does not classify
+requests; this is an instruction to the model and needs evaluation like any
+other wording.
+
 `daedalus_runtime/tool_contracts.py` projects each native dispatcher's actual
 parameter types into operation-specific constraints. The published schema and
 Python invocation validator are the same contract. Disabled operations and their
