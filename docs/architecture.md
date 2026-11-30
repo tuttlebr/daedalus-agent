@@ -401,8 +401,9 @@ timeout to populate the cache.
 Large MCP groups initially expose a capability description and a `__connect`
 tool. Connecting adds the original authorized tool schemas for the rest of the
 run. Hue also exposes selected common operations immediately. The shipped
-configuration defers ESPN, X, GitHub, Kubernetes and UniFi catalogues, avoiding
-sending unrelated schemas on every model round. Discovery retains existing
+configuration defers Google Docs, ESPN, X, GitHub, Kubernetes and UniFi
+catalogues, avoiding sending unrelated schemas on every model round. Gmail and
+Calendar schemas stay in every request. Discovery retains existing
 allowlists, per-user sessions and exact-call approval policies.
 
 MCP calls have three result classes. A normal tool result, including

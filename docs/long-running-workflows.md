@@ -49,7 +49,7 @@ archives complete articles before returning recoverable excerpts; it does not
 bound the total transcript.
 
 Measure catalogue bytes and provider cache-hit usage before deferring the
-remaining frequently used mail/calendar/document groups. Use matched task
+remaining frequently used mail and calendar groups. Use matched task
 replays to assess whether schema savings exceed extra discovery rounds. Usage
 logs alone do not establish a provider cache benefit or an end-to-end improvement.
 
