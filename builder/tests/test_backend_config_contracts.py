@@ -2326,6 +2326,20 @@ def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
     assert "For exact values or formats, return only the requested content" in output
 
 
+def test_tool_policy_answers_described_scenarios_from_their_own_facts():
+    policy = tool_policy()["instructions"]
+    live = "explicitly requests an available tool or live check, invoke it"
+    scenario = "supplies its own facts unless they ask for a tool or live check"
+    assert live in policy
+    assert "replace live observations with model knowledge" in policy
+    assert scenario in policy
+    assert policy.index(live) < policy.index(scenario)
+    assert (
+        "Read live or private data only for a question about the user's actual"
+        " data or a requested action." in policy
+    )
+
+
 def test_workflow_instructions_stay_focused_and_tool_schema_neutral():
     for path, word_budget in ((CONFIG, 250), (LOCAL_CHAT_CONFIG, 135)):
         config = _config(path)
