@@ -399,6 +399,13 @@ Clear `initial_tools` and set `defer_discovery: false` to restore eager exposure
 Measure Hue workflows as well as unrelated tasks: first use of a deferred
 operation adds a model round trip for discovery.
 
+`function_groups.docs_mcp_server` defers discovery with no initial tools. A
+document task connects first, then reads or edits with the user's own Google
+session and the same approval policy. Other requests carry only the Docs
+`__connect` schema. Gmail and Calendar stay eager. Before deferring either,
+compare input usage, cached input and model rounds on matched mail and calendar
+tasks.
+
 ## Compatibility API
 
 The OpenAI/Anthropic compatible API is off by default. Enable it with

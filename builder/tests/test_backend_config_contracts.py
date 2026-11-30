@@ -2340,6 +2340,17 @@ def test_tool_policy_answers_described_scenarios_from_their_own_facts():
     )
 
 
+def test_document_schemas_load_on_demand():
+    group = _config()["function_groups"]["docs_mcp_server"]
+    assert group["defer_discovery"] is True
+    assert "initial_tools" not in group
+    assert "approval" in group["discovery_description"]
+    assert group["tool_overrides"]["update_doc"]["approval_policy"] == (
+        "approval_required"
+    )
+    assert "docs_mcp_server" in _config()["workflow"]["tools"]
+
+
 def test_workflow_instructions_stay_focused_and_tool_schema_neutral():
     for path, word_budget in ((CONFIG, 250), (LOCAL_CHAT_CONFIG, 135)):
         config = _config(path)

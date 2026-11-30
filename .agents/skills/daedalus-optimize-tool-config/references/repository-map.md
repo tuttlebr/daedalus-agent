@@ -37,9 +37,10 @@ when aligning a tool; `builder/tests/test_tool_skill_alignment.py` checks severa
 cross-surface contracts. A source-planning result does not prove its tools are
 reachable, and a read-only label does not override the execution gate.
 
-The shared tool policy tells the model to answer a described scenario from its
-supplied facts; test a what-if question together with a question about the
-user's own data.
+Google Docs waits for discovery, so document tasks connect first. Gmail and
+Calendar send their schemas on every request. The shared tool policy tells the
+model to answer a described scenario from its supplied facts; test a what-if
+question together with a question about the user's own data.
 
 The skill dispatcher points Hue API and behavior questions to `use-hue-api`.
 Test a worked example and a requested bridge read together. The example can use

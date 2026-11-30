@@ -340,6 +340,13 @@ function_groups:
       url: https://calendarmcp.googleapis.com/mcp/v1
   docs_mcp_server:
     _type: per_user_mcp_client
+    # Load the Docs schemas on demand so unrelated requests do not carry them.
+    # Mail and calendar stay eager until their schema size and cache use are
+    # measured. Set defer_discovery: false to restore eager exposure.
+    defer_discovery: true
+    discovery_description: >-
+      Read the authenticated user's Google Docs and apply requested edits.
+      Edits need the user's approval.
     include:
       - read_doc
       - update_doc
