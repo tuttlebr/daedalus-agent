@@ -193,7 +193,7 @@ pub async fn retrieve(
     let Some(content) = store.get(user, reference).await else {
         return Ok(compact(
             &json!({"error":"tool_output_not_found","reference":reference,
-            "message":"The reference expired or belongs to a different user. Repeat the source tool call if the data is still needed."}),
+            "message":"The reference expired or belongs to a different user. Report the missing evidence. A new execution requires a separate decision."}),
         ));
     };
     let settings = Settings::new(raw)?;

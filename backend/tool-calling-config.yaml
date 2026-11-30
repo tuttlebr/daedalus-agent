@@ -994,6 +994,8 @@ workflow:
     repeated_error_limit: 8
   max_history: 50
   max_history_tokens: 32000
+  context_management_enabled: true
+  context_model_edits_enabled: false
   # Compact only large JSON-shaped tool results. The exact original remains in
   # user-isolated Redis and is recoverable through tool_output_retriever_tool.
   # Public article results can use sourced excerpts with exact recovery too.

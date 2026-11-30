@@ -29,6 +29,8 @@ pub fn identity(prepared: &PreparedRun, workflow: &Value) -> String {
     let context: serde_json::Map<String, Value> = [
         "max_history",
         "max_history_tokens",
+        "context_management_enabled",
+        "context_model_edits_enabled",
         "tool_output_compaction_enabled",
         "tool_output_compaction_min_chars",
         "tool_output_compaction_max_items",

@@ -163,3 +163,10 @@ recovery once, and verifies completion. `builder/runtime_http_check.py` includes
 legacy Kubernetes RPC-error continuation in both preparation modes. These fixtures
 prove result delivery, not real-model wording. Context owns dynamic Kubernetes
 resource resolution and command exit status; keep those mechanics out of prompts.
+
+For pressure-dependent `manage_context` exposure, follow the advertised menu
+through `builder/runtime/src/agent.rs` and
+`builder/runtime/src/context_management.rs`. Check
+both preparation modes using `builder/migration/context_management_check.py`.
+The [runtime policy](../../../../docs/long-running-workflows.md#context-during-a-run)
+gives the capacity, source and exact-retrieval contracts.

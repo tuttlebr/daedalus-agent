@@ -464,7 +464,38 @@ impl Agent {
         let automatic_provider = provider
             .clone()
             .with_http(rig_reqwest::shared().with_middleware(task_route.clone()));
+        let provider =
+            provider.with_http(rig_reqwest::shared().with_middleware(task_route.explicit()));
+        // Python preparation uses the same configured tools and user-scoped archive.
+        let legacy_context = if preparation.is_none() {
+            let path = std::env::var("DAEDALUS_CONFIG_FILE")
+                .unwrap_or_else(|_| "/workspace/config.yaml".into());
+            crate::config::Config::from_path(std::path::Path::new(&path))
+                .ok()
+                .and_then(|cfg| {
+                    let store = crate::output::OutputStore::new(&cfg).ok()?;
+                    Some((cfg, store))
+                })
+        } else {
+            None
+        };
+        let mut evidence = preparation
+            .as_ref()
+            .map(|p| (&p.config, &p.outputs))
+            .or_else(|| legacy_context.as_ref().map(|(cfg, store)| (cfg, store)))
+            .and_then(|(cfg, store)| {
+                crate::context_management::Evidence::new(
+                    cfg,
+                    store,
+                    &self.handle.user,
+                    &prepared.tools,
+                )
+            });
+        let mut previous_alias = String::new();
         let mut catalog = crate::tool_contracts::Catalog::default();
+        if evidence.is_some() {
+            catalog.add(&crate::context_management::definition())?;
+        }
         for tool in &prepared.tools {
             if !catalog.add(tool)? {
                 bail!("Tool catalog contains duplicate definitions");
@@ -578,13 +609,63 @@ impl Agent {
                         .as_ref()
                         .is_none_or(|names| names.contains(&tool.name))
             };
-            let tools: Vec<_> = prepared
+            let mut tools: Vec<_> = prepared
                 .tools
                 .iter()
                 .filter(available)
                 .filter(in_menu)
                 .cloned()
                 .collect();
+            let mut guidance = Vec::new();
+            if resume_text {
+                guidance.push(
+                    "The previous model stream was interrupted. Continue from the assistant text already delivered without repeating it. Use the completed tool results in the conversation; do not repeat completed tool actions. Tool calls from the interrupted response were not executed.",
+                );
+            }
+            if retrying_decode {
+                guidance.push(
+                    "The previous model response could not be decoded. None of its proposed tool calls ran. Reissue a complete response with valid tool arguments using the completed results already in the conversation; do not repeat completed tool actions.",
+                );
+            }
+            if briefing_text_fallback {
+                guidance.push(
+                    "The HTML edition could not be validated. Return a concise plain-text briefing using the completed evidence in this conversation. Include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
+                );
+            } else if retry_renderer {
+                guidance.push(
+                    "The previous model response contained unreadable tool arguments. None of its calls ran. Use the evidence already collected to submit one compact, complete edition to the briefing renderer. Keep the source links, summarize long passages, and use a fresh call ID.",
+                );
+            } else if final_synthesis {
+                guidance.push(
+                    "Finish using the evidence already collected. Render the briefing or return the sourced findings and any explicit gaps.",
+                );
+            }
+            let mut pressure_hint = None;
+            if let Some(context) = &mut evidence {
+                let serving = (model_name == previous_alias)
+                    .then(|| task_route.window())
+                    .flatten();
+                let allow_edit = matches!(requirement, crate::tool_contracts::Requirement::Auto)
+                    && !final_synthesis
+                    && charter_task.is_none()
+                    && validation_recovery.allows(crate::context_management::TOOL);
+                let (offer, hint) = context
+                    .preflight(
+                        &mut history,
+                        &tools,
+                        serving.as_ref().map(|(_, n)| *n),
+                        serving
+                            .as_ref()
+                            .map_or(model_name.as_str(), |(id, _)| id.as_str()),
+                        allow_edit,
+                        guidance.iter().map(|note: &&str| note.len() + 64).sum(),
+                    )
+                    .await;
+                if offer {
+                    tools.push(crate::context_management::definition());
+                }
+                pressure_hint = hint;
+            }
             // These return with the full catalogue next round. Rejecting a
             // proposal for one must not spend that tool's argument correction.
             let menu_hidden: std::collections::HashSet<_> = prepared
@@ -630,34 +711,16 @@ impl Agent {
                 })
                 .additional_params(params);
             request.chat_history = history.clone();
-            if resume_text {
-                Self::attach_guidance(
-                    &mut request.chat_history,
-                    "The previous model stream was interrupted. Continue from the assistant text already delivered without repeating it. Use the completed tool results in the conversation; do not repeat completed tool actions. Tool calls from the interrupted response were not executed.",
-                );
+            if let Some(hint) = pressure_hint {
+                request.chat_history.push(Message::user(hint));
             }
-            if retrying_decode {
-                Self::attach_guidance(
-                    &mut request.chat_history,
-                    "The previous model response could not be decoded. None of its proposed tool calls ran. Reissue a complete response with valid tool arguments using the completed results already in the conversation; do not repeat completed tool actions.",
-                );
+            for note in &guidance {
+                Self::attach_guidance(&mut request.chat_history, note);
             }
-            if briefing_text_fallback {
-                Self::attach_guidance(
-                    &mut request.chat_history,
-                    "The HTML edition could not be validated. Return a concise plain-text briefing using the completed evidence in this conversation. Include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
-                );
-            } else if retry_renderer {
-                Self::attach_guidance(
-                    &mut request.chat_history,
-                    "The previous model response contained unreadable tool arguments. None of its calls ran. Use the evidence already collected to submit one compact, complete edition to the briefing renderer. Keep the source links, summarize long passages, and use a fresh call ID.",
-                );
-            } else if final_synthesis {
-                Self::attach_guidance(
-                    &mut request.chat_history,
-                    "Finish using the evidence already collected. Render the briefing or return the sourced findings and any explicit gaps.",
-                );
-            }
+            let context_input_bytes = evidence.as_ref().map(|_| {
+                crate::context_management::Evidence::input_bytes(&request.chat_history, &tools)
+            });
+            previous_alias.clone_from(&model_name);
             let model_call = self
                 .handle
                 .metrics
@@ -838,9 +901,12 @@ impl Agent {
                 && partial.is_empty()
                 && retry_attempt < prepared.model.max_retries
             {
-                let saved_bytes = self
-                    .compact_rejected_history(&mut history, &successful_receipts, &tools)
-                    .await;
+                let saved_bytes = if let Some(context) = &mut evidence {
+                    context.recover(&mut history, &tools).await
+                } else {
+                    self.compact_rejected_history(&mut history, &successful_receipts, &tools)
+                        .await
+                };
                 if saved_bytes > 0 {
                     context_compacted = true;
                     retry_attempt += 1;
@@ -979,6 +1045,17 @@ impl Agent {
             };
             retry_attempt = 0;
             context_compacted = false;
+            if let Some(context) = &mut evidence {
+                context.observed_history(history.len());
+            }
+            if let (Some(context), Some(size), Some(tokens), Some((target, _))) = (
+                &mut evidence,
+                context_input_bytes,
+                completed.usage.input_tokens,
+                task_route.window(),
+            ) {
+                context.budget.observe(&target, size, tokens);
+            }
             retrying_decode = false;
             // The interrupted attempt's text is already visible; an empty
             // continuation completes that answer rather than replacing it.
@@ -1407,21 +1484,38 @@ impl Agent {
                     );
                     let events = self.events.clone();
                     let tool_preparation = preparation.clone();
+                    let page_args = evidence.as_ref().and_then(|manager| {
+                        manager.page_arguments(&name, &call.function.arguments)
+                    });
+                    let context_result = if name == crate::context_management::TOOL
+                        && let Some(manager) = &mut evidence
+                    {
+                        Some(manager.invoke(&call.function.arguments, &mut history).await)
+                    } else {
+                        None
+                    };
                     let context = json!({"version":1,"query":query,"available_tools":prepared.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),"executor_state":executor_states.get(&group).cloned().unwrap_or_else(||json!({})),"autonomy_output":autonomy_output});
                     active.push(async move {
                         let started = Instant::now();
                         tracing::info!(event = "tool_call_started", tool_call, tool = label(&name));
-                        let result = Self::tool_response(
-                            http,
-                            headers,
-                            url,
-                            events,
-                            (&name, &call.function.arguments),
-                            tool_preparation,
-                            context,
-                        )
-                        .await
-                        .context(Phase("tool_request"));
+                        let result = if let Some(result) = context_result {
+                            Ok(result)
+                        } else {
+                            Self::tool_response(
+                                http,
+                                headers,
+                                url,
+                                events,
+                                (
+                                    &name,
+                                    page_args.as_ref().unwrap_or(&call.function.arguments),
+                                ),
+                                tool_preparation,
+                                context,
+                            )
+                            .await
+                            .context(Phase("tool_request"))
+                        };
                         (
                             call,
                             tool_call,
@@ -1631,6 +1725,14 @@ impl Agent {
                 }
                 if !outcome.is_error && !outcome.terminal && outcome.loaded_skills.is_empty() {
                     successful_receipts.insert(history.len(), outcome.content.len());
+                    if let Some(manager) = &mut evidence {
+                        manager.register(
+                            history.len(),
+                            &name,
+                            &call.function.arguments,
+                            &outcome.content,
+                        );
+                    }
                 }
                 history.push(Message::tool_result(
                     call.id,

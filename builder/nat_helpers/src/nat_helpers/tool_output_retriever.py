@@ -151,7 +151,7 @@ def _build_retriever_runner(config: ToolOutputRetrieverConfig, store: ToolOutput
                     "reference": input_data.reference,
                     "message": (
                         "The reference expired or belongs to a different user. "
-                        "Repeat the source tool call if the data is still needed."
+                        "Report the missing evidence. A new execution requires a separate decision."
                     ),
                 }
             )

@@ -26,27 +26,41 @@ retain their full-content path unless explicit research mode is enabled.
 Exact and exhaustive queries bypass lossy previews; cache failures preserve
 output. Python's single-result optimizer supports Python preparation.
 
-## Bounds and remaining opportunities
+## Context during a run
 
-`workflow.max_history` (50) and `workflow.max_history_tokens` (32,000) select
-inbound conversation messages once during preparation. They do not bound the
-growing model/tool transcript within a run, nor include system instructions or
-tool schemas. The agent currently retains that transcript. Responses requests
-send `truncation: auto`, which is a provider setting rather than an
-application-owned evidence-retention policy. Chat Completions has no equivalent
-setting here. `workflow.max_iterations` bounds model rounds (264 in the home
-configuration; the runtime accepts at most 512), and the runtime enforces a
-30-minute whole-run deadline even if a model timeout is longer.
+The home workflow enables `context_management_enabled`. On a successful model
+response, Switchyard can identify the target that served the request and its
+combined input/output capacity. The Agent estimates input tokens from the
+serialized instructions, conversation, tool results and current schemas. It
+calibrates that estimate with input usage reported by the same target. It reserves
+one eighth of the window for output, up to 8,192 tokens.
 
-The next substantial optimization is a measured context-compaction policy:
-retain the user request, steering, approvals, call/result bindings, execution
-receipts, active plans and artifact locations; archive older evidence under
-exact retrievable references; prove the model can recover omitted details
-before applying a hard budget. Simply deleting older messages risks repeated
-mutations or unsupported answers. Generic scrape output must also remain exact
-for code/document tasks. The opt-in [research mode](research-workflows.md)
-archives complete articles before returning recoverable excerpts; it does not
-bound the total transcript.
+When the estimate reaches the remaining input budget, the Agent replaces older
+completed reads with references until it has made room. Several small results
+can qualify together. The Agent stores the complete original in the user's
+existing Redis tool-output archive before changing the model's view. The
+reference stays in the original tool-call slot. Web and document reads keep
+their source attribution. A full web read also keeps short verbatim excerpts from
+the start and end. Sandbox results keep request ID, status and artifact
+paths. The output retriever can search or page the original stdout, stderr and
+collected files. An expired reference reports missing evidence. Steering,
+approvals, mutations, published artifacts and Hindsight memory stay in history.
+
+A workflow can also enable `context_model_edits_enabled` to let the model list
+run-local tags and summarize a selection. The Agent offers `manage_context`
+once estimated input reaches 85% of the usable budget and the ordinary tool
+policy allows it. Under pressure, opening an archived reference without a query
+or an explicit page size returns up to 1,000 characters with the next offset.
+A page or search result the model has seen can be archived to make room for
+a later lookup. Its original reference and character offsets stay in history.
+If a provider omits its capacity, a context-length rejection can trigger one
+archive-and-retry. A failed archive write leaves the evidence inline.
+
+`workflow.max_history` (50) and `workflow.max_history_tokens` (32,000) govern
+inbound conversation selection. `workflow.max_iterations` bounds model rounds
+(264 in the home workflow, up to 512 in the runtime). A run has a 30-minute
+deadline. The optional [research mode](research-workflows.md) selects excerpts
+when a source is first read.
 
 Measure catalogue bytes and provider cache-hit usage before deferring the
 remaining frequently used mail and calendar groups. Use matched task

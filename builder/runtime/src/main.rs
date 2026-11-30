@@ -11,6 +11,7 @@ mod autonomy_policy;
 mod collection_api;
 mod collections;
 mod config;
+mod context_management;
 mod control;
 mod document_api;
 mod document_batch;
