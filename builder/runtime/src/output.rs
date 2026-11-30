@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const MARKER: &str = "_daedalus_compacted_tool_output";
+pub const MARKER: &str = "_daedalus_compacted_tool_output";
 pub fn redact_approval_markers(content: &str) -> String {
     static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:<!--|&lt;!--)daedalus-mcp-approval:[A-Za-z0-9_-]+(?:-->|--&gt;)").unwrap()
@@ -235,7 +235,7 @@ impl OutputStore {
         compacted
     }
 
-    async fn persist(&self, user: &str, content: &str, reference: &str) -> bool {
+    pub(crate) async fn persist(&self, user: &str, content: &str, reference: &str) -> bool {
         if user.is_empty()
             || self
                 .disabled_until

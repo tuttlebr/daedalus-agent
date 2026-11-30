@@ -67,12 +67,14 @@ pub fn direct_task_id(user: &str, task: &str) -> String {
 pub struct TaskRoute {
     id: http::HeaderValue,
     state: std::sync::Arc<std::sync::Mutex<RoutingState>>,
+    automatic: bool,
 }
 
 #[derive(Default)]
 struct RoutingState {
     target: Option<http::HeaderValue>,
     header_received: bool,
+    window: Option<(String, usize)>,
 }
 
 impl TaskRoute {
@@ -80,11 +82,23 @@ impl TaskRoute {
         Self {
             id: routing_task_id(user, conversation, run_id),
             state: Default::default(),
+            automatic: true,
         }
     }
 
     pub fn pinned(&self) -> bool {
         self.state.lock().unwrap().target.is_some()
+    }
+
+    pub fn explicit(&self) -> Self {
+        Self {
+            automatic: false,
+            ..self.clone()
+        }
+    }
+
+    pub fn window(&self) -> Option<(String, usize)> {
+        self.state.lock().unwrap().window.clone()
     }
 
     pub fn completed(&self, model: Option<&str>) {
@@ -117,6 +131,9 @@ impl rig_core::http_client::HttpMiddleware for TaskRoute {
         _: &'a http::Uri,
         headers: &'a mut http::HeaderMap,
     ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+        if !self.automatic {
+            return Box::pin(std::future::ready(Ok(())));
+        }
         headers.insert("x-switchyard-task-id", self.id.clone());
         let mut state = self.state.lock().unwrap();
         state.header_received = false;
@@ -135,13 +152,22 @@ impl rig_core::http_client::HttpMiddleware for TaskRoute {
     ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
         // Switchyard owns this header and stamps it before the first SSE frame,
         // including when a fallback served the request.
-        if status.is_success() {
-            self.observe(
-                headers
-                    .get("x-model-router-selected-model")
-                    .and_then(|v| v.to_str().ok()),
-                true,
-            );
+        let target = headers
+            .get("x-model-router-selected-model")
+            .and_then(|v| v.to_str().ok());
+        let capacity = headers
+            .get("x-switchyard-context-window")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<std::num::NonZeroU32>().ok());
+        self.state.lock().unwrap().window = if status.is_success() {
+            target
+                .zip(capacity)
+                .map(|(t, n)| (t.to_owned(), n.get() as usize))
+        } else {
+            None
+        };
+        if self.automatic && status.is_success() {
+            self.observe(target, true);
         }
         Box::pin(std::future::ready(Ok(())))
     }

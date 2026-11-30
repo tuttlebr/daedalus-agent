@@ -263,8 +263,18 @@ class LiveResearchPeers(ResearchPeers):
         return Handler
 
 
-def fixture(image, redis_image, peers, *, preparation="rust"):
+def fixture(
+    image,
+    redis_image,
+    peers,
+    *,
+    preparation="rust",
+    context_management=False,
+    model_edits=False,
+    instruction_padding="",
+):
     def configure(config, *_args):
+        config["workflow"]["instructions"] += instruction_padding
         config["functions"] = {
             "webscrape_tool": {
                 "_type": "webscrape",
@@ -277,6 +287,8 @@ def fixture(image, redis_image, peers, *, preparation="rust"):
             tools=list(config["functions"]),
             max_iterations=12,
             tool_output_compaction_enabled=True,
+            context_management_enabled=context_management,
+            context_model_edits_enabled=model_edits,
         )
 
     def extra_env(port):

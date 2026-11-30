@@ -2,8 +2,7 @@
 
 Research mode sends excerpts and lets the agent fetch omitted passages as
 needed, reducing how much text it resends on later model calls. It defaults
-to disabled, including in `backend/tool-calling-config.yaml`. It does not impose a total context-window
-budget or make in-flight execution restartable.
+to disabled, including in `backend/tool-calling-config.yaml`. The full workflow manages accumulated reads separately when the serving model approaches its context limit.
 
 ## Output contract
 
@@ -19,9 +18,7 @@ References expire; missing or expired evidence must be reported as unavailable.
 A preview cannot establish absence. Full-text, verbatim, count and absence
 questions retain the full-content path.
 
-Compaction applies to individual tool results. It preserves tool receipts,
-approvals, steering and call/result bindings. Inbound history limits do not bound
-the growing transcript; see [long-running workflows](long-running-workflows.md).
+The per-result excerpt and later grouped archive both use the identity-bound output retriever. For the grouped policy, see [long-running workflows](long-running-workflows.md#context-during-a-run).
 
 For exact-output requests, [final-only presentation](tool-correctness.md#final-only-answers)
 withholds text accompanying tool calls and publishes the completed final model
