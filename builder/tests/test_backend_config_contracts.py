@@ -2302,6 +2302,8 @@ def test_chat_prompts_distinguish_invention_evidence_and_permission():
             "only with authorized tools or recipients",
         ):
             assert cue in prompt, (path, cue)
+    home = _config()["workflow"]["instructions"]
+    assert "Cite only what you inspected; link public sources exactly." in home
 
 
 def test_agents_preserve_their_configured_communication_style_guidance():
@@ -2322,6 +2324,7 @@ def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
         == _config(LOCAL_CHAT_CONFIG)["workflow"]["instructions"].splitlines()[-1]
     )
     assert "Answer directly, usually in one sentence under 25 words" in output
+    assert "Then state any condition, limit, or fallback that governs it" in output
     assert "Match the requested depth and voice" in output
     assert "For exact values or formats, return only the requested content" in output
 
@@ -2352,7 +2355,7 @@ def test_document_schemas_load_on_demand():
 
 
 def test_workflow_instructions_stay_focused_and_tool_schema_neutral():
-    for path, word_budget in ((CONFIG, 250), (LOCAL_CHAT_CONFIG, 135)):
+    for path, word_budget in ((CONFIG, 260), (LOCAL_CHAT_CONFIG, 145)):
         config = _config(path)
         prompt = config["workflow"]["instructions"]
         assert len(prompt.split()) <= word_budget, path
