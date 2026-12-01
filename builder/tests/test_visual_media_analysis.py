@@ -36,8 +36,12 @@ def analysis_tool(monkeypatch):
     monkeypatch.setattr(visual.httpx, "AsyncClient", lambda **_kw: client)
 
     async def invoke(arguments, user="alice", token="synthetic-token"):
-        config = visual.VisualMediaFunctionConfig()
-        generator = visual.visual_media_function(config, MagicMock())
+        from llm_sandbox.llm_sandbox_function import LlmSandboxConfig
+
+        config = visual.VisualMediaFunctionConfig(sandbox_tool="site_sandbox")
+        registry = MagicMock()
+        registry.get_function_config.return_value = LlmSandboxConfig()
+        generator = visual.visual_media_function(config, registry)
         tool = await generator.__anext__()
         tool.configure_contract("visual_media", config)
         try:
@@ -180,3 +184,21 @@ def test_public_url_validation_does_not_stall_the_event_loop(
         "image_url": {"url": url},
     }
     assert max_gap < delay / 2, max_gap
+
+
+def test_html_review_sends_pixels_to_vision_only(analysis_tool, monkeypatch):
+    import llm_sandbox.llm_sandbox_function as sandbox
+
+    capture = AsyncMock(return_value=(IMAGE_DATA, "WebKit mobile viewport."))
+    monkeypatch.setattr(sandbox, "render_html_preview", capture)
+    ref = {"imageRef": {"sandboxHtml": "site/site.html", "viewport": "mobile"}}
+    result = asyncio.run(analysis_tool.invoke(ref))
+    assert capture.await_args.args[1:] == ("site/site.html", "mobile")
+    media = analysis_tool.client.post.call_args.kwargs["json"]["messages"][1]["content"]
+    assert media[1]["image_url"]["url"] == f"data:image/jpeg;base64,{IMAGE_DATA}"
+    assert "WebKit mobile viewport" in result and IMAGE_DATA not in result
+    assert "request denied" in asyncio.run(analysis_tool.invoke(ref, token="wrong"))
+    assert "supply sandboxHtml" in asyncio.run(
+        analysis_tool.invoke({"imageRef": {**ref["imageRef"], "workspaceId": "other"}})
+    )
+    capture.assert_awaited_once()

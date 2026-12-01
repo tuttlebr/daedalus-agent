@@ -1039,8 +1039,7 @@ def test_private_sandbox_requests_ignore_ambient_http_proxy(monkeypatch):
             request = await reader.readuntil(b"\r\n\r\n")
             received[kind].append(request)
             writer.write(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
-                b"Connection: close\r\n\r\nOK"
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
             )
             await writer.drain()
             writer.close()
@@ -1112,3 +1111,40 @@ def test_tool_instance_reuses_one_pooled_client_and_closes_it():
     run(_run())
     assert len(created) == 1
     assert closed == created
+
+
+@pytest.mark.parametrize(
+    ("scope", "network", "command", "result", "expected"),
+    [
+        (None, "isolated", "render-html", {}, "conversation workspace"),
+        (("u", "c"), "shared", "render-html", {}, "isolated"),
+        (("u", "c"), "isolated", "cat", {}, "advertise render-html"),
+        (("u", "c"), "isolated", "render-html", {"truncated": True}, "complete frame"),
+        (("u", "c"), "isolated", "render-html", {"timed_out": True}, "complete frame"),
+        (("u", "c"), "isolated", "render-html", {"exit_code": 1}, "complete frame"),
+        (("u", "c"), "isolated", "render-html", {"stdout": "{}"}, "invalid screenshot"),
+    ],
+)
+def test_incomplete_or_unavailable_html_review(
+    scope, network, command, result, expected, monkeypatch
+):
+    import llm_sandbox.llm_sandbox_function as mod
+
+    caps = capability_response(commands=[command], workspace_persistence=True)
+    caps.json()["networkMode"] = network
+    FakeAsyncClient.responses = [ready_response(), caps, execute_response(**result)]
+    monkeypatch.setattr(mod, "_internal_http_client", FakeAsyncClient)
+    monkeypatch.setattr(mod, "_trusted_scope_from_context", lambda: scope)
+    with pytest.raises(ValueError, match=expected):
+        run(mod.render_html_preview(sandbox_config(), "index.html", "mobile"))
+    if scope is None or network == "shared" or command == "cat":
+        assert not any(method == "POST" for method, _, _ in FakeAsyncClient.calls)
+    else:
+        payload = FakeAsyncClient.calls[-1][2]["json"]
+        assert payload["argv"] == [
+            "render-html",
+            "index.html",
+            "mobile",
+            "--jpeg-stdout",
+        ]
+        assert payload["workspaceId"] == mod._workspace_id_from_scope(scope)

@@ -105,6 +105,20 @@ await visual_media(operation="analyze", question="What is shown here?",
                   image_url="https://example.com/cat.jpg")
 ```
 
+## Review a sandbox site
+
+Set `visual_media_tool.sandbox_tool` to the name of the workflow’s configured `llm_sandbox` tool. Stage the HTML and its assets with `write_file` in the same authenticated conversation, then ask a question about the render.
+
+```json
+{
+  "operation": "analyze",
+  "imageRef": { "sandboxHtml": "site/index.html", "viewport": "mobile" },
+  "question": "Is any text clipped at this width?"
+}
+```
+
+The tool renders the visible viewport in offline WebKit and sends the JPEG to the configured image comprehension model. It returns the model’s observations and the browser’s layout measurements, unavailable request count and script error count. Omit `viewport` for desktop. Each review takes a fresh screenshot. To share a PNG, run `render-html site/index.html mobile review.png` in the sandbox and publish the resulting file.
+
 ## Error Handling
 
 Returns an `Error: ...` prefixed string when:
