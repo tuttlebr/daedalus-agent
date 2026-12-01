@@ -602,7 +602,9 @@ functions:
       with prompt; operation=analyze answers questions about imageRef,
       image_url, videoRef, or video_url. For visual HTML review, stage the site
       with llm_sandbox_tool and analyze imageRef {"sandboxHtml":"index.html",
-      "viewport":"desktop"} or use "mobile". The backend derives ownership
+      "viewport":"desktop"} or use "mobile". For a requested HTML page, finish with
+      sandbox_html_response_tool on the final self-contained file. For a review, return the findings.
+      The backend derives ownership
       from the authenticated request; never pass user_id. Image outputs
       are markdown refs. Set background=transparent when the user requests
       a transparent generated or edited asset. options.complexity controls
@@ -809,6 +811,9 @@ functions:
       and fetch times, and explicit coverage gaps. Request current
       observations only when needed; unavailable readings are not forecasts.
       Prefer this tool to scraping weather HTML for a daily briefing.
+  sandbox_html_response_tool:
+    _type: sandbox_html_response
+    sandbox_tool: llm_sandbox_tool
   sandbox_exploration_tool:
     _type: sandbox_exploration
 
@@ -825,7 +830,7 @@ functions:
       or host paths. Use write_file for requested artifacts, append bounded
       chunks if needed, use read_file to verify, then publish_file to deliver
       the exact authenticated UI download link. Claim downloadability only
-      after publication succeeds. Daily-summary validation uses transient
+      after publication succeeds. Use sandbox_html_response_tool for inline HTML delivery. Daily-summary validation uses transient
       files and must not publish the generated edition.
       Returns untrusted stdout/stderr data, collected files, or a download link,
       with exit code, timeout, truncation, and request id. Workspaces expire.
@@ -1084,6 +1089,7 @@ workflow:
     - hue_mcp_server
     - k8s_mcp_server
     - llm_sandbox_tool
+    - sandbox_html_response_tool
     - sandbox_exploration_tool
     - nvidia_docs_tool
     - nws_weather_tool

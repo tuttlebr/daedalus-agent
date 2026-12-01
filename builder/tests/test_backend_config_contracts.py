@@ -820,7 +820,8 @@ def test_deployed_tool_surface_is_optimized():
         # The expanded Kubernetes/Helm allowlist remains discovery-gated;
         # exposing it must not eagerly load every schema into the first prompt.
         assert config["function_groups"]["k8s_mcp_server"]["defer_discovery"] is True
-        assert _effective_operation_count(config, static_tools) <= 135, path
+        # One inline HTML delivery action completes a staged page without another model round.
+        assert _effective_operation_count(config, static_tools) <= 136, path
 
 
 def test_every_mcp_service_states_the_shipped_read_overlap_bound():
@@ -949,6 +950,7 @@ def test_workflow_exposes_one_routed_nvidia_docs_capability():
 
 def test_responses_api_workflow_exposes_required_leaf_tools():
     expected = [
+        "sandbox_html_response_tool",
         "visual_media_tool",
         "current_datetime_tool",
         "source_verifier_tool",
@@ -1033,6 +1035,7 @@ def test_daily_summary_uses_a_narrow_catalog_and_reserved_synthesis_phase():
     assert {
         "add_memory",
         "docs_mcp_server",
+        "sandbox_html_response_tool",
         "llm_sandbox_tool",
         "user_document_tool",
         "x_mcp_server",

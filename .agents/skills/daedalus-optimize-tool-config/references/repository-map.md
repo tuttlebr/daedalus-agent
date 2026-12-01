@@ -62,7 +62,7 @@ in Create and chat share `builder/nat_helpers/src/nat_helpers/image_edit_source.
 Keep these contracts, automatic chat quality, Create controls, and
 `skills/image-creation/SKILL.md` aligned.
 
-For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
+For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. For a requested standalone page, `sandbox_html_response_tool` reads the final file from that conversation and sends it directly to the chat preview. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
 
 Autonomous completion also has a runtime-owned tool: the worker sends the schema
 from `builder/autonomous_agent/src/autonomous_agent/prompt.py` as

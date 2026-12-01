@@ -833,32 +833,30 @@ async def _discover_commands(
     return _validate_capabilities(capability_response.json())
 
 
-async def render_html_preview(
-    config: LlmSandboxConfig, entry: str, viewport: str
-) -> tuple[str, str]:
-    """Render one frame for the vision tool without archiving pixels in tool output."""
+async def _html_workspace_request(
+    config: LlmSandboxConfig, entry: str, viewport: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    """Capture a viewport or collect the exact file from the caller's workspace."""
     workspace = _workspace_id_from_scope(_trusted_scope_from_context())
     if not workspace:
         raise ValueError("HTML review requires a trusted conversation workspace.")
     path = _normalize_file_path(entry)
     if not path or not path.lower().endswith((".html", ".htm")):
         raise ValueError("Expected a workspace-relative HTML file.")
-    if viewport not in ("desktop", "mobile"):
-        raise ValueError("Viewport must be desktop or mobile.")
     key = config.api_key.get_secret_value()
     if not key:
         raise ValueError("LLM_SANDBOX_API_KEY is not configured.")
     headers = {"Authorization": f"Bearer {key}"}
-    argv = ["render-html", path, viewport, "--jpeg-stdout"]
+    argv = ["render-html", path, viewport, "--jpeg-stdout"] if viewport else ["true"]
     async with _internal_http_client(base_url=config.base_url) as client:
         caps = await _discover_commands(client, config, headers)
         if (
-            "render-html" not in caps["commands"]
+            argv[0] not in caps["commands"]
             or caps["networkMode"] != "isolated"
             or (caps.get("workspacePersistence") or {}).get("supported") is not True
         ):
             raise ValueError(
-                "The sandbox must advertise render-html in an isolated conversation workspace."
+                f"The sandbox must advertise {argv[0]} in an isolated conversation workspace."
             )
         timeout = min(
             config.default_timeout_seconds,
@@ -877,6 +875,7 @@ async def render_html_preview(
                     "argv": argv,
                     "timeoutSeconds": timeout,
                     "workspaceId": workspace,
+                    **({} if viewport else {"collect": [path]}),
                 },
                 timeout=max(config.request_timeout, timeout + 5),
                 backoff_seconds=config.retry_backoff_seconds,
@@ -884,7 +883,16 @@ async def render_html_preview(
         except _UncertainPost as exc:
             raise ValueError("The sandbox render outcome is unknown.") from exc
         response.raise_for_status()
-        result = _validate_execute_result(response.json())
+        return path, _validate_execute_result(response.json())
+
+
+async def render_html_preview(
+    config: LlmSandboxConfig, entry: str, viewport: str
+) -> tuple[str, str]:
+    """Render one frame for the vision tool without archiving pixels in tool output."""
+    if viewport not in ("desktop", "mobile"):
+        raise ValueError("Viewport must be desktop or mobile.")
+    _, result = await _html_workspace_request(config, entry, viewport)
     if result["exitCode"] or result["timedOut"] or result["truncated"]:
         raise ValueError(
             "The sandbox could not capture a complete frame. Check the HTML path and render limits."
@@ -906,6 +914,83 @@ async def render_html_preview(
         f"WebKit {viewport} viewport. Layout width {frame['width']} CSS px, "
         f"document {frame['scrollWidth']} × {frame['scrollHeight']} CSS px, "
         f"{frame['unavailable']} unavailable resource requests, {frame['pageErrors']} script errors."
+    )
+
+
+class SandboxHtmlResponseConfig(ToolConfig, name="sandbox_html_response"):
+    sandbox_tool: str = "llm_sandbox_tool"
+    description: str = (
+        "Finish the turn by showing one completed, self-contained workspace HTML file "
+        "in the chat preview. Use when the user asks for an HTML page after staging "
+        "or reviewing it. For review-only requests, answer with the findings instead."
+    )
+
+
+class SandboxHtmlResponseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_path: str = Field(
+        description="Workspace-relative path of the final standalone HTML file."
+    )
+
+
+@register_tool(config_type=SandboxHtmlResponseConfig)
+async def sandbox_html_response(
+    config: SandboxHtmlResponseConfig, builder: ToolRegistry
+):
+    from nat_helpers.agent_loop_guard import current_agent_run
+
+    async def deliver(file_path: str) -> str:
+        run = current_agent_run()
+        if run is None:
+            return _error("HTML delivery requires an active chat request.")
+        try:
+            sandbox = builder.get_function_config(config.sandbox_tool)
+        except KeyError:
+            return _error("HTML delivery requires a configured llm_sandbox tool.")
+        if not isinstance(sandbox, LlmSandboxConfig):
+            return _error("HTML delivery requires a configured llm_sandbox tool.")
+        try:
+            path, result = await _html_workspace_request(sandbox, file_path)
+        except (ValueError, httpx.HTTPError):
+            return _error(
+                "Could not read the HTML from this conversation workspace. Check the file path and sandbox availability."
+            )
+        files = result.get("files", [])
+        if (
+            result["exitCode"] != 0
+            or result["timedOut"]
+            or result["truncated"]
+            or result.get("missingFiles")
+            or len(files) != 1
+            or files[0]["path"] != path
+            or files[0]["truncated"]
+            or not files[0]["size"]
+        ):
+            return _error(
+                "The sandbox did not return the complete requested HTML file."
+            )
+        if files[0]["size"] > 1024 * 1024:
+            return _error(
+                "The file exceeds the 1 MiB inline preview limit. Use publish_file for a download."
+            )
+        try:
+            html = base64.b64decode(files[0]["contentBase64"], validate=True).decode(
+                "utf-8"
+            )
+        except UnicodeDecodeError:
+            return _error("The HTML file must use UTF-8 encoding.")
+        if not html.lstrip("\ufeff \t\r\n").startswith("<") or "\x00" in html:
+            return _error("The file contains no renderable HTML.")
+        if "daedalus-mcp-approval:" in html:
+            return _error(
+                "The page contains a reserved chat control marker. Use publish_file for a download."
+            )
+        run.terminal_content = f"```html\n{html}\n```"
+        run.terminal_reason = "validated_artifact"
+        return "HTML ready for inline preview."
+
+    yield ToolDefinition.from_fn(
+        deliver, input_schema=SandboxHtmlResponseInput, description=config.description
     )
 
 
