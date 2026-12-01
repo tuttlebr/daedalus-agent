@@ -120,10 +120,14 @@ a cluster incident.
 
 ### Saline weather
 
-Use `nws_weather_tool` with Saline, Michigan's latitude and longitude, `days=4`,
+For the standing Saline, Michigan forecast, call `nws_weather_tool` with
+`latitude=42.1667`, `longitude=-83.7833`, `days=4`,
 and `include_observations=true` to collect the structured National Weather Service
-forecast, current observations, and alerts in one call. Cover current conditions
-plus the next three complete calendar days. Compare high, low, precipitation, wind, and any
+forecast, current observations, and alerts in one call. Check the returned
+coordinates before labeling the forecast. If the point is wrong, correct it
+before using any of its rows.
+Cover current conditions and the next three complete calendar days.
+Compare high, low, precipitation, wind, and any
 alert that changes plans. Treat unavailable observations separately from the
 forecast; a forecast is not a current observation. Retain the response's source
 URLs, timestamps, and any coverage gaps. If the structured source is unavailable,
@@ -184,9 +188,14 @@ prompt, surface it and wait. Resume without repeating completed public calls.
 - For research, prefer the paper or lab page. State the operational consequence
   and avoid turning a benchmark win into a general result beyond its tested
   workload.
-- For infrastructure partnerships and data-center moves, verify the parties,
-  scope, and announced timing against primary statements. Include only moves
-  that alter the technical or strategic landscape.
+- Check company announcements alongside the developer feeds. For NVIDIA,
+  open the newsroom’s [Latest News](https://nvidianews.nvidia.com/news/latest) in the first public
+  research batch and scan its dated headlines for partnerships, deployments
+  and product launches. If the index is unavailable and search is allowed,
+  search the newsroom using the edition date. Fetch the selected release
+  and compare its timing and consequence with the technical candidates before
+  choosing the lead. Reuse the index check and any fetched releases across
+  Technology and Business. Apply the reader's source exclusions.
 
 Use `perplexity_search_tool` for dated discovery outside the curated feeds, then
 `webscrape_tool` on the selected primary or authoritative page.
