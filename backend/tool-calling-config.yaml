@@ -585,6 +585,7 @@ functions:
     verbose: false
   visual_media_tool:
     _type: visual_media
+    sandbox_tool: llm_sandbox_tool
     # .env.template defaults generation and editing to GPT Image 2.6 Sunburst.
     generation_api_endpoint: ${IMAGE_GENERATION_BASE_URL}
     generation_api_key: ${IMAGE_GENERATION_API_KEY}
@@ -599,7 +600,9 @@ functions:
       Unified visual media tool. operation=generate creates a new
       image from prompt; operation=edit modifies uploaded imageRef
       with prompt; operation=analyze answers questions about imageRef,
-      image_url, videoRef, or video_url. The backend derives ownership
+      image_url, videoRef, or video_url. For visual HTML review, stage the site
+      with llm_sandbox_tool and analyze imageRef {"sandboxHtml":"index.html",
+      "viewport":"desktop"} or use "mobile". The backend derives ownership
       from the authenticated request; never pass user_id. Image outputs
       are markdown refs. Set background=transparent when the user requests
       a transparent generated or edited asset. options.complexity controls
@@ -814,7 +817,7 @@ functions:
     description: >-
       Run one bounded command or manage text files in the isolated llm-sandbox.
       Trigger only for explicit shell execution/output inspection, shell-based
-      data transforms, text-file creation/inspection, URL tests with curl, or
+      data transforms, staging sites for visual review, text-file creation/inspection, URL tests with curl, or
       when the loaded daily-summary skill directs an HTML quality gate.
       The tool checks readiness and command capabilities automatically and
       fails closed. Prefer structured argv; use command only for shell syntax.

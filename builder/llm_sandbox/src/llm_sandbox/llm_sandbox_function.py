@@ -643,7 +643,7 @@ def _format_publish_result(
             f"Sandbox request ID: {json.dumps(request_id, ensure_ascii=True)}",
             f"Source path: {json.dumps(source_path, ensure_ascii=True)}",
             f"Size: {artifact['size']} bytes",
-            ("Download: " f"[{artifact['filename']}]({artifact['downloadUrl']})"),
+            (f"Download: [{artifact['filename']}]({artifact['downloadUrl']})"),
             (
                 "Use the exact download link above in the user response. Do not use "
                 "the sandbox-relative path as a link."
@@ -806,6 +806,109 @@ async def _publish_artifact(
     )
 
 
+async def _discover_commands(
+    client: httpx.AsyncClient, config: LlmSandboxConfig, headers: dict[str, str]
+) -> dict[str, Any]:
+    ready_response = await _request_with_retry(
+        client,
+        "GET",
+        "/readyz",
+        timeout=config.discovery_timeout_seconds,
+        backoff_seconds=config.retry_backoff_seconds,
+    )
+    ready_response.raise_for_status()
+    ready_body = ready_response.json()
+    if not isinstance(ready_body, dict) or ready_body.get("status") != "ready":
+        raise ValueError("sandbox readiness response is invalid")
+
+    capability_response = await _request_with_retry(
+        client,
+        "GET",
+        "/v1/commands",
+        headers=headers,
+        timeout=config.discovery_timeout_seconds,
+        backoff_seconds=config.retry_backoff_seconds,
+    )
+    capability_response.raise_for_status()
+    return _validate_capabilities(capability_response.json())
+
+
+async def render_html_preview(
+    config: LlmSandboxConfig, entry: str, viewport: str
+) -> tuple[str, str]:
+    """Render one frame for the vision tool without archiving pixels in tool output."""
+    workspace = _workspace_id_from_scope(_trusted_scope_from_context())
+    if not workspace:
+        raise ValueError("HTML review requires a trusted conversation workspace.")
+    path = _normalize_file_path(entry)
+    if not path or not path.lower().endswith((".html", ".htm")):
+        raise ValueError("Expected a workspace-relative HTML file.")
+    if viewport not in ("desktop", "mobile"):
+        raise ValueError("Viewport must be desktop or mobile.")
+    key = config.api_key.get_secret_value()
+    if not key:
+        raise ValueError("LLM_SANDBOX_API_KEY is not configured.")
+    headers = {"Authorization": f"Bearer {key}"}
+    argv = ["render-html", path, viewport, "--jpeg-stdout"]
+    async with _internal_http_client(base_url=config.base_url) as client:
+        caps = await _discover_commands(client, config, headers)
+        if (
+            "render-html" not in caps["commands"]
+            or caps["networkMode"] != "isolated"
+            or (caps.get("workspacePersistence") or {}).get("supported") is not True
+        ):
+            raise ValueError(
+                "The sandbox must advertise render-html in an isolated conversation workspace."
+            )
+        timeout = min(
+            config.default_timeout_seconds,
+            config.max_timeout_seconds,
+            caps["limits"]["maxTimeoutSeconds"],
+        )
+        if len("\0".join(argv).encode()) > config.max_command_bytes:
+            raise ValueError("HTML path exceeds the configured command size limit.")
+        try:
+            response = await _request_with_retry(
+                client,
+                "POST",
+                "/v1/execute",
+                headers=headers,
+                payload={
+                    "argv": argv,
+                    "timeoutSeconds": timeout,
+                    "workspaceId": workspace,
+                },
+                timeout=max(config.request_timeout, timeout + 5),
+                backoff_seconds=config.retry_backoff_seconds,
+            )
+        except _UncertainPost as exc:
+            raise ValueError("The sandbox render outcome is unknown.") from exc
+        response.raise_for_status()
+        result = _validate_execute_result(response.json())
+    if result["exitCode"] or result["timedOut"] or result["truncated"]:
+        raise ValueError(
+            "The sandbox could not capture a complete frame. Check the HTML path and render limits."
+        )
+    try:
+        frame = json.loads(result["stdout"])
+        jpeg = frame["jpeg"]
+        if not isinstance(jpeg, str) or len(jpeg) > 1_048_576:
+            raise ValueError("invalid image size")
+        pixels = base64.b64decode(jpeg, validate=True)
+        if not pixels.startswith(b"\xff\xd8\xff") or not pixels.endswith(b"\xff\xd9"):
+            raise ValueError("incomplete JPEG")
+        fields = ("width", "scrollWidth", "scrollHeight", "unavailable", "pageErrors")
+        if any(type(frame[k]) is not int or frame[k] < 0 for k in fields):
+            raise ValueError("invalid layout metrics")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("The sandbox returned an invalid screenshot.") from exc
+    return jpeg, (
+        f"WebKit {viewport} viewport. Layout width {frame['width']} CSS px, "
+        f"document {frame['scrollWidth']} × {frame['scrollHeight']} CSS px, "
+        f"{frame['unavailable']} unavailable resource requests, {frame['pageErrors']} script errors."
+    )
+
+
 @register_tool(config_type=LlmSandboxConfig)
 async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):  # noqa: ARG001
     api_key = config.api_key.get_secret_value()
@@ -834,28 +937,7 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
         ):
             return cached_capabilities
 
-        ready_response = await _request_with_retry(
-            client,
-            "GET",
-            "/readyz",
-            timeout=config.discovery_timeout_seconds,
-            backoff_seconds=config.retry_backoff_seconds,
-        )
-        ready_response.raise_for_status()
-        ready_body = ready_response.json()
-        if not isinstance(ready_body, dict) or ready_body.get("status") != "ready":
-            raise ValueError("sandbox readiness response is invalid")
-
-        capability_response = await _request_with_retry(
-            client,
-            "GET",
-            "/v1/commands",
-            headers=headers,
-            timeout=config.discovery_timeout_seconds,
-            backoff_seconds=config.retry_backoff_seconds,
-        )
-        capability_response.raise_for_status()
-        cached_capabilities = _validate_capabilities(capability_response.json())
+        cached_capabilities = await _discover_commands(client, config, headers)
         cache_expires_at = time.monotonic() + config.capability_cache_seconds
         return cached_capabilities
 

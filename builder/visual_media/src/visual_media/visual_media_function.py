@@ -59,6 +59,10 @@ class VisualMediaFunctionConfig(ToolConfig, name="visual_media"):
         default="Unified visual media tool: generate, edit, or analyze images. Return image markdown URLs verbatim."
     )
 
+    sandbox_tool: str | None = Field(
+        None,
+        description="Configured llm_sandbox tool used to render HTML for analysis.",
+    )
     redis_url: str = Field(
         "redis://redis:6379",
         description="Redis connection URL for uploaded and generated media.",
@@ -191,6 +195,8 @@ class VisualMediaInput(BaseModel):
         default=None,
         description=(
             "Stored image reference (object or JSON string) for edit/analyze. "
+            'For staged HTML, analyze accepts {"sandboxHtml":"index.html","viewport":"desktop"} '
+            "when a sandbox tool is configured. Viewport defaults to desktop or can be mobile. "
             "Analyze also accepts the exact /api/generated-image/{id} path or "
             "image Markdown returned by generate/edit."
         ),
@@ -548,6 +554,7 @@ async def visual_media_function(
         if user_error:
             return user_error
 
+        render_summary = ""
         media_content: dict[str, Any] | None = None
         if video_url:
             media_content = {"type": "video_url", "video_url": {"url": video_url}}
@@ -565,6 +572,38 @@ async def visual_media_function(
             }
         elif image_url:
             media_content = {"type": "image_url", "image_url": {"url": image_url}}
+        elif isinstance(parsed_image_ref, dict) and "sandboxHtml" in parsed_image_ref:
+            if not config.sandbox_tool:
+                return "Error: HTML review has no configured sandbox tool."
+            if set(parsed_image_ref) - {"sandboxHtml", "viewport"} or not isinstance(
+                parsed_image_ref["sandboxHtml"], str
+            ):
+                return "Error: supply sandboxHtml and optionally viewport in the image reference."
+            from llm_sandbox.llm_sandbox_function import (
+                LlmSandboxConfig,
+                render_html_preview,
+            )
+
+            try:
+                sandbox = builder.get_function_config(config.sandbox_tool)
+            except KeyError:
+                return "Error: HTML review requires a configured llm_sandbox tool."
+            if not isinstance(sandbox, LlmSandboxConfig):
+                return "Error: HTML review requires an llm_sandbox tool."
+            try:
+                jpeg, render_summary = await render_html_preview(
+                    sandbox,
+                    parsed_image_ref["sandboxHtml"],
+                    parsed_image_ref.get("viewport", "desktop"),
+                )
+            except ValueError as exc:
+                return f"Error: {exc}"
+            except httpx.HTTPError:
+                return "Error: HTML review could not reach a ready sandbox."
+            media_content = {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{jpeg}"},
+            }
         elif parsed_image_ref:
             image_base64, mime_type_or_error = await fetch_image_from_redis(
                 redis_client, parsed_image_ref, expected_user_id=expected_user_id
@@ -597,7 +636,15 @@ async def visual_media_function(
                 },
                 {
                     "role": "user",
-                    "content": [{"type": "text", "text": question}, media_content],
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"{question}\n{render_summary}"
+                            if render_summary
+                            else question,
+                        },
+                        media_content,
+                    ],
                 },
             ],
         }
@@ -612,7 +659,7 @@ async def visual_media_function(
         if choices:
             content = choices[0].get("message", {}).get("content", "")
             if content:
-                return content
+                return f"{content}\n\n{render_summary}" if render_summary else content
         return "Error: Unexpected response format from the Vision Language Model."
 
     async def visual_media(
