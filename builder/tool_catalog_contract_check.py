@@ -16,6 +16,11 @@ from unittest.mock import AsyncMock, patch
 # All native tools in the production workflow. The configuration check rejects
 # additions without a runtime fixture, so new tools cannot silently evade it.
 FACTORIES = {
+    "sandbox_html_response_tool": (
+        "llm_sandbox.llm_sandbox_function",
+        "SandboxHtmlResponseConfig",
+        "sandbox_html_response",
+    ),
     "sandbox_exploration_tool": (
         "daedalus_runtime.exploration",
         "ExplorationConfig",
@@ -108,6 +113,7 @@ SAMPLES = {
         {"operation": "list_skills"},
         {"operation": "load_skill", "skill_name": "daily-summary"},
     ],
+    "sandbox_html_response_tool": [{"file_path": "index.html"}],
     "briefing_renderer_tool": [{"edition": {"schema": "daily-daedalus/v1"}}],
     "add_memory": [{"memory": "A user-requested preference."}],
     "current_datetime_tool": [{}],

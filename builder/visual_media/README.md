@@ -119,6 +119,8 @@ Set `visual_media_tool.sandbox_tool` to the name of the workflow’s configured 
 
 The tool renders the visible viewport in offline WebKit and sends the JPEG to the configured image comprehension model. It returns the model’s observations and the browser’s layout measurements, unavailable request count and script error count. Omit `viewport` for desktop. Each review takes a fresh screenshot. To share a PNG, run `render-html site/index.html mobile review.png` in the sandbox and publish the resulting file.
 
+To deliver a requested standalone page in chat, finish with `sandbox_html_response_tool` and `{"file_path":"site/index.html"}`. The tool reads the current workspace file, including edits made after review, and returns it to the inline HTML preview. Embed styles, scripts and assets in that file. Use `publish_file` for a download or for files above the 1 MiB inline limit.
+
 ## Error Handling
 
 Returns an `Error: ...` prefixed string when:
