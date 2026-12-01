@@ -9,6 +9,9 @@ backend, frontend and Redis images and deployed as the chart's `images.nginx`.
 All three runtime rebuilds install signed Alpine musl and musl-utils 1.2.6-r3
 to fix [CVE-2026-107891](https://security.alpinelinux.org/vuln/CVE-2026-107891).
 The frontend image also requires at least these patched package versions.
+For CVE-2026-124709, the vendor rebuilds pin Alpine’s libcrypto3 and libssl3
+to 3.5.10-r0. The frontend requires 3.5.9-r2 or later for both libraries.
+[OpenSSL advisory](https://openssl-library.org/news/secadv/20261117.txt)
 
 - Helm nginx (`nginx-unprivileged/`, Compose service `nginx-helm` in the
   release-only profile) retains the unprivileged 1.31.6 Alpine slim image and
