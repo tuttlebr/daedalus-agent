@@ -108,7 +108,15 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
                 messages: [firstQuestion],
                 assistantMessageId: 'a1',
                 content: 'Recovered first answer',
-                intermediateSteps: [],
+                intermediateSteps: [
+                  {
+                    payload: {
+                      event_type: 'TOOL_END',
+                      name: 'research_lookup',
+                      data: { output: 'private failure detail' },
+                    },
+                  },
+                ],
                 isPartial: true,
               },
             },
@@ -151,9 +159,15 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
       ).toEqual([
         expect.stringContaining('[IDENTITY]'),
         'First question',
-        'Recovered first answer',
+        expect.stringContaining('research_lookup'),
         'Follow up',
       ]);
+      expect(payload.messagesForNat[2].content).toContain(
+        'Recovered first answer',
+      );
+      expect(payload.messagesForNat[2].content).not.toContain(
+        'private failure detail',
+      );
       await finalizeError(nextJob, request, 'Synthetic stop', {
         response: 'Second partial answer',
         intermediateSteps: [],

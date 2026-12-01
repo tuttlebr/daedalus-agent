@@ -16,14 +16,39 @@ import { createHash } from 'node:crypto';
 const REQUEST_SCOPE_PATTERN = JOB_ID_PATTERN;
 const APPROVAL_TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,128}$/;
 
+function priorToolActivity(steps: unknown): string {
+  if (!Array.isArray(steps)) return '';
+  const names = new Set<string>();
+  for (const step of steps) {
+    const event = step?.payload;
+    if (event?.event_type !== 'TOOL_END') continue;
+    const name = event.name;
+    if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(name))
+      continue;
+    names.add(name);
+    if (names.size === 24) break;
+  }
+  if (!names.size) return '';
+  const list = [...names].join(', ');
+  return `\n\n[Prior turn activity: tools with recorded results include ${list}. This list may be incomplete. Results can include errors.]`;
+}
+
 // Normalize messages for the OpenAI-compatible /v1/chat/completions backend.
 // Preserves the full conversation history (both user and assistant turns) so
 // follow-ups like "convert your last response to HTML" have actual context.
 // Strips Daedalus-internal fields that aren't part of the OpenAI schema so the
 // backend agent and downstream LLMs receive a clean payload.
-export function buildBoundedMessagesForNat(messages: any[]): any[] {
+export function buildBoundedMessagesForNat(
+  messages: any[],
+  storedMessages: any[] = [],
+): any[] {
   if (!Array.isArray(messages)) return messages;
 
+  const savedAnswers = new Map(
+    storedMessages
+      .filter((m) => m?.id && (m.role === 'assistant' || m.role === 'agent'))
+      .map((m) => [m.id, m]),
+  );
   return messages
     .map((message) => {
       if (!message || typeof message !== 'object') return null;
@@ -47,7 +72,13 @@ export function buildBoundedMessagesForNat(messages: any[]): any[] {
         return null;
       }
 
-      return { role, content };
+      const saved = role === 'assistant' ? savedAnswers.get(message.id) : null;
+      const activity =
+        typeof saved?.content === 'string' &&
+        saved.content.trim() === content.trim()
+          ? priorToolActivity(saved.intermediateSteps)
+          : '';
+      return { role, content: content + activity };
     })
     .filter(Boolean);
 }

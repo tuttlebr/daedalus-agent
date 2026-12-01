@@ -581,6 +581,39 @@ describe('chat/async backend pinning helpers', () => {
     expect(bounded[2]).toEqual({ role: 'user', content: 'follow up' });
   });
 
+  it('adds only bounded tool names from the matching saved answer', () => {
+    const end = (name: string) => ({
+      payload: { event_type: 'TOOL_END', name, data: { output: 'private' } },
+    });
+    const answer = { id: 'a1', role: 'assistant', content: 'The briefing' };
+    const saved = {
+      ...answer,
+      intermediateSteps: [
+        end('news_search'),
+        end('news_search'),
+        end('invalid\nname'),
+        { payload: { event_type: 'TOOL_START', name: 'unfinished' } },
+        ...Array.from({ length: 30 }, (_, i) => end(`extra_${i}`)),
+      ],
+    };
+    const submitted = { ...answer, intermediateSteps: [end('client_only')] };
+    const [message] = buildBoundedMessagesForNat([submitted], [saved]);
+    expect(message.content.match(/news_search/g)).toHaveLength(1);
+    expect(message.content).toContain('extra_22');
+    expect(message.content).not.toMatch(
+      /private|invalid|unfinished|extra_23|client_only/,
+    );
+    for (const changed of [{ content: 'Edited' }, { id: 'another' }]) {
+      const edited = { ...submitted, ...changed };
+      expect(buildBoundedMessagesForNat([edited], [saved])).toEqual([
+        { role: 'assistant', content: edited.content },
+      ]);
+    }
+    expect(buildBoundedMessagesForNat([submitted])[0].content).toBe(
+      answer.content,
+    );
+  });
+
   it('normalizes agent-role messages to assistant-role for the OpenAI schema', () => {
     const prior =
       'Agent role content that should reach the model as assistant.';

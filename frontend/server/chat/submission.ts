@@ -513,6 +513,7 @@ export async function submitChatJob(
           }
           return true;
         }),
+      storedMessages,
     );
 
     // Inject authenticated identity AFTER stripping client-sent system messages.
