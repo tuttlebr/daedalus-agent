@@ -6,6 +6,10 @@ rebuilds run only in Compose and disposable browser fixtures. The Helm nginx
 rebuild is a release image: it is built, scanned, signed and published with the
 backend, frontend and Redis images and deployed as the chart's `images.nginx`.
 
+The three vendor images pin Alpine's `busybox`, `busybox-binsh` and
+`ssl_client` to 1.37.0-r32. The frontend requires at least that version for
+all three packages. [Alpine advisory for CVE-2026-140044](https://security.alpinelinux.org/vuln/CVE-2026-140044)
+
 All three runtime rebuilds install signed Alpine musl and musl-utils 1.2.6-r3
 to fix [CVE-2026-107891](https://security.alpinelinux.org/vuln/CVE-2026-107891).
 The frontend image also requires at least these patched package versions.
