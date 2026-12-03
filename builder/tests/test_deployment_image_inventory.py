@@ -256,8 +256,9 @@ def test_helm_nginx_rebuild_keeps_the_upstream_unprivileged_interface():
     )
     assert instructions[1][1] == "root"
     assert instructions[2][1] == (
-        "apk add --no-cache 'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' "
-        "'musl=1.2.6-r3' 'musl-utils=1.2.6-r3' 'zlib=1.4-r0'"
+        "apk add --no-cache 'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' "
+        "'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' 'musl=1.2.6-r3' "
+        "'musl-utils=1.2.6-r3' 'ssl_client=1.37.0-r32' 'zlib=1.4-r0'"
     )
     # Upstream runs as numeric user 101; the chart pins the same identity.
     values = yaml.safe_load((ROOT / "helm/daedalus/values.yaml").read_text())

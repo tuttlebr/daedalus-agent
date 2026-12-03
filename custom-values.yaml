@@ -28,15 +28,15 @@ images:
     pullPolicy: Always
   frontend:
     repository: daedalus.ddns.me:5050/btuttle/daedalus
-    tag: frontend-liquid-glass-277b5189
-    digest: 'sha256:713ef6cb8b5d2b5e82517fc79dd86f477d6f5281ef01ce60663aa35fd735dde7'
+    tag: frontend-busybox-r32-f43c32e3f167
+    digest: 'sha256:f43c32e3f1678fbcef37e599402fc50e67f710d54bf23103500e22b0dc919459'
     pullPolicy: Always
   nginx:
     # Repository-owned rebuild of the upstream unprivileged nginx slim image
     # with patched Alpine packages; make deploy builds and resolves it.
     repository: daedalus.ddns.me:5050/btuttle/daedalus
-    tag: nginx-helm-0.1.0
-    digest: ''
+    tag: nginx-busybox-r32-12b01d87f0df
+    digest: 'sha256:12b01d87f0df0b8a094275bb65e176b57140f65e2d82dc8345f8c1c4dcf35ee3'
     pullPolicy: Always
   redis:
     # Repository-owned, security-updated Redis Stack 7.4.0-v8 image. Keep
