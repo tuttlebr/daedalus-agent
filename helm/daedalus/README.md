@@ -302,6 +302,38 @@ The standard browser flow is:
 See the [request-path diagram](../../docs/architecture.md#request-path) for
 ownership and recovery boundaries.
 
+### HTTPS listener policy
+
+When `nginx.https.enabled` is set, nginx terminates TLS with the certificate in
+`nginx.https.tlsSecretName`. `nginx.https.tls` holds the handshake policy, and
+the defaults work with an RSA or an EC certificate.
+
+| Value               | Default behavior                                                                                                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocols`         | TLS 1.2 and TLS 1.3.                                                                                                                                                                                                       |
+| `tls12Ciphers`      | ECDHE key exchange with AES-GCM or ChaCha20-Poly1305, AES-256 first. Static RSA key transport and CBC suites are refused, so the certificate key signs the handshake and never decrypts a session.                         |
+| `tls13Ciphersuites` | AES-256-GCM, then ChaCha20-Poly1305, then AES-128-GCM.                                                                                                                                                                     |
+| `groups`            | Hybrid `X25519MLKEM768` in its own first tier, then classical ECDHE and finite-field tiers. A client that supports the hybrid group gets it even when its first key share was classical; nginx asks it to retry the hello. |
+
+A session that falls back to a classical group or to TLS 1.2 is still exposed
+to an attacker who records it now and breaks the key exchange later. Before
+removing those fallbacks, log `$ssl_protocol`, `$ssl_cipher` and `$ssl_curve`
+for your own clients and confirm none of them depends on a fallback. Then drop
+tiers from `groups`, or set `protocols` to `TLSv1.3`.
+
+The hybrid group and the tier syntax need OpenSSL 3.5 or later. The chart's
+nginx image has it. For a different image, check `nginx -V`, or set `groups` to
+an empty string to use that library's default.
+
+To check a deployment from a client with OpenSSL 3.5 or later:
+
+```bash
+# Expect "Negotiated TLS1.3 group: X25519MLKEM768".
+openssl s_client -connect assistant.example:443 -brief </dev/null
+# Expect a handshake failure: static RSA key transport is not offered.
+openssl s_client -connect assistant.example:443 -tls1_2 -cipher AES128-GCM-SHA256 </dev/null
+```
+
 ### RAG Secret Contract
 
 `retrieval.milvus.auth.existingSecret` and

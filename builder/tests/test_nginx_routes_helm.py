@@ -235,3 +235,71 @@ def test_long_frontend_route_budgets_fit_their_nginx_hop(location, path, constan
     budget = _frontend_budget_seconds(path, constant)
     assert budget > _location_read_timeout(conf, "/api/")
     assert _location_read_timeout(conf, location) >= budget
+
+
+def _https_directives(*values):
+    conf = next(
+        value
+        for item in render(
+            "nginx.https.enabled=true",
+            "nginx.https.tlsSecretName=fixture-tls",
+            *values,
+        )
+        if item["kind"] == "ConfigMap"
+        for value in (item.get("data") or {}).values()
+        if "location /api/ {" in value
+    )
+    return dict(re.findall(r"^\s*(ssl_\w+(?: Ciphersuites)?) (.+);$", conf, re.M))
+
+
+def test_https_listener_keeps_the_server_key_out_of_tls12_key_exchange():
+    # A suite without ECDHE lets the certificate's RSA key decrypt the session,
+    # so anyone who later obtains or derives that key can read recorded
+    # traffic. CBC suites authenticate records with a separate HMAC.
+    suites = _https_directives()["ssl_ciphers"].split(":")
+    assert suites
+    for suite in suites:
+        assert suite.startswith(("ECDHE-RSA-", "ECDHE-ECDSA-")), suite
+        assert "GCM" in suite or "CHACHA20-POLY1305" in suite, suite
+    first_128 = min(i for i, suite in enumerate(suites) if "AES128" in suite)
+    assert all("AES128" not in suite for suite in suites[:first_128])
+    assert all("AES256" not in suite for suite in suites[first_128:])
+
+
+def test_https_listener_prefers_hybrid_key_exchange_and_aes256():
+    directives = _https_directives()
+    assert directives["ssl_protocols"] == "TLSv1.2 TLSv1.3"
+    # The first tier wins whenever a client supports it; a tier shared with a
+    # classical group would let that client's key share choose instead.
+    tiers = directives["ssl_ecdh_curve"].split("/")
+    assert tiers[0] == "X25519MLKEM768"
+    assert "X25519" in tiers[1].split(":")
+    assert directives["ssl_conf_command Ciphersuites"].split(":")[0] == (
+        "TLS_AES_256_GCM_SHA384"
+    )
+    assert directives["ssl_prefer_server_ciphers"] == "on"
+
+
+def test_https_tls_policy_follows_values():
+    directives = _https_directives(
+        "nginx.https.tls.protocols=TLSv1.3",
+        "nginx.https.tls.tls12Ciphers=ECDHE-RSA-AES256-GCM-SHA384",
+        "nginx.https.tls.tls13Ciphersuites=TLS_AES_256_GCM_SHA384",
+        "nginx.https.tls.groups=X25519MLKEM768",
+    )
+    assert directives["ssl_protocols"] == "TLSv1.3"
+    assert directives["ssl_ciphers"] == "ECDHE-RSA-AES256-GCM-SHA384"
+    assert directives["ssl_conf_command Ciphersuites"] == "TLS_AES_256_GCM_SHA384"
+    assert directives["ssl_ecdh_curve"] == "X25519MLKEM768"
+
+    library_defaults = _https_directives(
+        "nginx.https.tls.tls13Ciphersuites=",
+        "nginx.https.tls.groups=",
+    )
+    assert "ssl_conf_command Ciphersuites" not in library_defaults
+    assert "ssl_ecdh_curve" not in library_defaults
+    assert "ssl_ciphers" in library_defaults
+
+
+def test_plain_http_listener_renders_no_tls_policy():
+    assert "ssl_" not in _nginx_conf()

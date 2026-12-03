@@ -534,6 +534,66 @@ mod tests {
         server.abort();
     }
 
+    /// Key-exchange groups in a TLS ClientHello: the supported groups in
+    /// preference order, then the groups that carry a key share.
+    fn offered_groups(hello: &[u8]) -> (Vec<u16>, Vec<u16>) {
+        let u16_at = |at: usize| u16::from_be_bytes([hello[at], hello[at + 1]]);
+        // Handshake header (4), client version (2), random (32).
+        let mut at = 38;
+        at += 1 + hello[at] as usize; // session id
+        at += 2 + u16_at(at) as usize; // cipher suites
+        at += 1 + hello[at] as usize; // compression methods
+        let end = at + 2 + u16_at(at) as usize;
+        at += 2;
+        let (mut groups, mut shares) = (Vec::new(), Vec::new());
+        while at < end {
+            let (kind, length) = (u16_at(at), u16_at(at + 2) as usize);
+            let body = at + 4;
+            match kind {
+                0x000a => groups.extend((body + 2..body + length).step_by(2).map(u16_at)),
+                0x0033 => {
+                    let mut share = body + 2;
+                    while share < body + length {
+                        shares.push(u16_at(share));
+                        share += 4 + u16_at(share + 2) as usize;
+                    }
+                }
+                _ => {}
+            }
+            at = body + length;
+        }
+        (groups, shares)
+    }
+
+    #[tokio::test]
+    async fn public_client_offers_a_hybrid_key_share_first() {
+        use tokio::io::AsyncReadExt;
+        const X25519: u16 = 0x001d;
+        const X25519MLKEM768: u16 = 0x11ec;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hello = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut record = [0u8; 5];
+            socket.read_exact(&mut record).await.unwrap();
+            let mut hello = vec![0u8; u16::from_be_bytes([record[3], record[4]]) as usize];
+            socket.read_exact(&mut hello).await.unwrap();
+            hello
+        });
+        let client = Client::anonymous(1., 1., 1024, HeaderMap::new()).unwrap();
+        let (http, _) = client.connection_pool().unwrap();
+        // The peer hangs up after reading the offer, so the request fails.
+        let _ = http.get(format!("https://127.0.0.1:{port}/")).send().await;
+        let (groups, shares) = offered_groups(&hello.await.unwrap());
+        // A server that follows the client's order picks the first group with
+        // a key share. Only a hybrid exchange keeps a recorded session closed
+        // to someone who later breaks X25519.
+        assert_eq!(groups.first(), Some(&X25519MLKEM768));
+        assert_eq!(shares.first(), Some(&X25519MLKEM768));
+        // A server without the hybrid group completes the same handshake.
+        assert!(groups.contains(&X25519) && shares.contains(&X25519));
+    }
+
     #[tokio::test]
     #[ignore = "requires the disposable real DNS/TLS fixture"]
     async fn actual_public_http() {
