@@ -15,6 +15,10 @@ futures = "0.3"
 http = "1"
 http-body = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "stream", "rustls", "query", "cookies"] }
+# Selects key-exchange order for every rustls client in this binary (HTTPS,
+# gRPC, Redis, OTLP): hybrid X25519MLKEM768 first, with a classical X25519
+# share in the same hello for peers that lack it.
+rustls = { version = "0.23", default-features = false, features = ["prefer-post-quantum"] }
 rmcp = { version = "=3.5.1", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
 jsonschema = { version = "=0.58.6", default-features = false, features = ["arbitrary-precision"] }
 rig-core = { version = "=0.43.0", default-features = false, features = ["reqwest", "rustls"] }

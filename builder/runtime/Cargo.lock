@@ -476,6 +476,7 @@ dependencies = [
  "rig-core",
  "rig-reqwest",
  "rmcp",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
