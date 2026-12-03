@@ -346,6 +346,26 @@ nginx:
     enabled: false
     tlsSecretName: ''
     containerPort: 8443
+    # Handshake policy for the HTTPS listener. Every value uses OpenSSL names
+    # and is passed to nginx unchanged. The defaults need OpenSSL 3.5 or
+    # later, which the chart's nginx image (images.nginx) provides.
+    tls:
+      protocols: TLSv1.2 TLSv1.3
+      # TLS 1.2 suites: ephemeral ECDHE with AEAD records. Static RSA key
+      # transport and CBC suites are not offered, so the server key never
+      # decrypts a session. The ECDSA names serve a deployment whose
+      # certificate has an EC key.
+      tls12Ciphers: ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256
+      # TLS 1.3 suites in server preference order. Empty keeps the library
+      # default.
+      tls13Ciphersuites: TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256
+      # Key-exchange groups. "/" separates preference tiers: the server uses
+      # the first tier a client supports, asking it to retry when it sent a
+      # key share only for a later tier. Hybrid ML-KEM is therefore used with
+      # every client that supports it, and the classical tiers remain for
+      # clients that do not. Remove tiers after measuring which groups your
+      # clients negotiate. Empty keeps the library default.
+      groups: X25519MLKEM768/X25519:prime256v1/X448:secp384r1:secp521r1/ffdhe2048:ffdhe3072
     hsts:
       enabled: false
       maxAgeSeconds: '31536000'

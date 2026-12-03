@@ -77,8 +77,16 @@ server {
     {{- if .Values.nginx.https.enabled }}
     ssl_certificate /etc/nginx/ssl/tls.crt;
     ssl_certificate_key /etc/nginx/ssl/tls.key;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers HIGH:!aNULL:!MD5;
+    # nginx.https.tls holds the handshake policy. ssl_ciphers covers TLS 1.2
+    # only; TLS 1.3 suites and key-exchange groups have their own directives.
+    ssl_protocols {{ required "nginx.https.tls.protocols is required when nginx.https.enabled" .Values.nginx.https.tls.protocols }};
+    ssl_ciphers {{ required "nginx.https.tls.tls12Ciphers is required when nginx.https.enabled" .Values.nginx.https.tls.tls12Ciphers }};
+    {{- with .Values.nginx.https.tls.tls13Ciphersuites }}
+    ssl_conf_command Ciphersuites {{ . }};
+    {{- end }}
+    {{- with .Values.nginx.https.tls.groups }}
+    ssl_ecdh_curve {{ . }};
+    {{- end }}
     ssl_prefer_server_ciphers on;
     {{- end }}
 
