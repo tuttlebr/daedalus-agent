@@ -146,6 +146,7 @@ export const ChatView = memo(() => {
     const id = s.selectedConversationId;
     return id ? s.conversations.find((c) => c.id === id) ?? null : null;
   });
+  const searchTarget = useConversationStore((s) => s.searchTarget);
   const updateConversation = useConversationStore((s) => s.updateConversation);
   const addMessage = useConversationStore((s) => s.addMessage);
   const updateMessage = useConversationStore((s) => s.updateMessage);
@@ -775,7 +776,8 @@ export const ChatView = memo(() => {
   }, [selectedConversation?.messages?.length, scrollToBottomSoon]);
 
   useEffect(() => {
-    setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
+    if (!useConversationStore.getState().searchTarget)
+      setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
   }, [selectedConversationId]);
 
   // Existing threads open at their latest messages. An overflowing welcome
@@ -1384,6 +1386,45 @@ export const ChatView = memo(() => {
   const hiddenMessageCount = Math.max(0, messages.length - visibleMessageCount);
   const visibleMessages =
     hiddenMessageCount > 0 ? messages.slice(hiddenMessageCount) : messages;
+  useEffect(() => {
+    if (
+      !searchTarget ||
+      searchTarget.conversationId !== selectedConversationId ||
+      !selectedConversation
+    )
+      return;
+    const { messages } = selectedConversation;
+    const index = searchTarget.messageId
+      ? messages.findIndex((message) => message.id === searchTarget.messageId)
+      : searchTarget.index;
+    if (index >= 0 && index < hiddenMessageCount) {
+      setVisibleMessageCount(messages.length - index);
+      return;
+    }
+    const container = scrollContainerRef.current;
+    const target = container?.querySelector<HTMLElement>(
+      `[data-message-index="${index}"]`,
+    );
+    if (container && target) {
+      isFollowingRef.current = false;
+      container.scrollTop +=
+        target.getBoundingClientRect().top -
+        container.getBoundingClientRect().top;
+      lastScrollTopRef.current = container.scrollTop;
+      target.focus({ preventScroll: true });
+      setShowScrollToBottom(
+        container.scrollHeight - container.clientHeight - container.scrollTop >
+          AT_BOTTOM_THRESHOLD_PX,
+      );
+    }
+    useConversationStore.setState({ searchTarget: null });
+  }, [
+    searchTarget,
+    selectedConversationId,
+    selectedConversation,
+    hiddenMessageCount,
+  ]);
+
   const isAutonomousConversation =
     selectedConversationId === 'autonomous-agent-thoughts';
   const selectedOAuthPrompts = oauthPrompts.filter(

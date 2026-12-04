@@ -201,6 +201,14 @@ impl Mcp {
         name.split_once("__")
             .is_some_and(|(group, _)| self.groups.iter().any(|g| g == group))
     }
+    pub fn is_source_search(&self, name: &str) -> bool {
+        name.split_once("__").is_some_and(|(group, op)| {
+            matches!(
+                op,
+                "search_code" | "search_issues" | "search_pull_requests" | "search_repositories"
+            ) && self.approvals.policies.read_only(group, op)
+        })
+    }
     fn key(name: &str, user: &str) -> String {
         serde_json::to_string(&(name, user)).unwrap()
     }

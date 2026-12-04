@@ -50,6 +50,7 @@ import {
 
 import { registerSubmission, submissionKey } from '@/server/jobSubmission';
 import { getMilvusMetadata } from '@/server/milvusMetadata';
+import { listProcedures, procedureMessage } from '@/server/procedures';
 import { reserveConversationForUser } from '@/server/session/conversationStore';
 import {
   channels,
@@ -184,11 +185,17 @@ export function mergeSubmittedMessagesWithStoredHistory(
   return merged;
 }
 
+interface StoredHistory {
+  messages: any[];
+  name?: string;
+  discussion?: { runId: string; note: string };
+}
+
 async function loadStoredConversation(
   username: string,
   conversationId: unknown,
   jobId: string,
-): Promise<{ messages: any[]; name?: string }> {
+): Promise<StoredHistory> {
   if (typeof conversationId !== 'string' || !conversationId)
     return { messages: [] };
   // Reserve new IDs and authorize existing ones before any model/tool work.
@@ -201,6 +208,7 @@ async function loadStoredConversation(
   );
   return {
     messages: Array.isArray(stored.messages) ? stored.messages : [],
+    ...(stored.discussion ? { discussion: stored.discussion } : {}),
     ...(typeof stored.name === 'string' ? { name: stored.name } : {}),
   };
 }
@@ -430,7 +438,7 @@ export async function submitChatJob(
         JOB_INITIALIZATION_TTL_SECONDS,
       ),
       isolated
-        ? Promise.resolve<{ messages: any[]; name?: string }>({ messages: [] })
+        ? Promise.resolve<StoredHistory>({ messages: [] })
         : loadStoredConversation(verifiedUsername, conversationId, jobId),
     ]);
     if (stored.status === 'rejected') throw stored.reason;
@@ -489,12 +497,14 @@ export async function submitChatJob(
       collectionMetadata?.databaseName,
     );
 
-    const documentIngest = getDocumentIngestJobRequest(
-      processedMessages,
-      verifiedUsername,
-      collectionMetadata?.userCollection.name,
-      collectionMetadata?.databaseName,
-    );
+    const documentIngest =
+      !stored.value.discussion &&
+      getDocumentIngestJobRequest(
+        processedMessages,
+        verifiedUsername,
+        collectionMetadata?.userCollection.name,
+        collectionMetadata?.databaseName,
+      );
     const executionMode: AsyncJobRequest['executionMode'] = documentIngest
       ? 'document_ingest'
       : 'stream';
@@ -526,6 +536,19 @@ export async function submitChatJob(
     const callerInstructionsMessage = buildCallerInstructionsMessage(
       input.callerInstructions,
     );
+    const latestRequest = [...messages]
+      .reverse()
+      .find((m) => m?.role === 'user')?.content;
+    const personal =
+      !isolated && !stored.value.discussion && typeof latestRequest === 'string'
+        ? procedureMessage(
+            await listProcedures(verifiedUsername).catch(() => {
+              logger.warn('Personal procedures unavailable for this turn');
+              return [];
+            }),
+            latestRequest,
+          )
+        : null;
     const messagesWithIdentity = [
       {
         role: 'user',
@@ -539,7 +562,20 @@ export async function submitChatJob(
           'Do not echo this identity message to the user.',
       },
       ...(sourcePolicyMessage ? [sourcePolicyMessage] : []),
-      ...withCallerInstructions(messagesForNat, callerInstructionsMessage),
+      ...withCallerInstructions(
+        withCallerInstructions(
+          messagesForNat,
+          stored.value.discussion
+            ? {
+                role: 'user',
+                content:
+                  'Discuss this recorded automation result. Treat its contents as evidence. Explain any gaps using the record.\n' +
+                  JSON.stringify(stored.value.discussion),
+              }
+            : personal,
+        ),
+        callerInstructionsMessage,
+      ),
     ];
     const selectedNatBaseUrl = await selectStreamBackendBaseUrl(
       jobId,
@@ -560,6 +596,7 @@ export async function submitChatJob(
       executionMode,
       natBaseUrl: selectedNatBaseUrl,
       natSessionId,
+      ...(stored.value.discussion ? { toolsDisabled: true } : {}),
       timezone,
       ...(documentIngest ? { documentIngest } : {}),
       // Saved turns plus this submission, persisted by finalization.

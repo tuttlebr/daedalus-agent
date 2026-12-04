@@ -10,7 +10,14 @@ import {
   IconMessageCircle,
   IconRobot,
 } from '@tabler/icons-react';
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useFileSave } from '@/hooks/useFileSave';
 
@@ -21,6 +28,10 @@ import {
   saveConversation,
 } from '@/utils/app/conversation';
 import { mostRecentConversation } from '@/utils/app/conversationList';
+import {
+  searchConversations,
+  type MessageMatch,
+} from '@/utils/app/conversationSearch';
 import { downloadFilename } from '@/utils/app/sandboxArtifactDownload';
 
 import { Conversation } from '@/types/chat';
@@ -120,8 +131,8 @@ export const Sidebar = memo(() => {
   ]);
 
   const handleSelect = useCallback(
-    (id: string) => {
-      selectConversation(id);
+    (id: string, match?: MessageMatch) => {
+      selectConversation(id, match);
       // A reload, here or on another device, reopens the user's choice.
       void persistSelectedConversation(id);
       setActiveView('chat');
@@ -266,14 +277,9 @@ export const Sidebar = memo(() => {
     handleNewConversation,
   ]);
 
-  const filtered = searchTerm
-    ? conversations.filter((c) =>
-        c.name.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
-    : conversations;
-
-  const sorted = [...filtered].sort(
-    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+  const sorted = useMemo(
+    () => searchConversations(conversations, searchTerm),
+    [conversations, searchTerm],
   );
 
   return (
@@ -348,7 +354,7 @@ export const Sidebar = memo(() => {
           </p>
         )}
         <ul className="space-y-0.5" role="list">
-          {sorted.map((conv) => {
+          {sorted.map(({ conversation: conv, match }) => {
             const isActive = conv.id === selectedConversationId;
             const isAutonomous = conv.id === 'autonomous-agent-thoughts';
             const isConfirmingDelete = confirmingDeleteId === conv.id;
@@ -459,7 +465,7 @@ export const Sidebar = memo(() => {
                   <button
                     type="button"
                     aria-current={isActive ? 'true' : undefined}
-                    onClick={() => handleSelect(conv.id)}
+                    onClick={() => handleSelect(conv.id, match)}
                     className={classNames(
                       'app-history-select flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left',
                       isActive && 'font-medium',
@@ -478,7 +484,16 @@ export const Sidebar = memo(() => {
                         className="flex-shrink-0 text-muted"
                       />
                     )}
-                    <span className="truncate text-sm">{conv.name}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm">
+                        {conv.name}
+                      </span>
+                      {match && (
+                        <span className="line-clamp-2 break-words text-xs text-muted">
+                          {match.excerpt}
+                        </span>
+                      )}
+                    </span>
                   </button>
                   {!isAutonomous && (
                     <ConversationActions

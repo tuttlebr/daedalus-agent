@@ -520,6 +520,8 @@ impl Agent {
             });
         }
         let started = Instant::now();
+        let mut searches = HashMap::<String, crate::search_progress::SourceSearch>::new();
+        let mut search_revision = self.revision;
         let mut error_counts = HashMap::<String, usize>::new();
         let mut invalid_batches = 0;
         let mut validation_recovery = crate::tool_contracts::Recovery::default();
@@ -1734,6 +1736,24 @@ impl Agent {
                         );
                     }
                 }
+                if search_revision != self.revision {
+                    searches.clear();
+                    search_revision = self.revision;
+                }
+                let is_source_search = group == "native:perplexity_search"
+                    || preparation
+                        .as_ref()
+                        .and_then(|p| p.mcp.as_ref())
+                        .is_some_and(|mcp| mcp.is_source_search(&name));
+                let search_guidance = if !outcome.is_error && !outcome.terminal && is_source_search
+                {
+                    searches
+                        .entry(name.clone())
+                        .or_default()
+                        .guidance(&outcome.content, name.ends_with("__search_code"))
+                } else {
+                    None
+                };
                 history.push(Message::tool_result(
                     call.id,
                     call.function.name,
@@ -1743,6 +1763,8 @@ impl Agent {
                         .to_string()
                     } else if outcome.is_error {
                         json!({"status":"error", "content":outcome.content}).to_string()
+                    } else if let Some(guidance) = search_guidance {
+                        format!("{}\n\n{}", outcome.content, guidance)
                     } else {
                         outcome.content
                     },

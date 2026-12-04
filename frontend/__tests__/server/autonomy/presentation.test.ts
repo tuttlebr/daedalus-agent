@@ -178,6 +178,7 @@ it('preserves the result time while an automation retries', () => {
   const view = dashboardState(state);
   expect(Object.keys(view.actions)).toEqual(['retry']);
   expect(view.actions.retry.lastRunAt).toBe(10);
+  expect(view.actions.retry.runId).toBe('first');
   expect(view.actions.retry.status).toBe('running');
   expect(view.actions.retry.outcome?.status).toBe('deferred');
 });

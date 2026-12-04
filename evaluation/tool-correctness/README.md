@@ -136,3 +136,36 @@ all collected attempts. A new candidate requires a new output directory.
 
 `make migration` runs the deterministic research and response-presentation
 contracts; real-model experiments require a separately authorized gateway.
+
+## Search progress and two-worker research
+
+`research_trial.py` runs two Agent images against one disposable read-only
+repository. Its code index omits Markdown. Pinned directory and file reads
+provide the ground truth. The README, implementation and missing-field cases
+score exact values, source URLs and observed reads. The evaluator counts
+queries that returned only previously seen sources.
+
+A separate comparison gives one agent two independent source paths and allows
+parallel tools. Two workers each receive one of those paths. A tool-free
+synthesis turn receives their reports and file receipts. The serial worker arm
+measures the cost of running the same branches in sequence on the shared model.
+A simple lookup measures the overhead of splitting a single fact.
+
+Set `TOOL_EVAL_API_KEY` for the selected gateway and use a new private output directory.
+
+```sh
+python evaluation/tool-correctness/research_trial.py \
+  --baseline-image <baseline-image> --candidate-image <candidate-image> \
+  --model daedalus/low --base-url http://127.0.0.1:4000/v1 \
+  --route-configmap <context> <namespace> <switchyard-configmap> \
+  --output /tmp/research-pair
+```
+
+Three repetitions alternate the order of the arms. Each attempt shares a
+150-second deadline, 12 model calls, 16 tool calls, 10,000 completion tokens
+and a 40,000-token total across workers and synthesis. The gateway reserves
+input bytes plus template overhead until provider usage arrives. `summary.json`
+records a search improvement when all candidate research questions pass and
+redundant searches decrease. The two-worker gate requires all its two-source
+answers to pass, better correctness or lower median latency, and median tokens
+within 20% of the single agent. The harness checks the routed target for every call.

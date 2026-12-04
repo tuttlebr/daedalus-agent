@@ -35,7 +35,13 @@ const logger = new Logger('ConversationStore');
 // Types
 // ============================================================================
 
+type SearchTarget = {
+  conversationId: string;
+  index: number;
+  messageId?: string;
+};
 export interface ConversationState {
+  searchTarget: SearchTarget | null;
   // Core state
   conversations: Conversation[];
   selectedConversationId: string | null;
@@ -66,7 +72,10 @@ export interface ConversationActions {
   ) => void;
 
   // Selection
-  selectConversation: (id: string | null) => void;
+  selectConversation: (
+    id: string | null,
+    match?: Pick<SearchTarget, 'index' | 'messageId'>,
+  ) => void;
 
   // Messages
   addMessage: (conversationId: string, message: Message) => void;
@@ -97,6 +106,7 @@ export type ConversationStore = ConversationState & ConversationActions;
 // ============================================================================
 
 const initialState: ConversationState = {
+  searchTarget: null,
   conversations: [],
   selectedConversationId: null,
   streamingConversationIds: new Set(),
@@ -223,6 +233,8 @@ export const useConversationStore = create<ConversationStore>()(
           state.conversations = state.conversations.filter(
             (c: Conversation) => c.id !== id,
           );
+          if (state.searchTarget?.conversationId === id)
+            state.searchTarget = null;
           if (state.selectedConversationId === id) {
             state.selectedConversationId = null;
           }
@@ -245,8 +257,16 @@ export const useConversationStore = create<ConversationStore>()(
       // Selection
       // ========================================================================
 
-      selectConversation: (id) => {
+      selectConversation: (id, match) => {
         set((state) => {
+          state.searchTarget =
+            id && match
+              ? {
+                  conversationId: id,
+                  index: match.index,
+                  messageId: match.messageId,
+                }
+              : null;
           state.selectedConversationId = id;
         });
         logger.debug('Selected conversation', { id });

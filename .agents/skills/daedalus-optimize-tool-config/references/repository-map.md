@@ -19,6 +19,12 @@ when it changes. Start with `docs/architecture.md` and the affected YAML section
 | Human-facing behavior      | `frontend/server/chat/`, `frontend/pages/api/chat/async.ts`, `frontend/server/compat/`, `frontend/types/sourcePolicy.ts`: request controls, source selection, receipts, and final responses. Compatibility agent runs add a subordinate `[CALLER_INSTRUCTIONS]` message and request `response_mode: final_only`; `daedalus-model` instead forwards caller tools/history through `builder/runtime/src/model_endpoint.rs`, without the agent catalog or prompt. Follow the owning path when a prompt assumption depends on UI behavior.                                                |
 | Configuration delivery     | `deploy.sh`, `docker-compose.yaml`, `helm/daedalus/templates/config-backend-default.yaml`, `helm/daedalus/values.yaml`: which file is mounted and how overrides reach the runtime. Editing YAML is not a rollout.                                                                                                                                                                                                                                                                                                                                                                    |
 
+For owner-saved instructions, trace `frontend/server/procedures.ts` into chat
+submission. An automation discussion uses the snapshot created in
+`frontend/server/autonomy/discussion.ts` and the stream worker’s top-level
+`tool_choice`. The Rust discovery loop tracks repeated source receipts in
+`builder/runtime/src/search_progress.rs`.
+
 Search narrowly from the affected surface, for example:
 
 ```sh

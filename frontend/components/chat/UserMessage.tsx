@@ -2,6 +2,7 @@
 
 import {
   IconCopy,
+  IconBookmark,
   IconCheck,
   IconFileText,
   IconChevronDown,
@@ -10,10 +11,13 @@ import {
 import { memo, useMemo, useState } from 'react';
 
 import { Message } from '@/types/chat';
+import type { PersonalProcedure } from '@/types/procedure';
 
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
+import { ProcedureEditor } from '@/components/memory/PersonalProcedures';
 import { Avatar, Badge, IconButton } from '@/components/primitives';
 
+import { useConversationStore } from '@/state/conversationStore';
 import classNames from 'classnames';
 
 type Attachment = NonNullable<Message['attachments']>[number];
@@ -92,12 +96,15 @@ export function parseInlineDocuments(raw: string): {
 }
 
 interface UserMessageProps {
+  conversationId?: string;
   message: Message;
   messageIndex: number;
 }
 
 export const UserMessage = memo(
-  ({ message, messageIndex }: UserMessageProps) => {
+  ({ conversationId, message, messageIndex }: UserMessageProps) => {
+    const [editing, setEditing] = useState(false);
+    const [saved, setSaved] = useState<PersonalProcedure>();
     const [copied, setCopied] = useState(false);
 
     const handleCopy = () => {
@@ -115,7 +122,11 @@ export const UserMessage = memo(
     const attachments = message.attachments || [];
 
     return (
-      <div className="chat-message group flex w-full justify-end gap-3 animate-morph-in">
+      <div
+        data-message-index={messageIndex}
+        tabIndex={-1}
+        className="chat-message group flex w-full justify-end gap-3 animate-morph-in"
+      >
         <div className="flex max-w-[85%] min-w-0 flex-col items-end md:max-w-2xl">
           {/* Attachments above bubble */}
           {attachments.length > 0 && (
@@ -163,6 +174,18 @@ export const UserMessage = memo(
                 data-side="start"
                 className="message-actions touch-action-controls mt-1 flex justify-end"
               >
+                {conversationId && (
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    icon={saved ? <IconCheck /> : <IconBookmark />}
+                    aria-label={
+                      saved ? 'Edit saved procedure' : 'Save as procedure'
+                    }
+                    title={saved ? 'Edit saved procedure' : 'Save as procedure'}
+                    onClick={() => setEditing(true)}
+                  />
+                )}
                 <IconButton
                   icon={copied ? <IconCheck /> : <IconCopy />}
                   aria-label="Copy message"
@@ -175,6 +198,32 @@ export const UserMessage = memo(
           )}
         </div>
 
+        {editing && conversationId && (
+          <ProcedureEditor
+            source={{ conversationId, messageId: message.id, messageIndex }}
+            sourceLabel={
+              useConversationStore
+                .getState()
+                .conversations.find((c) => c.id === conversationId)?.name ||
+              'Chat'
+            }
+            existing={saved}
+            correction={content}
+            onClose={() => setEditing(false)}
+            onSaved={(rows) => {
+              setSaved(
+                rows.find(
+                  (p) =>
+                    p.source.conversationId === conversationId &&
+                    (message.id
+                      ? p.source.messageId === message.id
+                      : p.source.messageIndex === messageIndex),
+                ),
+              );
+              setEditing(false);
+            }}
+          />
+        )}
         {/* Compact widths give the message the space, as in a 1:1 thread. */}
         <Avatar
           role="user"

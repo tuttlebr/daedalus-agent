@@ -19,6 +19,8 @@ import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Badge, Button, Select } from '@/components/primitives';
 import { GlassCard, ModalSurface } from '@/components/surfaces';
 
+import { PersonalProcedures } from './PersonalProcedures';
+
 import { useUISettingsStore } from '@/state/uiSettingsStore';
 
 type MemoryFact = {
@@ -429,6 +431,7 @@ export function MemoryCenter() {
           </p>
         </GlassCard>
 
+        <PersonalProcedures />
         {retentionStatus && (
           <GlassCard variant="subtle" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

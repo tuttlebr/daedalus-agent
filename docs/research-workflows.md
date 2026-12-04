@@ -4,6 +4,17 @@ Research mode sends excerpts and lets the agent fetch omitted passages as
 needed, reducing how much text it resends on later model calls. It defaults
 to disabled, including in `backend/tool-calling-config.yaml`. The full workflow manages accumulated reads separately when the serving model approaches its context limit.
 
+## Repeated source searches
+
+During one run the Rust agent compares the source identifiers and passages
+returned by native Perplexity search and read-only MCP repository searches.
+The first code-search receipt explains the index’s coverage. When another query returns only material already seen, the next model round
+receives a reminder to answer from a verified source or open the source itself.
+For a question about a pinned repository, that can mean checking its README and
+the relevant implementation before reporting an evidence gap. A new source or
+passage resets the reminder. Polling tools keep their normal behavior, and user
+steering starts a new comparison.
+
 ## Output contract
 
 Set `enable_research_mode: true` on the webscrape function to expose

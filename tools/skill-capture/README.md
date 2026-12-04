@@ -31,3 +31,17 @@ it in prompts; do not treat proposed rules as instructions. Review and promotion
 are separate operations requiring evidence and approval.
 
 Verify with `python3 -m unittest discover -s tools/skill-capture/tests -v`.
+
+## A proposal from a personal procedure
+
+The owner can preview and download `procedure-observation.json` in Memory
+Center. Review the trigger, proposed rule, and source reference with the owner
+before importing an observation intended for other users.
+
+```sh
+python3 tools/skill-capture/capture.py add --kind learning --observation procedure-observation.json
+```
+
+Capture opens a ledger entry. A maintainer can then draft a bounded skill edit
+from the public observation and submit it to the existing public and held-out
+tests. [Skill evaluation and review](../skill-loop/README.md).
