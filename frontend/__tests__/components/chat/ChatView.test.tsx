@@ -59,10 +59,20 @@ vi.mock('@/components/chat/ChatInput', async () => {
 });
 
 vi.mock('@/components/chat/MessageBubble', () => ({
-  MessageBubble: ({ message, isStreaming, activityProgress, onRetry }: any) => {
+  MessageBubble: ({
+    message,
+    messageIndex,
+    isStreaming,
+    activityProgress,
+    onRetry,
+  }: any) => {
     mocks.messageRenders += 1;
     return (
-      <div data-testid="message">
+      <div
+        data-testid="message"
+        data-message-index={messageIndex}
+        tabIndex={-1}
+      >
         {message.content}
         {onRetry && (
           <button data-testid="retry" onClick={onRetry}>
@@ -155,6 +165,36 @@ describe('ChatView OAuth banner', () => {
     store.selectConversation('conv-1');
     store.setStreaming('conv-1', true);
   });
+
+  it.each([true, false])(
+    'focuses an older search result including after another message is inserted (stable ID %s)',
+    (stable) => {
+      const store = useConversationStore.getState();
+      const messages = Array.from({ length: 150 }, (_, i) => ({
+        role: 'user' as const,
+        content: 'Imported line ' + i,
+        ...(stable ? { id: 'm' + i } : {}),
+      }));
+      store.addConversation({
+        id: 'imported',
+        name: 'Imported chat',
+        folderId: null,
+        messages,
+      });
+      const { root, container } = renderChatView();
+      act(() =>
+        store.selectConversation('imported', {
+          index: stable ? 9 : 7,
+          ...(stable ? { messageId: 'm7' } : {}),
+        }),
+      );
+      act(() => vi.advanceTimersByTime(100));
+      expect(document.activeElement?.textContent).toBe('Imported line 7');
+      expect(container.contains(document.activeElement)).toBe(true);
+      expect(useConversationStore.getState().searchTarget).toBeNull();
+      act(() => root.unmount());
+    },
+  );
 
   afterEach(() => {
     vi.useRealTimers();

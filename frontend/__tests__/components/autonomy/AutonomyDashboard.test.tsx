@@ -14,6 +14,7 @@ import { AutonomyDashboard } from '@/components/autonomy/AutonomyDashboard';
 
 import { defaultConfig } from '@/server/autonomy/config';
 import { dashboardState } from '@/server/autonomy/presentation';
+import { useConversationStore, useUISettingsStore } from '@/state';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 let root: Root;
@@ -584,4 +585,56 @@ it('keeps the last result visible and identifies the automation currently runnin
     '2026-11-15T07:05:00.000Z',
   );
   expect(button('Stop action').disabled).toBe(false);
+});
+
+it('opens the recorded attempt in chat from the result shown on the dashboard', async () => {
+  const completed = {
+    ...automationAction('health', 'health', 'completed', 10),
+    kind: 'cluster_maintenance' as const,
+    responsibility: 'cluster' as const,
+  };
+  state.actions.health = {
+    ...completed,
+    runId: 'in-progress',
+    status: 'running',
+    updatedAt: 20,
+  };
+  state.runs.push({
+    id: 'recorded-run',
+    actionId: 'health',
+    kind: completed.kind,
+    responsibility: 'cluster',
+    status: 'completed',
+    startedAt: 5,
+    completedAt: 10,
+    outcome: completed.outcome,
+  });
+  const conversation = {
+    id: 'result-chat',
+    name: 'Health check result',
+    folderId: null,
+    messages: [{ role: 'assistant', content: 'Result for health.' }],
+  };
+  await render();
+  vi.mocked(fetch).mockResolvedValueOnce(response(conversation));
+  await act(async () => button('Discuss in chat').click());
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/autonomy/discuss',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ runId: 'recorded-run' }),
+    }),
+  );
+  expect(useConversationStore.getState().selectedConversationId).toBe(
+    conversation.id,
+  );
+  expect(useUISettingsStore.getState().activeView).toBe('chat');
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) =>
+          url === '/api/autonomy/state' && init?.method === 'POST',
+      ),
+  ).toEqual([]);
 });

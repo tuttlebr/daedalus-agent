@@ -168,6 +168,20 @@ configurable; **Pause all** also stops an active backend request. **Check now**
 queues eligible checks without creating duplicate pending work. Home checks each
 enabled rule that is within its configured days and months.
 
+### Discussing a scheduled result
+
+Choose **Discuss in chat** beneath a result to open a saved conversation for
+that attempt. The server looks up the run under the signed-in account and copies
+its timestamp, status, short result and up to three evidence descriptions. Raw
+service responses and evidence reference fields stay in the run record.
+Reopening the same result returns the same chat. While a retry is running, the
+button still opens the completed attempt shown in the dashboard. A result whose
+run record has expired has no discussion button.
+
+Follow-up questions use the saved snapshot. The stream worker sends
+`tool_choice: "none"` on every turn of that discussion. To request a fresh
+calendar check or device action, use the automation’s existing controls.
+
 ## Configuration and identity
 
 Set `autonomousAgent.userId` in the Helm chart to the actual account that owns the

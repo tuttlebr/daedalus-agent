@@ -183,7 +183,11 @@ export const AssistantMessage = memo(
     );
 
     return (
-      <div className="chat-message group flex w-full gap-3 animate-morph-in">
+      <div
+        data-message-index={messageIndex}
+        tabIndex={-1}
+        className="chat-message group flex w-full gap-3 animate-morph-in"
+      >
         {/* Compact widths give the response the space, as in a 1:1 thread. */}
         <Avatar
           role={isAgent ? 'agent' : 'assistant'}

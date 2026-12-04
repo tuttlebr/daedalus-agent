@@ -4,7 +4,7 @@ import { act } from 'react-dom/test-utils';
 
 import { Sidebar } from '@/components/sidebar/Sidebar';
 
-import { useConversationStore } from '@/state';
+import { useConversationStore, useUISettingsStore } from '@/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -46,6 +46,7 @@ function button(name: string): HTMLButtonElement {
 describe('Sidebar conversation selection and rename', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useUISettingsStore.getState().setSearchTerm('');
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     sessionStorage.clear();
     mocks.apiPut.mockResolvedValue({ success: true, revision: 'saved' });
@@ -79,6 +80,71 @@ describe('Sidebar conversation selection and rename', () => {
   afterEach(() => {
     act(() => root.unmount());
     document.body.innerHTML = '';
+  });
+
+  it('finds titles and message excerpts and selects the matching legacy message', async () => {
+    const chats = [
+      ['Picnic checklist', 'Bring the saffron thermos after lunch.'],
+      ['Garage inventory', 'The spare part is labeled kestrel.'],
+      ['Winter garden', 'Put the bulbs in the cobalt planter.'],
+      ['Amber calendar', 'We marked the amber date together.'],
+    ].map(([name, content], index) => ({
+      id: 'fixture-' + index,
+      name,
+      folderId: null,
+      messages: [{ role: 'user' as const, content }],
+    }));
+    act(() =>
+      useConversationStore.setState({
+        conversations: chats,
+        selectedConversationId: null,
+      }),
+    );
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="Search conversations"]',
+    )!;
+    const type = async (term: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )!.set!.call(input, term);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const terms = [
+      'Picnic',
+      'Garage',
+      'Winter',
+      'saffron',
+      'kestrel',
+      'cobalt',
+      'Amber',
+      'marzipan',
+    ];
+    for (const [index, term] of terms.entries()) {
+      await type(term);
+      const ids = chats
+        .filter((c) => document.getElementById('conversation-actions-' + c.id))
+        .map((c) => c.id);
+      expect(ids).toEqual(
+        index === 7 ? [] : [chats[[0, 1, 2, 0, 1, 2, 3][index]].id],
+      );
+    }
+    await type('KESTREL');
+    const row = Array.from(document.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('spare part is labeled kestrel'),
+    );
+    expect(row).toBeDefined();
+    act(() => row!.click());
+    expect(useConversationStore.getState().searchTarget).toMatchObject({
+      conversationId: 'fixture-1',
+      index: 0,
+    });
+    act(() => useConversationStore.getState().deleteConversation('fixture-1'));
+    expect(
+      document.getElementById('conversation-actions-fixture-1'),
+    ).toBeNull();
+    expect(useConversationStore.getState().searchTarget).toBeNull();
   });
 
   it('saves the conversation the user picks as the selection, by id', async () => {

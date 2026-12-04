@@ -100,7 +100,10 @@ def target_metadata(raw):
             "configured_provider_model": target["model"],
             "configured_effort": target.get("extra_body", {}).get(
                 "reasoning_effort",
-                target.get("extra_body", {}).get("reasoning", {}).get("effort"),
+                target.get("extra_body", {}).get("reasoning", {}).get("effort")
+                or target.get("extra_body", {})
+                .get("chat_template_kwargs", {})
+                .get("reasoning_effort"),
             ),
         }
         for name, target in config["targets"].items()

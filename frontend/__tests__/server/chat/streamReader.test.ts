@@ -131,6 +131,23 @@ describe('backend stream reader persistence', () => {
       .mockImplementation(async () => null);
   });
 
+  it('sends a server-bound discussion with tool choice none', async () => {
+    const body = controlledBody();
+    const fetch = vi.fn(async (..._args: any[]) => body.response);
+    vi.stubGlobal('fetch', fetch);
+    const reading = startBackgroundStreamReader(
+      'job-1',
+      { ...jobRequest, toolsDisabled: true },
+      jobRequest.messages,
+      'alice',
+    );
+    await settle();
+    expect(JSON.parse(fetch.mock.calls[0][1].body).tool_choice).toBe('none');
+    body.push('data: [DONE]\n\n');
+    body.push(null);
+    await reading;
+  });
+
   afterEach(() => {
     // End any stream a failed assertion left waiting for its next chunk.
     for (const body of openBodies.splice(0)) body.push(null);

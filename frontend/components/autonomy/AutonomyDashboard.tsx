@@ -13,15 +13,19 @@ import {
   AutonomyRequestError,
   autonomyResponseError,
 } from '@/utils/app/autonomyRequest';
+import { persistSelectedConversation } from '@/utils/app/conversation';
 
 import type {
   AutonomyConfig,
   AutonomyView,
   Responsibility,
 } from '@/types/autonomy';
+import type { Conversation } from '@/types/chat';
 
 import { AutomationComposer, describeWindow } from './AutomationComposer';
 import { AutonomyJson, buttonClass } from './AutonomyJson';
+
+import { useConversationStore, useUISettingsStore } from '@/state';
 
 const labels: Record<Responsibility, string> = {
   calendar: 'Calendar',
@@ -83,8 +87,10 @@ function Spinner() {
 }
 function AutomationResult({
   actions,
+  discuss,
 }: {
   actions: AutonomyView['actions'][string][];
+  discuss: (runId?: string) => React.ReactNode;
 }) {
   const latest = actions
     .filter((item) => item.outcome)
@@ -119,6 +125,7 @@ function AutomationResult({
         )}
       </dl>
       {latest?.outcome && <p>{outcomeNote(latest.outcome)}</p>}
+      {discuss(latest?.runId)}
     </div>
   );
 }
@@ -208,6 +215,46 @@ export function AutonomyDashboard() {
       setPending('');
     }
   }
+  async function openDiscussion(runId: string) {
+    if (working.current) return;
+    working.current = true;
+    setPending('discuss:' + runId);
+    setError('');
+    try {
+      const conversation = await request<Conversation>(
+        '/api/autonomy/discuss',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ runId }),
+        },
+      );
+      const store = useConversationStore.getState();
+      store.addConversation(conversation);
+      store.selectConversation(conversation.id);
+      void persistSelectedConversation(conversation.id);
+      useUISettingsStore.getState().setActiveView('chat');
+    } catch (error) {
+      setError(
+        error instanceof AutonomyRequestError
+          ? error.message
+          : 'Could not open this result.',
+      );
+    } finally {
+      setPending('');
+      working.current = false;
+    }
+  }
+  const discuss = (runId?: string) =>
+    runId && (
+      <button
+        className={buttonClass}
+        disabled={!!pending}
+        onClick={() => void openDiscussion(runId)}
+      >
+        {pending === 'discuss:' + runId ? 'Opening…' : 'Discuss in chat'}
+      </button>
+    );
   const save = (key: string, patch: unknown, message: string) =>
     perform(key, '/api/autonomy/config', patch, message, 'PUT');
   const operate = (key: string, body: unknown, message: string) =>
@@ -390,9 +437,15 @@ export function AutonomyDashboard() {
                           (item.status === 'pending' &&
                             item.dueAt <= Date.now())),
                     );
-                    const latest = actions.find(
-                      (item) => item.responsibility === name && item.outcome,
-                    );
+                    const latest = actions
+                      .filter(
+                        (item) => item.responsibility === name && item.outcome,
+                      )
+                      .sort(
+                        (a, b) =>
+                          (b.lastRunAt ?? b.updatedAt) -
+                          (a.lastRunAt ?? a.updatedAt),
+                      )[0];
                     const enabled =
                       config.enabled && config.responsibilities[name].enabled;
                     const runKey = `run:${name}`;
@@ -468,6 +521,7 @@ export function AutonomyDashboard() {
                                         } minutes`}
                                   </p>
                                   <AutomationResult
+                                    discuss={discuss}
                                     actions={actions.filter(
                                       (item) =>
                                         item.kind === 'automation' &&
@@ -534,7 +588,7 @@ export function AutonomyDashboard() {
                         {latest?.outcome && name !== 'automations' && (
                           <div>
                             <p className="text-xs text-dark-text-secondary">
-                              {timestamp(latest.updatedAt)}
+                              {timestamp(latest.lastRunAt ?? latest.updatedAt)}
                             </p>
                             <p
                               className="text-sm leading-relaxed"
@@ -542,6 +596,7 @@ export function AutonomyDashboard() {
                             >
                               {outcomeNote(latest.outcome)}
                             </p>
+                            {discuss(latest.runId)}
                           </div>
                         )}
                         {active.map((item) => (

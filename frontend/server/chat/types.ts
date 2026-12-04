@@ -25,6 +25,7 @@ export interface AsyncJobRequest {
   jobId: string;
   natBaseUrl: string;
   natSessionId?: string;
+  toolsDisabled?: boolean;
   timezone?: string;
   executionMode: 'stream' | 'document_ingest';
   documentIngest?: DocumentIngestJobRequest;

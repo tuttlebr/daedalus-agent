@@ -271,6 +271,7 @@ export async function startBackgroundStreamReader(
   );
   const payload = {
     messages: messagesForNat,
+    ...(jobRequest.toolsDisabled ? { tool_choice: 'none' } : {}),
     stream: true,
     additional_props: {
       ...(jobRequest.additionalProps || {}),

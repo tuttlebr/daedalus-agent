@@ -77,6 +77,7 @@ export default async function handler(
     const {
       baseRevision,
       revision: _clientRevision,
+      discussion: _serverDiscussion,
       ...fields
     } = updatedData as Record<string, any>;
     if (

@@ -128,6 +128,7 @@ function withSavedMetadata(
   );
   const result = {
     ...conversation,
+    ...(current?.discussion ? { discussion: current.discussion } : {}),
     folderId: current?.folderId ?? conversation.folderId,
     messages: conversation.messages.map((message) => {
       const saved = message.id ? savedMessages.get(message.id) : undefined;

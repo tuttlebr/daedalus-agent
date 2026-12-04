@@ -3,6 +3,7 @@ import { outcomeNote, shortText } from '@/utils/app/autonomyPresentation';
 import type {
   AutonomyAction,
   AutonomyState,
+  AutonomyRun,
   AutonomyView,
 } from '@/types/autonomy';
 
@@ -23,16 +24,17 @@ export function dashboardState(
   const actions: AutonomyView['actions'] = {};
   // Retrying or cancelling an action changes updatedAt. Keep its last result
   // tied to the completed attempt instead of presenting that change as a run.
-  const completedAt = new Map<string, number>();
+  const latestRuns = new Map<string, AutonomyRun>();
   for (const run of state.runs) {
-    if (run.outcome && run.completedAt !== null)
-      completedAt.set(
-        run.actionId,
-        Math.max(completedAt.get(run.actionId) ?? 0, run.completedAt),
-      );
+    if (
+      run.outcome &&
+      run.completedAt !== null &&
+      run.completedAt > (latestRuns.get(run.actionId)?.completedAt ?? -1)
+    )
+      latestRuns.set(run.actionId, run);
   }
   const lastRunAt = (item: AutonomyAction) =>
-    completedAt.get(item.id) ?? item.updatedAt;
+    latestRuns.get(item.id)?.completedAt ?? item.updatedAt;
   const visible = Object.values(state.actions).filter((item) =>
     areas.includes(item.responsibility as (typeof areas)[number]),
   );
@@ -41,6 +43,8 @@ export function dashboardState(
     (item) => item.status === 'pending' && item.dueAt <= now,
   );
   const add = (item: AutonomyAction) => {
+    const latest = latestRuns.get(item.id);
+    const outcome = latest?.outcome ?? item.outcome;
     actions[item.id] = {
       id: item.id,
       kind: item.kind,
@@ -49,7 +53,8 @@ export function dashboardState(
       dueAt: item.dueAt,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
-      ...(item.kind === 'automation' && item.outcome
+      ...(latest ? { runId: latest.id } : {}),
+      ...(outcome && (latest || item.kind === 'automation')
         ? { lastRunAt: lastRunAt(item) }
         : {}),
       attempts: item.attempts,
@@ -65,10 +70,10 @@ export function dashboardState(
               ),
             }
           : {},
-      outcome: item.outcome
+      outcome: outcome
         ? {
-            status: item.outcome.status,
-            summary: outcomeNote(item.outcome),
+            status: outcome.status,
+            summary: outcomeNote(outcome),
             reportVersion: 1,
           }
         : null,
@@ -96,11 +101,7 @@ export function dashboardState(
   for (const area of areas) {
     const latest = visible
       .filter((item) => item.responsibility === area && item.outcome)
-      .sort((a, b) =>
-        area === 'automations'
-          ? lastRunAt(b) - lastRunAt(a)
-          : b.updatedAt - a.updatedAt,
-      )[0];
+      .sort((a, b) => lastRunAt(b) - lastRunAt(a))[0];
     if (latest) add(latest);
     // Keep every running action stoppable, plus a bounded sample of queued work.
     running.filter((item) => item.responsibility === area).forEach(add);

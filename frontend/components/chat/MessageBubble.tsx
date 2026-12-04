@@ -54,7 +54,11 @@ export const MessageBubble = memo(
     // System messages
     if (message.role === 'system') {
       return (
-        <div className="flex justify-center py-2">
+        <div
+          data-message-index={messageIndex}
+          tabIndex={-1}
+          className="flex justify-center py-2"
+        >
           <span className="px-3 py-1 text-xs text-dark-text-muted bg-fill/[0.03] rounded-full border border-separator/70">
             {message.content}
           </span>
@@ -64,7 +68,13 @@ export const MessageBubble = memo(
 
     // User messages
     if (message.role === 'user') {
-      return <UserMessage message={message} messageIndex={messageIndex} />;
+      return (
+        <UserMessage
+          conversationId={conversationId}
+          message={message}
+          messageIndex={messageIndex}
+        />
+      );
     }
 
     // Assistant and agent messages

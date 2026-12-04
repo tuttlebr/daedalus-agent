@@ -75,6 +75,7 @@ mod provider;
 mod public_http;
 mod reranker_order;
 mod response_policy;
+mod search_progress;
 mod storage;
 mod telemetry;
 mod tool_contracts;

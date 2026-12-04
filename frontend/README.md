@@ -38,6 +38,23 @@ deletions. Browser caches, the selected-conversation pointer, jobs and uploaded
 media retain their separate cache/retention policies. Saves are checked against
 a server-issued revision; see [RELIABILITY.md](RELIABILITY.md).
 
+The sidebar searches titles and message text in the signed-in user’s loaded history.
+A message match shows an excerpt. Selecting it opens the newest matching message,
+including older imported messages that have only a position in the conversation.
+
+### Personal procedures
+
+Choose **Save as procedure** on one of your messages. Edit the instruction and
+enter a phrase that should trigger it, such as “morning briefing”. Future saved
+chats for your account use the instruction when your request includes that
+phrase. In **Memory Center → Personal procedures**, you can edit the instruction
+or its trigger, undo a change, or remove it. Procedures live in the frontend’s
+Redis store and work on installations without a separate memory service.
+
+**Prepare shared proposal** previews the instruction and its source reference.
+The downloaded observation enters the repository’s skill review process when
+a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/README.md).
+
 ## Runtime Model
 
 The frontend deployment uses `scripts/start-runtime.js` to run Next.js on port
