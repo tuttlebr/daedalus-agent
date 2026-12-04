@@ -65,8 +65,7 @@ inputs, explain each input's role and how they combine.
 
 Use a clear initial brief and bounded corrections. Do not repeatedly generate
 variations unless the requested deliverable or a visible defect warrants it.
-Use [creative-ideation](../creative-ideation/SKILL.md) only when concept
-exploration is actually requested.
+Explore alternative concepts when the user asks for them.
 
 ## Template and trend steering examples
 
