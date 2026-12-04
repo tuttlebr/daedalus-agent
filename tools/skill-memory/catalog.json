@@ -7,13 +7,6 @@
     "pinned": true
   },
   {
-    "name": "creative-ideation",
-    "path": "skills/creative-ideation/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/9bec6ddb9737cfa3698cb900b9e51ea1f4bcd759/skills/creative-ideation",
-    "pinned": false
-  },
-  {
     "name": "daily-summary",
     "path": "skills/daily-summary/SKILL.md",
     "provenance": "derived",
@@ -82,6 +75,13 @@
     "provenance": "derived",
     "source": "https://github.com/tuttlebr/daedalus-agent/tree/f61ad643a0228258c18244079d1226344d9b1043/skills/network-health-check",
     "pinned": true
+  },
+  {
+    "name": "prose-editing",
+    "path": "skills/prose-editing/SKILL.md",
+    "provenance": "derived",
+    "source": "https://github.com/tuttlebr/daedalus-agent/tree/cb9872fb9f403800394b2d23cc057efc3048c6d0/skills/prose-editing",
+    "pinned": false
   },
   {
     "name": "unifi-network",

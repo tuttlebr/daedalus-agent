@@ -69,9 +69,8 @@ rollback implementation), and the actual leaf-tool schemas.
 | Inbox prioritization and chat drafts | email-inbox-triage        | bubblewrap-agent-workflow for files; daily-summary retains its source window and format                                               |
 | Prose editing                        | prose-editing             | bubblewrap-agent-workflow for file publication                                                                                        |
 | UI copy and autonomous result text   | humanizer                 | use embedded mode and retain the caller's result schema                                                                               |
-| Ideation                             | creative-ideation         | requested implementation or image skill                                                                                               |
 | Recent topic and community research  | last30days                | bubblewrap-agent-workflow for files; daily-summary retains its briefing contract                                                      |
-| Image generation/edit                | image-creation            | creative-ideation only for open concept exploration                                                                                   |
+| Image generation/edit                | image-creation            | —                                                                                                                                     |
 | Sandbox commands/files               | bubblewrap-agent-workflow | devops-engineer for adapter/deployment changes                                                                                        |
 | CI/CD, images, delivery              | devops-engineer           | kubernetes-specialist for cluster objects                                                                                             |
 | Kubernetes objects and diagnosis     | kubernetes-specialist     | network-health-check for external network evidence                                                                                    |
