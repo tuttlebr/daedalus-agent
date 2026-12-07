@@ -228,6 +228,7 @@ def test_deploy_dry_run_does_not_generate_or_install_credentials(deploy_fixture)
     assert not bundle.exists()
     assert {item["tool"] for item in records} == {"helm"}
     assert "contentCredentials.mode=local" in result.stdout
+    assert "contentCredentials.creatorName=Icarus" in result.stdout
     assert "daedalus-c2pa-dry-run" in result.stdout
 
 

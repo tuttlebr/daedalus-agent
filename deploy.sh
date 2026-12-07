@@ -174,7 +174,7 @@ if [[ "$DRY_RUN" == true ]]; then
   CONTENT_CREDENTIALS_HELM_ARGS=(
     --set-string contentCredentials.mode=local
     --set-string contentCredentials.existingSecret=daedalus-c2pa-dry-run # gitleaks:allow -- public Kubernetes resource name, not key material
-    --set-string "contentCredentials.creatorName=Brandon Tuttle"
+    --set-string contentCredentials.creatorName=Icarus
     --set-string contentCredentials.signingAlgorithm=es256
     --set-string contentCredentials.certificateKey=chain.pem
     --set-string contentCredentials.privateKeyKey=key.pem

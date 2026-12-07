@@ -17,6 +17,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_CREATOR_NAME = "Icarus"
 _SOURCE_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
 _MODEL_NAME = "Daedalus-Create"
 _ALGORITHMS = {"es256", "es384", "es512", "ps256", "ps384", "ps512"}
@@ -32,7 +33,7 @@ class SigningConfig:
     certificate: str = ""
     private_key: str = ""
     algorithm: str = "es256"
-    creator: str = "Brandon Tuttle"
+    creator: str = DEFAULT_CREATOR_NAME
 
     @classmethod
     def from_env(cls) -> SigningConfig:
@@ -46,7 +47,7 @@ class SigningConfig:
             certificate=os.getenv("C2PA_CERTIFICATE_FILE", "").strip(),
             private_key=os.getenv("C2PA_PRIVATE_KEY_FILE", "").strip(),
             algorithm=os.getenv("C2PA_SIGNING_ALGORITHM", "es256").strip().lower(),
-            creator=os.getenv("C2PA_CREATOR_NAME", "Brandon Tuttle").strip(),
+            creator=os.getenv("C2PA_CREATOR_NAME", DEFAULT_CREATOR_NAME).strip(),
         )
         if config.algorithm not in _ALGORITHMS or not config.creator:
             raise ContentCredentialsError("Invalid C2PA signing algorithm or creator.")

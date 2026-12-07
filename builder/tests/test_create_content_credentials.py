@@ -52,7 +52,7 @@ def test_cli_generates_private_valid_bundle_and_refuses_overwrite(tmp_path):
     key = serialization.load_pem_private_key(files["key.pem"], password=None)
     assert key.public_key() == leaf.public_key()
     report = json.loads(files["verification.json"])
-    assert report["creator"] == "Brandon Tuttle"
+    assert report["creator"] == "Icarus"
     assert report["validationState"] == "Valid"
     with c2pa.Reader("image/png", io.BytesIO(files["signed-example.png"])) as reader:
         assert reader.get_validation_state() == "Valid"
@@ -78,7 +78,7 @@ def test_cli_generates_private_valid_bundle_and_refuses_overwrite(tmp_path):
     assert loaded.stdout.splitlines() == [
         "local",
         str(bundle / "chain.pem"),
-        "Brandon Tuttle",
+        "Icarus",
     ]
     again = run_script(bundle)
     assert again.returncode != 0
@@ -185,6 +185,22 @@ def test_ensure_reuses_valid_credentials_without_rewriting_them(tmp_path, genera
     assert not list(tmp_path.glob("credentials.backup-*"))
 
 
+def test_ensure_replaces_previous_creator_and_preserves_signed_example(
+    tmp_path, generator
+):
+    bundle = tmp_path / "credentials"
+    previous = generator.generate_bundle(bundle, creator="Previous Creator")
+    original = (bundle / "signed-example.png").read_bytes()
+
+    result = run_script(bundle, "--ensure")
+    assert result.returncode == 0, result.stderr
+    current = generator.validate_bundle(bundle, "Icarus")
+    assert current["kubernetesSecret"] != previous["kubernetesSecret"]
+    (backup,) = tmp_path.glob("credentials.backup-*")
+    assert (backup / "signed-example.png").read_bytes() == original
+    assert generator.validate_bundle(backup, "Previous Creator") == previous
+
+
 @pytest.mark.parametrize(
     "broken",
     [
@@ -247,7 +263,7 @@ def test_ensure_replaces_invalid_bundle_and_preserves_backup(
     report, action = generator.ensure_bundle(bundle)
     assert action == "Replaced"
     assert report["kubernetesSecret"] != first["kubernetesSecret"]
-    assert report == generator.validate_bundle(bundle, "Brandon Tuttle")
+    assert report == generator.validate_bundle(bundle, "Icarus")
     backups = list(tmp_path.glob("credentials.backup-*"))
     assert len(backups) == 1
     assert before == {p.name: p.read_bytes() for p in backups[0].iterdir()}

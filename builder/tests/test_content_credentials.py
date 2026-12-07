@@ -38,7 +38,7 @@ def credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("C2PA_CERTIFICATE_FILE", str(bundle / "chain.pem"))
     monkeypatch.setenv("C2PA_PRIVATE_KEY_FILE", str(bundle / "key.pem"))
     monkeypatch.setenv("C2PA_SIGNING_ALGORITHM", "es256")
-    monkeypatch.setenv("C2PA_CREATOR_NAME", "Brandon Tuttle")
+    monkeypatch.delenv("C2PA_CREATOR_NAME", raising=False)
     return bundle
 
 
@@ -64,7 +64,7 @@ def read_manifest(data, mime="image/png"):
 def assert_manifest_attribution(manifest, action):
     assert manifest["claim_generator_info"][0]["name"] == "Daedalus Agent"
     assertions = {a["label"]: a["data"] for a in manifest["assertions"]}
-    assert assertions["cawg.metadata"]["dc:creator"] == ["Brandon Tuttle"]
+    assert assertions["cawg.metadata"]["dc:creator"] == ["Icarus"]
     assert assertions["cawg.metadata"]["Iptc4xmpExt:DigitalSourceType"].endswith(
         "/trainedAlgorithmicMedia"
     )

@@ -45,6 +45,9 @@ def test_only_backend_receives_signing_configuration_and_needed_credentials(mode
     if mode == "off":
         assert not volumes
     else:
+        assert [
+            entry["value"] for entry in env if entry["name"] == "C2PA_CREATOR_NAME"
+        ] == ["Icarus"]
         assert volumes[0]["secret"]["secretName"] == "signing-certificate"
         assert {item["path"] for item in volumes[0]["secret"]["items"]} == (
             {"chain.pem", "key.pem"}

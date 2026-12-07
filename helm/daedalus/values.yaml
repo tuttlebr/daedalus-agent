@@ -134,7 +134,7 @@ contextServices:
 # Keep off until credentials are provisioned. See docs/content-credentials.md.
 contentCredentials:
   mode: 'off' # off | local; generate credentials with scripts/create_content_credentials.py
-  creatorName: Brandon Tuttle
+  creatorName: Icarus
   signingAlgorithm: es256
   existingSecret: '' # Secret containing the local certificate chain and signing key
   certificateKey: chain.pem

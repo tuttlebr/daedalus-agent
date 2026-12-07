@@ -38,6 +38,7 @@ from PIL import Image
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / "builder" / "nat_helpers" / "src"))
 from nat_helpers.content_credentials import (  # noqa: E402
+    DEFAULT_CREATOR_NAME,
     ContentCredentialsError,
     sign_final_image,
 )
@@ -235,7 +236,7 @@ def _output_path(output_dir: Path) -> Path:
 def generate_bundle(
     output_dir: Path,
     *,
-    creator: str = "Brandon Tuttle",
+    creator: str = DEFAULT_CREATOR_NAME,
     days: int = 365,
     secret_name: str | None = None,
 ) -> dict:
@@ -333,7 +334,7 @@ def validate_bundle(
 def ensure_bundle(
     output_dir: Path,
     *,
-    creator: str = "Brandon Tuttle",
+    creator: str = DEFAULT_CREATOR_NAME,
     days: int = 365,
     secret_name: str | None = None,
 ) -> tuple[dict, str]:
@@ -406,7 +407,7 @@ def main(argv=None) -> int:
         type=Path,
         default=Path.home() / ".config/daedalus/content-credentials",
     )
-    parser.add_argument("--creator", default="Brandon Tuttle")
+    parser.add_argument("--creator", default=DEFAULT_CREATOR_NAME)
     parser.add_argument(
         "--ensure",
         action="store_true",
