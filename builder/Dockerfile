@@ -222,5 +222,15 @@ COPY --from=skills --chown=1000:1000 . /skills
 # without granting write access or recursively making every file executable.
 RUN find /workspace /skills ! -type l -exec chmod a+rX {} +
 
+# Apply Ubuntu security updates to the shipped image even when the build
+# toolchain and Python dependency layers come from cache.
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --only-upgrade -y \
+        libc6 libc-bin libdbus-1-3 && \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.39-0ubuntu8.13 && \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc-bin)" ge 2.39-0ubuntu8.13 && \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libdbus-1-3)" ge 1.14.10-4ubuntu4.2 && \
+    rm -rf /var/lib/apt/lists/*
+
 USER 1000:1000
 ENTRYPOINT ["python", "entrypoint.py"]
