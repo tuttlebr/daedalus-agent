@@ -56,6 +56,14 @@ without tools for discussion, quoted instructions, prohibitions, or clarificatio
 It neither infers authorization nor forces a call. This adds a model round for
 such no-call responses; semantic correctness still requires evaluation.
 
+During chat, the Agent checks short English replies that announce an immediate
+step such as “Let me read it.” If the model ends its turn there while tools are
+available, the Agent keeps the run open for another model call. The model gets
+the earlier tool results and can take the next authorized step, answer, or
+explain a blocker. It can also confirm that the user asked for the wording
+itself. Two consecutive progress-only replies end with an incomplete-response
+error. These checks count toward the run's iteration limit.
+
 The shared policy also covers requests that describe a situation. The model
 answers a hypothetical, dry run or what-if from the facts in the request and its
 procedures. It reads live or private data when the user asks for a tool or live

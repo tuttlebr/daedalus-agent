@@ -17,11 +17,18 @@ pub struct ResponseText {
     emitted: bool,
     separate: bool,
     text: String,
+    block_start: usize,
 }
 
 impl ResponseText {
     pub fn begin_block(&mut self) {
         self.separate = self.emitted;
+        self.block_start = self.text.len();
+    }
+
+    /// Includes visible text from interrupted attempts resumed in this block.
+    pub fn block(&self) -> &str {
+        &self.text[self.block_start..]
     }
 
     pub async fn delta(&mut self, events: &Events, content: &str) -> Result<()> {

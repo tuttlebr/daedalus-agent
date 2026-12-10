@@ -532,6 +532,7 @@ impl Agent {
         let mut decode_recoveries = 0;
         let mut retrying_decode = false;
         let mut resume_text = false;
+        let mut progress_draft: Option<String> = None;
         let mut response_text = ResponseText::default();
         let mut briefing_recovery = BriefingRecovery::None;
         let mut briefing_fallback_started = false;
@@ -556,6 +557,7 @@ impl Agent {
             .map(|m| m.content.clone())
             .unwrap_or_default();
         let initial_menu = crate::tool_contracts::initial_menu(&prepared.tools, &query);
+        let mut latest_steering = None;
         response_policy.observe_user(&query);
         while (report_problems.is_empty() && iterations < prepared.max_iterations)
             || (briefing_recovery == BriefingRecovery::SourcedText && !briefing_fallback_started)
@@ -564,6 +566,7 @@ impl Agent {
             self.drain().await?;
             for (_, instruction) in &self.pending {
                 response_policy.observe_user(instruction);
+                latest_steering = Some(instruction.clone());
             }
             // A retry continues already visible text, potentially mid-word.
             // Tool rounds and steering instead begin a new response block.
@@ -578,6 +581,7 @@ impl Agent {
                 // answers the steering rather than continuing that text.
                 resume_text = false;
                 retrying_decode = false;
+                progress_draft = None;
             }
             iterations += 1;
             let briefing_text_fallback = briefing_recovery == BriefingRecovery::SourcedText;
@@ -595,7 +599,8 @@ impl Agent {
             let withhold_text = response_policy.final_only()
                 || requirement.pending()
                 || review_tool_omission
-                || retry_renderer;
+                || retry_renderer
+                || progress_draft.is_some();
             let available = |tool: &&ToolDefinition| {
                 !briefing_text_fallback
                     && (!retry_renderer || tool.name == BRIEFING_RENDERER)
@@ -619,6 +624,11 @@ impl Agent {
                 .cloned()
                 .collect();
             let mut guidance = Vec::new();
+            if progress_draft.is_some() {
+                guidance.push(
+                    "Your last message announced another step. Use the results already in this conversation. If the user's request needs another permitted action, call the tool now. Otherwise give the findings or explain what you need to finish. Do not repeat completed actions. If the user asked for wording such as a draft or translation and your last message is the requested text, quote that message verbatim in double quotation marks to keep it.",
+                );
+            }
             if resume_text {
                 guidance.push(
                     "The previous model stream was interrupted. Continue from the assistant text already delivered without repeating it. Use the completed tool results in the conversation; do not repeat completed tool actions. Tool calls from the interrupted response were not executed.",
@@ -1152,26 +1162,64 @@ impl Agent {
                 Self::attach_guidance(&mut history, crate::autonomy_output::GUIDANCE);
                 continue;
             }
-            if let Some(message) = completed.message() {
+            let keep_draft = calls.is_empty()
+                && progress_draft.as_deref().is_some_and(|draft| {
+                    partial
+                        .trim()
+                        .strip_prefix(['"', '“'])
+                        .and_then(|text| text.strip_suffix(['"', '”']))
+                        == Some(draft.trim())
+                });
+            if !keep_draft && let Some(message) = completed.message() {
                 history.push(message);
             }
             if calls.is_empty() {
                 if !self.pending.is_empty() {
                     continue;
                 }
+                let reply = if withhold_text {
+                    &partial
+                } else {
+                    response_text.block()
+                };
+                let progress = !final_synthesis
+                    && tool_count > 0
+                    && crate::tool_contracts::announces_work(
+                        reply,
+                        latest_steering.as_deref().unwrap_or(&query),
+                    );
+                if progress {
+                    tracing::info!(
+                        event = "progress_without_tool_call",
+                        model_call,
+                        repeated = progress_draft.is_some()
+                    );
+                    if progress_draft.is_none() {
+                        progress_draft = Some(reply.to_owned());
+                        continue;
+                    }
+                }
                 if !self.handle.finish_if_idle(&self.inbox).await {
                     continue;
+                }
+                if progress {
+                    bail!("Model response did not complete");
                 }
                 if partial.is_empty() && !resumed {
                     bail!("Model completed without an answer");
                 }
-                if withhold_text {
+                if let Some(draft) = progress_draft.as_deref().filter(|_| keep_draft) {
+                    if response_policy.final_only() {
+                        response_text.delta(&self.events, draft).await?;
+                    }
+                } else if withhold_text {
                     response_text.delta(&self.events, &partial).await?;
                 }
                 self.events.usage(self.handle.metrics.snapshot()).await?;
                 self.events.finish("stop").await?;
                 return Ok(());
             }
+            progress_draft = None;
             if briefing_text_fallback {
                 bail!("Briefing text fallback proposed tools despite disabled tool access");
             }
@@ -2362,7 +2410,12 @@ mod tests {
                 .into_response();
         }
         // Like the Python service, report the state for the next call.
-        let mut result = json!({"event":"result","data":{"content":format!("result for {query}"),
+        let content = match query.as_str() {
+            "find confirmation" => "Matching thread: thread-42".to_owned(),
+            "thread-42" => "Entry confirmation: bib 317".to_owned(),
+            _ => format!("result for {query}"),
+        };
+        let mut result = json!({"event":"result","data":{"content":content,
             "executor_state":{"last_query":query}}});
         if matches!(query.as_str(), "invalid catalog" | "conflicting catalog") {
             let bad = if query == "invalid catalog" {
@@ -2781,6 +2834,159 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn progress_without_a_call_continues_from_the_completed_search() {
+        let update = "Found a promising thread. Let me read it.";
+        for mode in ["streaming", "final_only"] {
+            let outcome = run_scripted(
+                json!({"lookup_tool":{"_type":"rss_feed"}}),
+                json!({"tools":["lookup_tool"]}),
+                "Find the confirmation and tell me which bib it lists.",
+                vec![
+                    completed(vec![call(
+                        "search",
+                        "lookup_tool",
+                        r#"{"query":"find confirmation"}"#,
+                    )]),
+                    completed(vec![text(update)]),
+                    completed(vec![call(
+                        "read",
+                        "lookup_tool",
+                        r#"{"query":"thread-42"}"#,
+                    )]),
+                    completed(vec![text("The confirmation lists bib 317.")]),
+                ],
+                json!({}),
+                None,
+                json!({"response_mode":mode}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 4);
+            assert_eq!(outcome.tool_calls.len(), 2);
+            let input = &outcome.requests[2]["input"];
+            assert!(input.as_array().unwrap().iter().any(|item| {
+                item["type"] == "function_call_output"
+                    && item["call_id"] == "search"
+                    && item["output"]
+                        .to_string()
+                        .contains("Matching thread: thread-42")
+            }));
+            assert!(
+                outcome.requests[3]["input"]
+                    .to_string()
+                    .contains("Entry confirmation: bib 317")
+            );
+            assert_eq!(
+                outcome.stream.matches(update).count(),
+                usize::from(mode == "streaming")
+            );
+            assert!(outcome.stream.contains("The confirmation lists bib 317."));
+            assert_eq!(
+                outcome.stream.matches(r#""finish_reason":"stop""#).count(),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_progress_without_a_call_has_a_bounded_failure() {
+        let outcome = run(
+            clocks(),
+            json!({"tools":["clock"]}),
+            "Find the current time.",
+            vec![
+                completed(vec![text("I'll check the time.")]),
+                completed(vec![text("I’m still working on it.")]),
+            ],
+        )
+        .await;
+        assert_eq!(
+            outcome.result.unwrap_err().to_string(),
+            "Model response did not complete"
+        );
+        assert_eq!(outcome.requests.len(), 2);
+        assert!(outcome.tool_calls.is_empty());
+        assert!(!outcome.stream.contains(r#""finish_reason":"stop""#));
+    }
+
+    #[tokio::test]
+    async fn progress_review_preserves_the_callers_tool_choice_and_exact_text() {
+        let reply = "Let me look it up.";
+        for (query, fields) in [
+            ("Reply exactly: Let me look it up.", json!({})),
+            (
+                "Draft a one-line acknowledgement.",
+                json!({"tool_choice":"none"}),
+            ),
+        ] {
+            let outcome = run_scripted(
+                clocks(),
+                json!({"tools":["clock"]}),
+                query,
+                vec![completed(vec![text(reply)])],
+                json!({}),
+                None,
+                fields,
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 1);
+            assert!(outcome.tool_calls.is_empty());
+            assert!(outcome.stream.contains(reply));
+        }
+    }
+
+    #[tokio::test]
+    async fn progress_wording_requested_as_a_draft_is_returned_once() {
+        let draft = "I’ll review the report this afternoon.";
+        let confirmation = format!("\u{201c}{draft}\u{201d}");
+        for mode in ["streaming", "final_only"] {
+            let outcome = run_scripted(
+                clocks(),
+                json!({"tools":["clock"]}),
+                "Write a short first-person reply promising to review the report.",
+                vec![
+                    completed(vec![text(draft)]),
+                    completed(vec![text(&confirmation)]),
+                ],
+                json!({}),
+                None,
+                json!({"response_mode":mode}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 2);
+            assert!(outcome.requests[1]["input"].to_string().contains(draft));
+            assert_eq!(outcome.stream.matches(draft).count(), 1);
+            assert!(!outcome.stream.contains(&confirmation));
+            assert!(outcome.tool_calls.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resumed_stream_reviews_the_whole_progress_update() {
+        let outcome = run_scripted(
+            clocks(),
+            json!({"tools":["clock"]}),
+            "Check the current time.",
+            vec![
+                paced(&["Let me ch"], 0, true),
+                completed(vec![text("eck it.")]),
+                completed(vec![call("now", "clock", "{}")]),
+                completed(vec![text("The clock returned its reading.")]),
+            ],
+            json!({"max_retries":1,"request_timeout":1}),
+            None,
+            json!({}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 4);
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        assert!(outcome.stream.contains("The clock returned its reading."));
     }
 
     #[tokio::test]

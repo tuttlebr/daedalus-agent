@@ -14,6 +14,45 @@ pub static POLICY: LazyLock<Value> = LazyLock::new(|| {
         .expect("bundled tool policy is valid JSON")
 });
 
+/// Some providers end a turn immediately after announcing their next action.
+/// Recognize short, unquoted progress updates for a completion review. The
+/// caller still decides which tools the model is allowed to request.
+pub fn announces_work(reply: &str, user_request: &str) -> bool {
+    static SENTENCES: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[.!?]\s+|\n").unwrap());
+    static PROGRESS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?ix)^(?:(?:first|next|now),?\s+)?(?:",
+            r"(?:let\s+me|i(?:['’]ll|\s+will|['’]m\s+going\s+to|\s+am\s+going\s+to))\s+",
+            r"(?:check|read|open|look|search|find|fetch|pull|inspect|verify|review|try|run|",
+            r"research|investigate|continue|finish|compare|test)\b",
+            r"|i(?:['’]m|\s+am)\s+(?:still\s+working|working\s+on\s+(?:it|this|that)|",
+            r"(?:still\s+)?(?:looking\s+(?:into|up)|checking|searching|investigating|researching))\b)",
+        ))
+        .unwrap()
+    });
+    static DEFERRED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?ix)\b(?:(?:if|when|once|after)\s+you|tomorrow|later|",
+            r"(?:next|every|on)\s+(?:day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+        )).unwrap()
+    });
+    let reply = reply.trim();
+    if reply.len() > 512
+        || reply.is_empty()
+        || reply.ends_with(['?', '"', '”', '`'])
+        || user_request.contains(reply)
+    {
+        return false;
+    }
+    let paragraph = reply.rsplit("\n\n").next().unwrap_or(reply);
+    if paragraph.starts_with(['>', '"', '“', '`']) {
+        return false;
+    }
+    let last = SENTENCES.split(paragraph).last().unwrap_or("").trim();
+    PROGRESS.is_match(last) && !DEFERRED.is_match(last)
+}
+
 /// Reduce first-step schema distraction for explicitly named capabilities.
 /// This is only a model-facing menu, never an instruction to execute anything.
 /// The full authorized catalogue returns on the next iteration, including after
@@ -329,6 +368,31 @@ impl Catalog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn completion_review_distinguishes_announced_work_from_finished_replies() {
+        for reply in [
+            "Found the index. Let me open the guide.",
+            "Now, I’ll verify the result.",
+            "I'm still working on that.",
+            "I am going to search the other source.",
+        ] {
+            assert!(announces_work(reply, "Find the result."), "{reply}");
+        }
+        for reply in [
+            "The guide gives 317. Let me know if you'd like the link.",
+            "I’ll check tomorrow.",
+            "I’ll read it once you provide the file.",
+            "I’m looking forward to the race.",
+            "I'm working from home.",
+            "I found the source. Which entry should I read?",
+            "The example says “Let me read it.”",
+            "> Let me check the guide.",
+            "Let me check. The result is 317.",
+        ] {
+            assert!(!announces_work(reply, "Find the result."), "{reply}");
+        }
+    }
 
     fn tool() -> ToolDefinition {
         ToolDefinition {
