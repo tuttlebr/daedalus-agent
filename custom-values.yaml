@@ -42,8 +42,8 @@ images:
     # Repository-owned, security-updated Redis Stack 7.4.0-v8 image. Keep
     # this version compatible with the persisted AOF/RDB data.
     repository: daedalus.ddns.me:5050/btuttle/daedalus
-    tag: redis-0.1.0
-    digest: ''
+    tag: redis-glibc-3.19-56af66873e40
+    digest: 'sha256:56af66873e407443bf9638b66b289b435a31dbf7bc1b61e50e38e88175284ae7'
     pullPolicy: Always
 
 # Give document upload/download code only the dedicated object-store

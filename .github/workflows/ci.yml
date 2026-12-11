@@ -121,20 +121,11 @@ jobs:
   builder-integration:
     name: Persistence Integration Tests
     runs-on: ubuntu-latest
-    services:
-      redis:
-        image: redis/redis-stack-server:7.4.0-v8@sha256:798ab84d9f266936b034ab11c4d04a2b8e4b441884c5aa7d17ac951eefdf742a
-        env:
-          REDIS_ARGS: --requirepass ci-real-redis-password
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli -a ci-real-redis-password --no-auth-warning ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Start the patched Redis fixture
+        run: docker compose -f frontend/e2e/docker-compose.yml up -d --build --wait redis
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -152,7 +143,7 @@ jobs:
         working-directory: builder
         env:
           PYTEST_USE_REAL_REDIS: '1'
-          REDIS_URL: redis://default:ci-real-redis-password@localhost:6379
+          REDIS_URL: redis://default:e2e-redis-password@localhost:16379
         run: pytest -m integration -v
 
       - name: Set up Node for frontend persistence tests
@@ -169,8 +160,12 @@ jobs:
       - name: Run frontend integration tests against real Redis
         working-directory: frontend
         env:
-          REDIS_URL: redis://default:ci-real-redis-password@localhost:6379
+          REDIS_URL: redis://default:e2e-redis-password@localhost:16379
         run: npm run test:integration
+
+      - name: Stop the Redis fixture
+        if: always()
+        run: docker compose -f frontend/e2e/docker-compose.yml down --volumes
 
   frontend:
     name: Frontend Checks
