@@ -1,0 +1,25 @@
+name: Feature proposal
+description: Suggest a change and explain the use case.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/tuttlebr/daedalus-agent/issues?q=is%3Aissue) first.
+        [Report vulnerabilities privately](https://github.com/tuttlebr/daedalus-agent/security/advisories/new). Remove chat history, prompts, cookies, attachments and model keys.
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What are you trying to do and who would benefit?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: What would change for a user?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives and tradeoffs
+      description: Mention workarounds, compatibility or ongoing maintenance.

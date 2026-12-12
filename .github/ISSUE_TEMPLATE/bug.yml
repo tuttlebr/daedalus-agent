@@ -1,0 +1,31 @@
+name: Bug report
+description: Describe a reproducible problem.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/tuttlebr/daedalus-agent/issues?q=is%3Aissue) first.
+        [Report vulnerabilities privately](https://github.com/tuttlebr/daedalus-agent/security/advisories/new). Remove chat history, prompts, cookies, attachments and model keys.
+  - type: input
+    attributes:
+      label: Revision and setup
+      description: Browser, workflow and optional services. Include a commit or release if known.
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: Give a minimal example with invented data.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Actual behavior
+      description: Include a short redacted error message if useful.
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/tuttlebr/daedalus-agent/security/advisories/new
+    about: Keep security details out of public issues and pull requests.
+  - name: Help and troubleshooting
+    url: https://github.com/tuttlebr/daedalus-agent/blob/main/SUPPORT.md
+    about: Find setup instructions and what to include in a question.

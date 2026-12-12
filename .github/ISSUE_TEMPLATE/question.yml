@@ -1,0 +1,19 @@
+name: Question
+description: Ask for help with setup or usage.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/tuttlebr/daedalus-agent/issues?q=is%3Aissue) first.
+        [Report vulnerabilities privately](https://github.com/tuttlebr/daedalus-agent/security/advisories/new). Remove chat history, prompts, cookies, attachments and model keys.
+  - type: textarea
+    attributes:
+      label: Question
+      description: What are you trying to accomplish?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What have you tried?
+      description: Browser, workflow and optional services. Mention any guides or examples you followed.

@@ -168,3 +168,8 @@ yarn-error.log*
 # Written by frontend/scripts/inject-precache.js during `npm run build`.
 frontend/public/precache-manifest.json
 test-proxy.sh
+
+# Local credentials and development files
+.kube/
+kubeconfig
+*.kubeconfig

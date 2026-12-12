@@ -111,4 +111,4 @@ features or dependencies in an issue first; see `CONTRIBUTING.md`.
 
 Start local configuration from `.env.example`. Keep credentials, conversations,
 and personal deployment data out of commits, logs, and fixtures. Report
-vulnerabilities privately as described in `CONTRIBUTING.md`.
+vulnerabilities privately as described in [the security policy](SECURITY.md).

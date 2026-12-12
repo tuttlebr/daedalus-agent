@@ -1,0 +1,38 @@
+name: Accessibility barrier
+description: Report a task that is difficult or impossible to complete.
+labels: [accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/tuttlebr/daedalus-agent/issues?q=is%3Aissue) first.
+        [Report vulnerabilities privately](https://github.com/tuttlebr/daedalus-agent/security/advisories/new). Remove chat history, prompts, cookies, attachments and model keys.
+  - type: textarea
+    attributes:
+      label: Task and steps
+      description: Where did you run into the barrier? Text alone is enough.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected and actual behavior
+      description: What did you expect and what got in the way?
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Impact
+      options:
+        - Blocked with no workaround
+        - Difficult but a workaround exists
+        - Inconsistent or confusing
+        - Minor inconvenience
+        - Unsure
+  - type: input
+    attributes:
+      label: Environment
+      description: Version, OS, browser, terminal or assistive technology if relevant. Share only what you want to.
+  - type: textarea
+    attributes:
+      label: Workaround or suggestion
+      description: What would help you complete the task?

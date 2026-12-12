@@ -18,9 +18,14 @@ The agent keeps results from tools already started and uses your direction for
 the next model round. See the [request path](docs/architecture.md#request-path)
 for the execution and recovery boundaries.
 
-Forks are welcome. I build Daedalus for the two of us and rarely seek
-contributions. I maintain it in my spare time, without a support team,
-a guaranteed response time or a release schedule.
+Forks and focused fixes are welcome. I maintain Daedalus in my spare time,
+without a guaranteed response time or release schedule.
+
+Daedalus is my personal project. It has no company affiliation.
+
+[Get help](SUPPORT.md) · [Accessibility](SUPPORT.md#accessibility) ·
+[Contribute](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·
+[Report a vulnerability](SECURITY.md#report-a-vulnerability) · [License](#license)
 
 ## Start here
 
@@ -153,4 +158,8 @@ and tracing.
 
 ## License
 
-[Apache 2.0](LICENSE).
+The original work in this repository is licensed under the
+[Apache License, Version 2.0](LICENSE).
+See the [runtime notices](builder/runtime/notices/README.md) and the
+[license for last30days](skills/last30days/LICENSE). Third-party code, skills,
+fonts and model assets retain their own terms.

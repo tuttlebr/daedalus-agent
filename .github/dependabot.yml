@@ -1,0 +1,55 @@
+# Keep routine updates small enough for one maintainer to review.
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: 'npm'
+    directory: '/frontend'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: 'cargo'
+    directory: '/builder/runtime'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: 'uv'
+    directory: '/builder'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: 'gomod'
+    directory: '/vendor-images/seaweedfs'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: 'docker'
+    directories:
+      - '/builder'
+      - '/frontend'
+      - '/redis'
+      - '/vendor-images/*'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compatible-updates:
+        update-types: [minor, patch]

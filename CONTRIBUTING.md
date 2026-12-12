@@ -7,6 +7,10 @@ features need to fit a project that one person can understand and maintain.
 
 ## Start small
 
+A small first change could improve a local setup step or turn a reproducible
+chat problem into a frontend test.
+Search [existing issues](https://github.com/tuttlebr/daedalus-agent/issues?q=is%3Aissue) before opening another.
+
 Read the [README](README.md) and [code map](docs/architecture.md), then try the
 local chat configuration. You can fork the app, adapt a tool, or use a component
 without adopting my home deployment. The repository uses the [Apache 2.0
@@ -114,14 +118,22 @@ steps you could not test in the
 [pull request description](.github/pull_request_template.md). Never put real
 credentials, conversations, or private model endpoints in examples or fixtures.
 
-## Security reports
+## Working together
 
-Report a suspected vulnerability privately through the repository's GitHub
-security advisories ("Report a vulnerability" under the Security tab) instead
-of a public issue or pull request. Include the commit, the affected
-component, reproduction steps and the impact you observed; redact credentials
-and personal content. Fixes land through the normal review path once the
-report is confirmed.
+Follow the [code of conduct](CODE_OF_CONDUCT.md). [Get help](SUPPORT.md) or
+[report a vulnerability privately](SECURITY.md#report-a-vulnerability).
+I'm [Brandon Tuttle](https://github.com/tuttlebr), the maintainer. I make the
+final call on scope, merges and releases. I review changes as time allows.
+Explain tradeoffs on the issue or pull request so others can follow the
+decision. If I decline a change, you're welcome to bring new evidence or a
+smaller proposal.
+
+Fork the repository or use a branch you can push to. Start from `main`,
+follow the surrounding style and add a regression test for changed behavior.
+Keep the diff focused. Update examples with the code and check
+[accessibility](SUPPORT.md#accessibility) where relevant. Submit only work you
+have the right to contribute under [Apache 2.0](LICENSE). Identify third-party
+sources, versions and licenses, preserve notices and mark your modifications.
 
 ## Pull requests
 
