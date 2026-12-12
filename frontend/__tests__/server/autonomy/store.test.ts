@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { applyConfigPatch, defaultConfig } from '@/server/autonomy/config';
+import { parseAutomationPlan } from '@/server/autonomy/planning';
 import {
   autonomyKey,
   cancelAction,
@@ -8,6 +9,7 @@ import {
   getConfig,
   getState,
   requestResponsibility,
+  saveAutomationPlan,
   saveConfig,
 } from '@/server/autonomy/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,6 +81,25 @@ describe('strict charter config', () => {
     expect(config.responsibilities.lighting.enabled).toBe(true);
   });
 });
+it('rejects a stale settings plan without overwriting a later edit or notifying twice', async () => {
+  const plan = parseAutomationPlan(
+    {
+      type: 'settings',
+      responsibility: 'lighting',
+      settings: { enabled: false },
+    },
+    await getConfig('alice'),
+    '',
+  );
+  const saved = await saveAutomationPlan('alice', plan);
+  expect(saved.responsibilities.lighting.enabled).toBe(false);
+  await saveConfig('alice', { enabled: false });
+  mock.publish.mockClear();
+  await expect(saveAutomationPlan('alice', plan)).rejects.toThrow();
+  expect(await getConfig('alice')).toEqual({ ...saved, enabled: false });
+  expect(mock.publish).not.toHaveBeenCalled();
+});
+
 it('reads only the new user-scoped config namespace', async () => {
   mock.data.set(
     'autonomy:alice:config',

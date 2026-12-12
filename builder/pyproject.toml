@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "builder-tests"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 description = "Test suite for Daedalus builder packages"
 
 [project.optional-dependencies]
@@ -24,6 +24,7 @@ test = [
     "urllib3>=2.8,<3",
     "idna>=3.15",
     "pyyaml>=6",
+    "soupsieve>=4.0,<5",
     "pillow>=13.0.0,<14",
     "httpcore>=0.18",
     # Real feed parsing and HTML conversion, so the RSS and public-content

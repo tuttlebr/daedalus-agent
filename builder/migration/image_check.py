@@ -287,6 +287,10 @@ def environment(
             "1",
             "-subj",
             "/CN=fixture-ca",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -306,7 +310,11 @@ def environment(
             "-addext",
             "subjectAltName=DNS:localhost,IP:127.0.0.1",
             "-addext",
-            "basicConstraints=CA:FALSE",
+            "basicConstraints=critical,CA:FALSE",
+            "-addext",
+            "keyUsage=critical,digitalSignature,keyEncipherment",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

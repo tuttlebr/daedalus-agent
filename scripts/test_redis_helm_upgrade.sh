@@ -373,16 +373,15 @@ assert_workload_acls() {
     JSON.SET autonomy:acl-fixture:config '$' '{"enabled":false}'
   assert_acl_value daedalus-autonomous "$autonomous_password" '{"enabled":false}' \
     JSON.GET autonomy:acl-fixture:config
-  assert_acl_value daedalus-autonomous "$autonomous_password" OK \
-    SET autonomous:acl-fixture:workspace:identity fixture
-  assert_acl_value daedalus-autonomous "$autonomous_password" fixture \
-    GET autonomous:acl-fixture:workspace:identity
+  # The worker owns the charter keyspace. Legacy workspace keys are off limits.
+  assert_acl_denied daedalus-autonomous "$autonomous_password" SET autonomous:acl-fixture:workspace:identity fixture
+  assert_acl_denied daedalus-autonomous "$autonomous_password" GET autonomous:acl-fixture:workspace:identity
   assert_acl_denied daedalus-autonomous "$autonomous_password" GET session:fixture
   assert_acl_denied daedalus-autonomous "$autonomous_password" GET autonomous:acl-fixture:unrelated
   redis_cli "$application_password" DEL daedalus:acl-fixture \
     nat/object_store/acl-fixture/tokens/fixture \
     user:acl-fixture:video:fixture video:acl-fixture:fixture \
-    autonomy:acl-fixture:config autonomous:acl-fixture:workspace:identity >/dev/null
+    autonomy:acl-fixture:config >/dev/null
 }
 
 assert_fixture() {

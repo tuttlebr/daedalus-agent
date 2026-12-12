@@ -29,9 +29,9 @@ to 3.5.10-r0. The frontend requires 3.5.9-r2 or later for both libraries.
 - SeaweedFS retains release 4.46 and its existing runtime filesystem, with signed
   Alpine runtime packages pinned to Brotli 1.2.1-r0, curl/libcurl 8.23.0-r0 and
   zlib 1.4-r0 (CVE-2026-85091 and CVE-2026-4738).
-  Its Go executable is rebuilt from checksum-verified source with Go 1.26.10, which
+  Its Go executable is rebuilt from checksum-verified source with Go 1.26.12, which
   fixes [the standard library issue](https://pkg.go.dev/vuln/GO-2026-6809),
-  and the pinned gRPC fix. The build pins `golang.org/x/net` 0.60.0
+  and the pinned gRPC fix. The build pins `golang.org/x/net` 0.62.0
   for [the HTTP/2 SETTINGS issue](https://pkg.go.dev/vuln/GO-2026-6611).
   `go.mod` and `go.sum` retain that fix and its required Go module updates.
   This also fixes

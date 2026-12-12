@@ -1,5 +1,5 @@
 # Retain the release's filesystem and entrypoint with targeted security updates.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
 ENV GOTOOLCHAIN=local
 ADD --checksum=sha256:2e042bfe3e0be78c97af2cd3f5502bdf0b204bfc110b68f719e1b5557ea5a1e0 https://codeload.github.com/seaweedfs/seaweedfs/tar.gz/d997fba1575583a89cf0cc50dc0150642286c86d /tmp/source.tar.gz
 RUN mkdir /source && tar -xzf /tmp/source.tar.gz --strip-components=1 -C /source
