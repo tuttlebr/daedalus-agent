@@ -79,7 +79,7 @@ unused fields disappear. Required values cannot be null, blank, or empty;
 input alternatives are rejected before leaf I/O. The existing tool-specific
 ownership, URL, capability, and service checks still apply.
 
-The Rust loop compiles catalog validators once per run and validates every call
+The Rust loop caches validators by schema and checks every call
 in a completed model batch before scheduling calls. Invalid calls receive
 structured correction feedback and never execute; valid siblings execute under
 the usual authorization and approval gates. The correction guidance travels
@@ -89,9 +89,11 @@ routing gateway would classify again. Ordinary tools get one correction.
 A second invalid proposal disables that tool for the remainder of the run while
 other tools and synthesis continue. A successful correction restores its allowance
 before disabling, but a disabled tool stays disabled until the next run.
-Unrelated successes cannot reset an invalid tool's allowance. Rejection logs
-identify only advertised tools, schema constraints and JSON types, never argument
-values. Missing facts must be resolved from supplied context, existing results or
+Unrelated successes cannot reset an invalid tool's allowance. For a missing
+required field, the correction lists the omitted keys once per object. The
+Agent takes those names from the advertised schema. It keeps argument values
+and private object keys out of rejection logs.
+Missing facts must be resolved from supplied context, existing results or
 available memory rather than guessed. Required-tool requests still fail if the
 required capability cannot succeed. The final charter submission uses the bounded
 report repair described in [Autonomy](autonomy.md#validation).

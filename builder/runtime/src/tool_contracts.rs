@@ -318,49 +318,91 @@ impl Catalog {
             }
         }
         self.call_ids.extend(batch_ids);
-        Ok(calls.iter().map(|call| {
-            let name = call.function.name.as_str();
-            if !allowed.iter().any(|tool| tool.name == name) {
-                return "Tool is unavailable in this phase. Choose an advertised tool.".into();
+        Ok(calls
+            .iter()
+            .map(|call| {
+                let name = call.function.name.as_str();
+                if !allowed.iter().any(|tool| tool.name == name) {
+                    return "Tool is unavailable in this phase. Choose an advertised tool.".into();
+                }
+                let Some((schema, _, validator)) = self.entries.get(name) else {
+                    return "Tool is unavailable. Choose an advertised tool.".into();
+                };
+                if !call.function.arguments.is_object() {
+                    return "Arguments must be a JSON object.".into();
+                }
+                argument_problem(schema, validator, &call.function.arguments)
+            })
+            .collect())
+    }
+}
+
+/// Describe only advertised constraints and JSON types. Validator error messages
+/// and instance paths can contain private argument values or property names.
+fn argument_problem(
+    schema: &Value,
+    validator: &jsonschema::Validator,
+    arguments: &Value,
+) -> String {
+    let mut details = Vec::new();
+    let mut reported_required = HashSet::new();
+    for error in validator.iter_errors(arguments).take(4) {
+        let path = error.schema_path().to_string();
+        let Some(constraint) = schema.pointer(&path) else {
+            details.push(path);
+            continue;
+        };
+        // One error per missing field can fill the diagnostic budget with
+        // copies of the same list. Report all omissions once per object.
+        if matches!(
+            error.kind(),
+            jsonschema::error::ValidationErrorKind::Required { .. }
+        ) && let Some(required) = constraint.as_array()
+            && let Some(object) = error.instance().as_object()
+        {
+            if reported_required
+                .insert((error.schema_path().clone(), error.instance_path().clone()))
+            {
+                let missing = Value::Array(
+                    required
+                        .iter()
+                        .filter(|key| key.as_str().is_some_and(|k| !object.contains_key(k)))
+                        .cloned()
+                        .collect(),
+                );
+                details.push(format!("{path} missing {missing}"));
             }
-            let Some((schema, _, validator)) = self.entries.get(name) else {
-                return "Tool is unavailable. Choose an advertised tool.".into();
-            };
-            if !call.function.arguments.is_object() {
-                return "Arguments must be a JSON object.".into();
-            }
-            // Use only advertised schema content, never validation error Display:
-            // the latter can echo private argument values. Include constraints
-            // so union failures explain the accepted types and bounds.
-            let paths: Vec<_> = validator.iter_errors(&call.function.arguments)
-                .take(4).map(|error| {
-                    let path = error.schema_path().to_string();
-                    match schema.pointer(&path) {
-                        Some(constraint) => {
-                            let kind = match error.instance().as_ref() {
-                                Value::Null => "null",
-                                Value::Bool(_) => "boolean",
-                                Value::Number(_) => "number",
-                                Value::String(_) => "string",
-                                Value::Array(_) => "array",
-                                Value::Object(_) => "object",
-                            };
-                            let allowed = path.strip_suffix("/additionalProperties")
-                                .and_then(|parent| schema.pointer(parent))
-                                .and_then(|parent| parent.get("properties"))
-                                .and_then(Value::as_object)
-                                .map(|properties| format!(" Allowed fields: {}.",
-                                    properties.keys().cloned().collect::<Vec<_>>().join(", ")))
-                                .unwrap_or_default();
-                            format!("{path}: {constraint} (received {kind}).{allowed}")
-                        },
-                        None => path,
-                    }
-                }).collect();
-            if paths.is_empty() { String::new() } else {
-                format!("Arguments violate the tool schema at {}. Supply only valid operation fields.", paths.join(", "))
-            }
-        }).collect())
+            continue;
+        }
+        let kind = match error.instance().as_ref() {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        let allowed = path
+            .strip_suffix("/additionalProperties")
+            .and_then(|parent| schema.pointer(parent))
+            .and_then(|parent| parent.get("properties"))
+            .and_then(Value::as_object)
+            .map(|properties| {
+                format!(
+                    " Allowed fields: {}.",
+                    properties.keys().cloned().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .unwrap_or_default();
+        details.push(format!("{path}: {constraint} (received {kind}).{allowed}"));
+    }
+    if details.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Arguments violate the tool schema at {}. Supply only valid operation fields.",
+            details.join(", ")
+        )
     }
 }
 
@@ -655,6 +697,65 @@ mod tests {
             )
             .unwrap();
         assert!(errors[0].contains("Allowed fields: id"));
+        assert!(!errors[0].contains("PRIVATE"));
+    }
+
+    #[test]
+    fn missing_keys_are_grouped_per_object_without_echoing_private_paths_or_values() {
+        let nested = ToolDefinition {
+            parameters: json!({"type":"object","additionalProperties":{
+                "type":"object","required":["present","a","b"],
+                "properties":{"items":{"type":"array","minItems":1}}
+            }}),
+            ..tool()
+        };
+        let mut catalog = Catalog::default();
+        catalog.add(&nested).unwrap();
+        let errors = catalog
+            .check_batch(
+                &[call(
+                    "bad",
+                    "read",
+                    json!({
+                        "PRIVATE/first":{"present":"PRIVATE-VALUE","items":[]},
+                        "PRIVATE/second":{"present":null,"a":false}
+                    }),
+                )],
+                &[nested],
+            )
+            .unwrap();
+        let detail = &errors[0];
+        assert_eq!(detail.matches("/required").count(), 2, "{detail}");
+        assert!(detail.contains(r#"missing ["a","b"]"#), "{detail}");
+        assert!(detail.contains(r#"missing ["b"]"#), "{detail}");
+        assert!(detail.contains("minItems"));
+        assert!(!detail.contains("present"));
+        assert!(!detail.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn required_feedback_includes_omissions_beyond_the_error_limit() {
+        let nested = ToolDefinition {
+            parameters: json!({
+                "$defs":{"entry":{"type":"object","required":["a","b","c","d","e","f"]}},
+                "type":"object","properties":{"records":{"type":"array","items":{"$ref":"#/$defs/entry"}}}
+            }),
+            ..tool()
+        };
+        let mut catalog = Catalog::default();
+        catalog.add(&nested).unwrap();
+        let errors = catalog
+            .check_batch(
+                &[call("bad", "read", json!({"records":[{"d":"PRIVATE"}]}))],
+                &[nested],
+            )
+            .unwrap();
+        assert_eq!(errors[0].matches("/required").count(), 1, "{}", errors[0]);
+        assert!(
+            errors[0].contains(r#"missing ["a","b","c","e","f"]"#),
+            "{}",
+            errors[0]
+        );
         assert!(!errors[0].contains("PRIVATE"));
     }
 

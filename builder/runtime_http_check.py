@@ -404,6 +404,7 @@ class Peers:
                             "APPROVAL",
                             "POLICY_CONFLICT",
                             "RENDERER_FALLBACK",
+                            "RENDERER_MISSING_FIELDS",
                             "RENDERER_WIRE_REPAIR",
                             "RENDERER_SUCCESS",
                             "RENDERER_ENCODED",
@@ -591,6 +592,7 @@ class Peers:
                     )
                     or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
                     or scenario in ("RENDERER_FALLBACK", "RENDERER_WIRE_REPAIR")
+                    or (scenario == "RENDERER_MISSING_FIELDS" and result_count == 1)
                     or (
                         scenario
                         in ("CONTRACT_REPAIR", "CONTRACT_UNKNOWN", "CONTRACT_REUSED")
@@ -667,7 +669,12 @@ class Peers:
                         else ["fixture_mcp__conflicting_read", "current_datetime_tool"]
                         if scenario == "POLICY_CONFLICT"
                         else ["briefing_renderer_tool"]
-                        if scenario in ("RENDERER_SUCCESS", "RENDERER_ENCODED")
+                        if scenario
+                        in (
+                            "RENDERER_SUCCESS",
+                            "RENDERER_ENCODED",
+                            "RENDERER_MISSING_FIELDS",
+                        )
                         else ["briefing_renderer_tool", "fixture_mcp__next_read"]
                         if scenario == "RENDERER_FALLBACK" and has_result
                         else ["fixture_mcp__slow_read", "fixture_mcp__next_read"]
@@ -821,6 +828,7 @@ class Peers:
                         if name == "briefing_renderer_tool" and scenario in (
                             "RENDERER_SUCCESS",
                             "RENDERER_ENCODED",
+                            "RENDERER_MISSING_FIELDS",
                             "RENDERER_WIRE_REPAIR",
                         ):
                             renderer = next(
@@ -836,6 +844,12 @@ class Peers:
                                     / "tests/fixtures/daily_summary_dense_edition.json"
                                 ).read_text()
                             )
+                            if scenario == "RENDERER_MISSING_FIELDS" and not has_result:
+                                del (
+                                    edition["policy_version"],
+                                    edition["operations_details"],
+                                )
+                                edition["coverage"] = []
                             arguments = json.dumps(
                                 {
                                     "edition": json.dumps(edition)
@@ -2189,6 +2203,29 @@ def check(
                 ), rendered
                 assert "Function Complete: briefing_renderer_tool" in rendered, rendered
                 assert len(peers.requests) == before + 1
+                before = len(peers.requests)
+                corrected = chat(
+                    "Run my daily briefing. RENDERER_MISSING_FIELDS",
+                    "renderer-missing-fields",
+                )
+                assert '"finish_reason":"stop"' in corrected
+                assert "<!doctype html>" in corrected.lower()
+                assert corrected.count("Function Start: briefing_renderer_tool") == 1
+                assert len(peers.requests) == before + 2
+                continuation = peers.requests[-1]["input"]
+                proposal = next(
+                    i for i in continuation if i.get("type") == "function_call"
+                )
+                receipt = next(
+                    i for i in continuation if i.get("type") == "function_call_output"
+                )
+                assert receipt["call_id"] == proposal["call_id"]
+                rejection = json.loads(receipt["output"])
+                assert rejection["executed"] is False
+                detail = rejection["detail"]
+                assert detail.count("/edition/required") == 1
+                assert 'missing ["policy_version","operations_details"]' in detail
+                assert "minItems" in detail
                 before = len(peers.requests)
                 repaired = chat(
                     "Run my daily briefing. RENDERER_WIRE_REPAIR",
