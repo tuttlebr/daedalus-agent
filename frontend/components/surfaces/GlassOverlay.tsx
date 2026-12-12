@@ -15,8 +15,7 @@ export interface GlassOverlayProps {
 }
 
 /**
- * Full-screen overlay with glass backdrop.
- * Used for mobile sidebar, modals, and sheets.
+ * The drawer owns its material. Other dialogs use a solid reading surface.
  */
 export const GlassOverlay = memo(
   ({

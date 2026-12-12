@@ -20,7 +20,7 @@ export function AppearanceSettings() {
     (s) => s.setReduceTransparency,
   );
   return (
-    <div className="min-w-0 space-y-1">
+    <div className="app-appearance min-w-0 space-y-1">
       <fieldset className="min-w-0">
         <legend className="pb-1.5 text-xs font-medium text-muted">
           Appearance
@@ -29,7 +29,7 @@ export function AppearanceSettings() {
           {choices.map(({ value, label, Icon }) => (
             <label
               key={value}
-              className="relative flex min-w-[4rem] flex-[1_1_0] cursor-pointer"
+              className="relative flex min-w-0 flex-1 cursor-pointer"
             >
               <input
                 className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"

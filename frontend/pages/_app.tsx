@@ -105,8 +105,7 @@ function App({ Component, pageProps }: AppProps<{}>) {
           right: 'max(1rem, env(safe-area-inset-right))',
         }}
       />
-      <OfflineIndicator />
-      <InstallPrompt />
+      {router.pathname === '/' ? <InstallPrompt /> : <OfflineIndicator />}
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <ErrorBoundary resetKey={router.asPath}>

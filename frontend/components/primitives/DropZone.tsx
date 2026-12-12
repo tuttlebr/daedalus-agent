@@ -56,21 +56,15 @@ export const DropZone = memo(
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        className={classNames(
-          'relative transition-all duration-200',
-          isDragging && !disabled && 'ring-2 ring-focus bg-nvidia-green/5',
-          className,
-        )}
+        className={classNames('relative', className)}
       >
         {children}
 
         {/* Drag overlay */}
         {isDragging && !disabled && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-dark-bg-primary/80 backdrop-blur-sm rounded-xl border-2 border-dashed border-nvidia-green/60">
-            <div className="flex flex-col items-center gap-2 text-nvidia-green">
-              <IconUpload size={32} />
-              <span className="text-sm font-medium">Drop files here</span>
-            </div>
+          <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center gap-2 rounded-[inherit] border-2 border-dashed border-nvidia-green bg-app text-primary">
+            <IconUpload size={20} aria-hidden="true" />
+            <span className="text-sm font-medium">Drop files here</span>
           </div>
         )}
       </div>

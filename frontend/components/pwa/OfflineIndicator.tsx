@@ -3,22 +3,19 @@
 import { IconWifi, IconWifiOff } from '@tabler/icons-react';
 import { memo, useState, useEffect } from 'react';
 
-import classNames from 'classnames';
-
-/**
- * Fixed toast at top center showing offline/online status.
- * Auto-hides 3s after coming back online.
- */
+/** Reserve a row above the toolbar so status never obscures a command. */
 export const OfflineIndicator = memo(() => {
   const [isOffline, setIsOffline] = useState(false);
   const [showReconnected, setShowReconnected] = useState(false);
 
   useEffect(() => {
+    let timeout: ReturnType<typeof setTimeout>;
     const goOffline = () => setIsOffline(true);
     const goOnline = () => {
+      clearTimeout(timeout);
       setIsOffline(false);
       setShowReconnected(true);
-      setTimeout(() => setShowReconnected(false), 3000);
+      timeout = setTimeout(() => setShowReconnected(false), 3000);
     };
 
     // Check initial state
@@ -27,6 +24,7 @@ export const OfflineIndicator = memo(() => {
     window.addEventListener('offline', goOffline);
     window.addEventListener('online', goOnline);
     return () => {
+      clearTimeout(timeout);
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('online', goOnline);
     };
@@ -38,23 +36,16 @@ export const OfflineIndicator = memo(() => {
     <div
       role="status"
       aria-live="polite"
-      className={classNames(
-        'fixed top-safe-top left-1/2 -translate-x-1/2 z-[100] mt-3',
-        'flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium',
-        'backdrop-blur-xl border shadow-lg animate-slide-up',
-        isOffline
-          ? 'bg-error/15 border-error text-primary'
-          : 'bg-nvidia-green/15 border-nvidia-green/30 text-nvidia-green',
-      )}
+      className="app-network-status flex flex-none items-center justify-center gap-2 bg-panel px-4 py-1.5 text-sm font-medium text-primary"
     >
       {isOffline ? (
         <>
-          <IconWifiOff size={16} />
+          <IconWifiOff size={16} aria-hidden="true" />
           <span>You are offline</span>
         </>
       ) : (
         <>
-          <IconWifi size={16} />
+          <IconWifi size={16} aria-hidden="true" />
           <span>Back online</span>
         </>
       )}

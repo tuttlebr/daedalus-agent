@@ -16,14 +16,15 @@ interface uses Tabler icons.
   edges stay in place when switching tabs. Phones omit message avatars, as in
   a one-to-one thread. Responses collapse only when they would hide a
   substantial part of a long answer.
-- Liquid Glass layering: content scrolls beneath the toolbar and, on wider
-  windows with the keyboard closed, beneath the composer, which float over it.
-  Scroll containers reserve both heights, measured as they change, so first
-  and last items rest clear of the controls; a reader at the newest message
-  stays there when the composer grows. A scroll edge fades content into the
-  canvas under each bar. The canvas washes fade out near the top and bottom
-  edges, so Safari's title bar, the toolbar edge and the composer edge meet
-  one flat canvas color. Dark mode uses a lossless, dithered background to
+- On wider windows, content scrolls under the floating toolbar and composer.
+  The scroll container reserves their measured heights so the first and last
+  items rest clear of the controls. Growing the composer keeps the latest
+  reply in view for readers at the bottom and preserves the position of
+  readers higher in the conversation. Search results land below the toolbar
+  with room for keyboard focus.
+  A scroll edge fades content into the canvas under each bar. The background
+  tints fade near the top and bottom edges, so Safari's title bar, the toolbar
+  and the composer meet one flat color. Dark mode uses a dithered background to
   smooth the two tints across large displays. Its top and bottom slices keep
   the 8rem fade as the window resizes. After changing the palette or dark
   wash strength, run `node scripts/generate-dark-canvas.mjs` from `frontend/`.
@@ -55,34 +56,41 @@ interface uses Tabler icons.
   controls, separators, and filled actions. Light, Dark, and System appearance
   are available in the sidebar and sign-in screen. The System choice follows
   changes while the app is open. Existing explicit saved choices are retained.
-- Translucency is reserved for navigation and toolbars. Content cards and
-  settings sheets use solid surfaces. Increased contrast removes backdrop
-  filters and makes the scroll edges opaque. WebKit does not report the
-  system's Reduce Transparency setting to pages, so a Reduce transparency
-  switch beside Appearance does the same; it persists and applies before
-  hydration. Reduced motion removes transitions and smooth scrolling.
-  Forced-colors selection retains a visible outline. Scroll indicators are
-  the platform's own, so macOS and iOS overlay scrollers follow system
-  settings and appearance.
-- Five peer destinations remain visible in the mobile tab bar, whose items
-  share its width while every label fits on one line. Commands are placed in
-  toolbars. Wider windows, including phones in landscape, use one toolbar
-  with the sidebar toggle, labeled tabs with arrow/Home/End navigation and
-  the shown destination's own controls: in Chat, the conversation title and
-  New chat; in Create, the mode and panel controls; elsewhere, Refresh and
-  workspace commands. Without the toolbar, those controls stay in the page.
-  Single toolbar commands are glass circles and related ones share a glass
-  group, all one height. Tab labels give way to icons before a title or a
-  destination's controls are squeezed. The toolbar's New chat appears while
-  the sidebar is hidden, since the open sidebar offers New Chat; wide windows
-  close the sidebar from the toolbar, and the phone drawer keeps its Close
-  button. The sidebar has an adjustable divider and lists conversations
-  only; destinations are not repeated there. Visited tabs retain drafts,
-  selections, and scroll position.
+- Each floating group of controls shares one backdrop. Navigation, toolbars
+  and composers use a tint that keeps labels legible if the browser leaves
+  the backdrop sharp. The sidebar and Create inspector use a denser fill.
+  Conversation menus and Create popovers open over other controls, so they
+  use a solid canvas. Cards, settings sheets and editors also stay solid.
+  Offline and reconnect notices occupy a row above the toolbar so the
+  conversation title and commands stay visible.
+- Reduced transparency, increased contrast and forced colors turn off
+  backdrop filters. The Reduce transparency switch beside Appearance works
+  even when the browser doesn't expose the system preference. The saved
+  choice applies before hydration. Reduced motion removes transitions and
+  smooth scrolling. Forced colors retain a selection outline and a native
+  checkbox for the transparency setting. Scroll indicators follow the
+  platform's settings and appearance.
+- The mobile tab bar keeps all five destinations visible. Tabs share the
+  width equally when every label fits. At large text sizes, labels replace
+  icons and whole buttons wrap to another row. Visited tabs retain drafts,
+  selections and scroll position.
+- Wider windows, including phones in landscape, use a single toolbar. It
+  holds the sidebar toggle, tabs with arrow, Home and End navigation, and
+  the current destination's controls. Chat shows the conversation title
+  and New chat. Create shows the mode and panel controls. Autonomy keeps
+  Refresh and pause controls in its page header. Toolbar commands appear as
+  circles or groups of equal height. Tab labels yield to icons when space
+  runs short.
+- The sidebar lists conversations and has an adjustable divider. Its New
+  Chat command takes the place of the one in the toolbar. The toolbar toggle
+  closes it on wider windows. The phone drawer has a Close button.
 - Destinations other than Chat share one page header: a title with an
   optional status, a description, and commands that move into the toolbar on
   wide windows. View switches and filters share one segmented control: a
   raised thumb on a tinted track, or a glass group inside the toolbar.
+  Narrow sidebars hide decorative icons before splitting an appearance label.
+  Memory categories share a row and stack when enlarged text needs more room.
+  The stacked tabs support the Up and Down arrow keys.
 - An HTML response names itself and holds all its commands, including View
   fullscreen, in one header inside its message, and its page's corners are
   concentric with the bubble's. In a narrow message the command labels give
@@ -108,9 +116,15 @@ interface uses Tabler icons.
   as the rest of the app. Search is directly available; separate buttons expand
   child steps and open details. Details use a scrollable modal with keyboard
   dismissal and focus return, so they remain readable in a narrow chat column.
-- Create headers wrap when text grows. Custom image dimensions retain visible
-  labels and associate validation feedback with both inputs. Failed memory saves
-  display their error inside the editor and keep the draft available for retry.
+- Create headers wrap when text grows. On phones the gallery and prompt
+  share a scrollable column so a long draft leaves the actions reachable.
+  When the keyboard opens, the prompt fits the remaining space and the
+  column keeps the focused field in view.
+  The gallery uses fewer columns when space is tight. Its captions have a
+  dark backing under every line, even on a white image. Custom image dimensions
+  retain visible labels and associate validation feedback with both inputs.
+  If a memory fails to save, the editor shows the error and keeps the draft
+  available for retry.
 - Conversation selection and row actions are separate native buttons. Canceling
   a rename returns focus without dismissing the history drawer. Autonomy dates
   use the current appearance, feed articles have names and valid day grouping,
@@ -200,12 +214,14 @@ HIG informs this web implementation.
 - [Dark Mode](https://developer.apple.com/design/human-interface-guidelines/dark-mode)
 - [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
 - [Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)
+- [Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
 
 ## Verification
 
 `e2e/tests/hig-design.spec.ts` uses deterministic API fixtures to inspect all
 five destinations in light/dark appearance, enlarged text, reduced motion,
-increased contrast, navigation state, and modal keyboard behavior. Axe checks
+increased contrast, navigation state, solid popovers and modal keyboard
+behavior. It also checks toolbar clearance during network changes. Axe checks
 WCAG A/AA rules in each destination. Screenshots are saved with test results.
 The existing `ui-layout.spec.ts` checks the mobile keyboard and fullscreen
 HTML/Markdown, including the viewer's single toolbar and window inset. The agentic suite covers authenticated streaming, cancellation,
@@ -259,9 +275,10 @@ bottom navigation is hidden; keyboard-open layout does not add it again.
 
 Safari receives Share → Add to Home Screen instructions, including the optional
 Open as Web App setting on newer iOS releases. Installed apps suppress those
-instructions. The prompt respects dismissal and stays out of typing and modal
-flows. Launch branding uses the manifest and Apple touch icon; square app icons
-are not declared as full-screen startup images.
+instructions. The prompt appears only in the main app, so it leaves the sign-in
+controls visible. It respects dismissal and hides during typing and modal
+flows. The manifest and Apple touch icon supply the launch branding. Keep
+square icons out of the full-screen startup images.
 
 Downloads prepared asynchronously use `useFileSave`: iOS receives an in-app
 Save action after the bytes are ready, and that new tap opens the native share

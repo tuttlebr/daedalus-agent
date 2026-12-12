@@ -39,7 +39,6 @@
   --raised-secondary: var(--palette-steel);
   --bubble-secondary: var(--palette-slate);
   --glass-tint: var(--palette-white);
-  --glass-opacity: 0.74;
   --glass-edge: rgb(var(--palette-navy) / 0.13);
   --glass-highlight: rgb(var(--palette-white) / 0.95);
   --glass-shadow: 0 8px 32px -12px rgb(var(--palette-slate) / 0.2),
@@ -77,7 +76,6 @@ html.dark,
   --raised-secondary: var(--palette-snow);
   --bubble-secondary: var(--palette-glacier);
   --glass-tint: var(--palette-navy);
-  --glass-opacity: 0.8;
   --glass-edge: rgb(var(--palette-white) / 0.18);
   --glass-highlight: rgb(var(--palette-white) / 0.18);
   --glass-shadow: 0 12px 36px -12px rgb(0 0 0 / 0.48),
@@ -114,9 +112,8 @@ html.dark,
   /* Opaque by default: unsupported browsers get the same readable hierarchy. */
   --glass-background: rgb(var(--glass-tint));
   --glass-filter: none;
-  --navigation-background: rgb(var(--glass-tint));
   --reflection-end-opacity: 0.12;
-  --sidebar-tint-opacity: 0.9;
+  --sidebar-tint-opacity: 0.97;
   --navigation-sheen: linear-gradient(
     135deg,
     rgb(var(--palette-white) / var(--reflection-start-opacity)),
@@ -124,7 +121,9 @@ html.dark,
     rgb(var(--reflection-end) / var(--reflection-end-opacity))
   );
   --navigation-reflection: none;
-  --navigation-filter: none;
+  --surface-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  --navigation-shadow: inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 var(--navigation-rim), var(--glass-shadow);
   --glass-radius: 1.75rem;
   /* Floating panels keep one inset from the window edge. On a pointer device
      their corners are concentric with the window's: Safari web-app windows on
@@ -256,13 +255,10 @@ html.dark,
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   :root {
-    --glass-background: rgb(var(--glass-tint) / var(--glass-opacity));
-    --glass-filter: blur(24px) saturate(1.35);
-    /* Navigation needs a little more tint for labels over moving content.
-       A smaller blur keeps its edge and background context distinct. */
-    --navigation-background: rgb(var(--glass-tint) / 0.86);
+    /* Keep labels readable even when the compositor leaves the backdrop sharp. */
+    --glass-background: rgb(var(--glass-tint) / 0.93);
+    --glass-filter: blur(18px) saturate(1.2);
     --navigation-reflection: var(--navigation-sheen);
-    --navigation-filter: blur(18px) saturate(1.2);
   }
 }
 @media (min-width: 768px) and (pointer: fine) {
@@ -307,6 +303,12 @@ textarea,
   outline: 2px solid var(--color-focus) !important;
   outline-offset: 2px;
   box-shadow: 0 0 0 1px rgb(var(--focus-contrast));
+}
+/* Selected controls already cast a shadow. Replace it on keyboard focus so
+   the apricot outline has a contrasting edge even against white. */
+button:focus-visible,
+input:focus-visible + .app-segment {
+  box-shadow: 0 0 0 2px rgb(var(--focus-contrast)) !important;
 }
 svg.tabler-icon {
   flex-shrink: 0;
@@ -379,15 +381,20 @@ svg.tabler-icon {
 .material-dither[data-material='reflection'] {
   display: none;
 }
-/* One material layer for navigation and controls. Content cards stay opaque. */
+/* Sheets and menus can open over another control. Give them a solid canvas
+   so the label underneath never shows through the active surface. */
 .app-chrome,
 .app-menu,
 .app-popover,
-.app-dialog-panel:not(:has(.app-sidebar), .app-panel-material),
-.chat-jump-latest {
-  background: var(--glass-background);
+.app-dialog-panel {
+  background: var(--bg-canvas);
   border: 1px solid var(--glass-edge);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--surface-shadow);
+}
+/* Only the group samples the backdrop. Its controls use ordinary fills. */
+.app-chrome,
+.app-view-tabs .app-segmented {
+  background: var(--glass-background);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
 }
@@ -431,9 +438,13 @@ svg.tabler-icon {
   min-height: var(--composer-control);
   margin-bottom: 0;
 }
+.chat-input-dropzone {
+  border-radius: calc(var(--composer-control) / 2);
+}
 /* The field is borderless in every state; the composer draws the edge. */
 .chat-composer-textarea,
-.chat-composer-textarea:focus {
+.chat-composer-textarea:focus,
+.image-composer textarea {
   border-color: transparent;
 }
 /* The field matches the buttons, but enlarged text always gets a full line. */
@@ -546,6 +557,59 @@ svg.tabler-icon {
 .image-workspace {
   padding-top: var(--app-toolbar-inset, 0px);
 }
+.image-gallery {
+  container-type: inline-size;
+  --image-shade: rgb(var(--palette-navy) / 0.8);
+  /* Finish the fade above the first line, even over a bright image. */
+  --caption-background: linear-gradient(transparent, var(--image-shade) 1rem);
+}
+@container (width < 30rem) {
+  .image-canvas-scroll {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 20rem) {
+  .image-canvas-scroll {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.image-caption,
+.image-status {
+  color: rgb(var(--palette-white));
+  background: var(--image-shade);
+  overflow-wrap: anywhere;
+}
+.image-caption {
+  padding-top: 1rem;
+  background: var(--caption-background);
+}
+/* Keep the focus outline inside the tile's clipped edge. */
+.image-gallery button:focus-visible {
+  outline-offset: -4px;
+}
+@media (max-width: 767px) {
+  /* A long prompt or edit attachments can put the actions below the tab
+     bar. Keep the whole column reachable, including any generated images. */
+  .image-canvas-column {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .image-gallery:has(.image-canvas-scroll:not(:empty)) {
+    min-height: min(100%, 10rem);
+  }
+  /* The keyboard can leave less room than the prompt's 30dvh limit.
+     Keep the active line in the visible column as the header wraps. */
+  .app-viewport[data-keyboard-open='true'] .image-workspace > header {
+    padding-block: 4px;
+    row-gap: 4px;
+  }
+  .app-viewport[data-keyboard-open='true'] .image-canvas-column {
+    container-type: size;
+  }
+  .app-viewport[data-keyboard-open='true'] .image-composer textarea {
+    max-height: min(30dvh, 100cqh - 8px);
+  }
+}
 @media (min-width: 768px) {
   .app-viewport[data-keyboard-open='false'] .image-canvas-scroll {
     padding-bottom: calc(var(--bottom-bar-inset, 0px) + 1rem);
@@ -559,7 +623,7 @@ svg.tabler-icon {
 .login-mark {
   border: 1px solid var(--glass-edge);
   background: var(--glass-selection);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--surface-shadow);
 }
 /* Suggestions sit side by side once the rail has room for all three. */
 .chat-empty-state .chat-content-rail {
@@ -577,13 +641,11 @@ svg.tabler-icon {
 .chat-suggestion {
   border: 1px solid rgb(var(--separator) / 0.45);
   border-radius: 1.25rem;
-  background: rgb(var(--panel) / 0.6);
-  transition: background-color 180ms ease, border-color 180ms ease,
-    transform 180ms ease;
+  background: var(--bg-surface);
+  transition: transform 180ms ease;
 }
 .chat-suggestion:hover {
   border-color: rgb(var(--border-control));
-  background: var(--bg-surface);
 }
 .chat-suggestion:active {
   transform: scale(0.98);
@@ -595,7 +657,7 @@ svg.tabler-icon {
   border: 1px solid var(--glass-edge);
   border-radius: 2rem;
   background: var(--bg-surface);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--surface-shadow);
 }
 .app-dialog::backdrop {
   background: rgb(var(--palette-navy) / 0.36);
@@ -609,14 +671,11 @@ svg.tabler-icon {
   overflow-y: auto;
   border-radius: var(--glass-radius);
 }
-/* Fullscreen documents are reading surfaces, not floating sheets. */
+/* Fullscreen documents extend to the edge of the viewport. */
 .app-dialog-panel[data-position='fullscreen'] {
-  background: var(--bg-canvas);
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 /* The document viewer's toolbar sits where the window toolbar does: the
    compact header's margin on phones, the window inset on wider screens. */
@@ -652,8 +711,10 @@ svg.tabler-icon {
   padding: 0 var(--app-inset)
     max(var(--app-inset), var(--safe-area-inset-bottom));
 }
-.app-dialog-panel:has(.app-sidebar) {
+.app-dialog-panel.app-sidebar-wrapper {
   height: 100%;
+  background: transparent;
+  border: 0;
   border-radius: 0;
   /* The drawer wrapper receives announcement focus; the inset panel owns its
      visible edge. Do not draw the global focus shadow down the wrapper. */
@@ -759,7 +820,6 @@ svg.tabler-icon {
   padding-inline: calc(var(--sidebar-content-inset) - var(--sidebar-fill-inset))
     0.25rem;
 }
-/* Selection is a fill, as in a platform sidebar; no outline or highlight. */
 .app-history-row[data-selected='true'] {
   background: var(--glass-selection);
 }
@@ -832,6 +892,10 @@ svg.tabler-icon {
 .app-dialog-inset {
   padding-top: var(--safe-area-inset-top);
 }
+/* Sign-in and error pages have no shell to reserve the status bar. */
+.app-network-status:not(.app-shell-content > *) {
+  padding-top: calc(var(--safe-area-inset-top) + 0.375rem);
+}
 .safe-y {
   padding-top: max(1rem, var(--safe-area-inset-top));
   padding-bottom: max(1rem, var(--safe-area-inset-bottom));
@@ -875,6 +939,8 @@ body:has(dialog[open]) .app-install-prompt {
 .app-nav-item {
   min-height: 3rem;
   border-radius: 999px;
+  /* The light reflection darkens near the last label on a rounded bar. */
+  color: rgb(var(--accent));
 }
 /* The shell owns the safe inset; the toolbar keeps one even control margin. */
 .app-view-tabs {
@@ -1018,6 +1084,11 @@ body:has(dialog[open]) .app-install-prompt {
     0 2px 5px rgb(var(--palette-navy) / 0.1);
   font-weight: 600;
 }
+/* Compact toolbars can hide tab labels. Keep an icon cue for selection. */
+.app-nav-item:is([aria-current='page'], [aria-selected='true'])
+  svg.tabler-icon {
+  stroke-width: 2.5;
+}
 /* One segmented control for switching views and filters: a tinted track with
    a raised thumb on the selected segment, as on the platform. */
 .app-segmented {
@@ -1038,9 +1109,8 @@ body:has(dialog[open]) .app-install-prompt {
   justify-content: center;
   gap: 6px;
   border-radius: 999px;
-  color: var(--text-secondary);
+  color: rgb(var(--accent));
   font-weight: 500;
-  transition: background-color 150ms ease, color 150ms ease;
 }
 .app-segment:hover {
   color: var(--text-primary);
@@ -1058,6 +1128,60 @@ body:has(dialog[open]) .app-install-prompt {
     min-height: 44px;
   }
 }
+/* Let the labels determine when a group needs more room. The sidebar can
+   change width independently of the window and of the user's text size. */
+.app-appearance,
+.memory-content {
+  container-type: inline-size;
+}
+.memory-activity-counts > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  border-radius: 1rem;
+}
+@container (max-width: 17rem) {
+  .app-appearance .app-segment svg {
+    display: none;
+  }
+  .app-appearance .app-segment {
+    padding-inline: 0.25rem;
+  }
+}
+@container (max-width: 30rem) {
+  .memory-categories {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    width: 100%;
+    border-radius: 1.5rem;
+  }
+  .memory-categories .app-segment {
+    min-width: min-content;
+    padding-inline: 0.5rem;
+    border-radius: calc(1.5rem - 2px);
+  }
+}
+@container (max-width: 17.5rem) {
+  .memory-categories {
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 1rem;
+  }
+  .memory-categories .app-segment {
+    min-width: 0;
+    padding-inline: 0.25rem;
+    overflow-wrap: anywhere;
+    border-radius: calc(1rem - 2px);
+  }
+}
+@container (max-width: 12rem) {
+  .app-appearance .app-segmented {
+    display: grid;
+    border-radius: 1rem;
+  }
+  .app-appearance .app-segment {
+    border-radius: calc(1rem - 2px);
+  }
+}
 /* An on/off setting drawn as a platform switch. */
 .app-switch {
   position: relative;
@@ -1066,6 +1190,7 @@ body:has(dialog[open]) .app-install-prompt {
   height: 20px;
   border-radius: 999px;
   background: rgb(var(--fill) / 0.2);
+  box-shadow: inset 0 0 0 1px rgb(var(--border-control));
   cursor: pointer;
   transition: background-color 150ms ease;
   -webkit-appearance: none;
@@ -1080,13 +1205,16 @@ body:has(dialog[open]) .app-install-prompt {
   height: 16px;
   border-radius: 999px;
   background: rgb(var(--palette-white));
-  box-shadow: 0 1px 2px rgb(var(--palette-navy) / 0.3);
+  box-shadow: 0 0 0 1px rgb(var(--palette-steel)),
+    0 1px 2px rgb(var(--palette-navy) / 0.3);
   transition: translate 150ms ease;
 }
 .app-switch:checked {
   background: rgb(var(--action));
 }
 .app-switch:checked::before {
+  background: rgb(var(--on-action));
+  box-shadow: none;
   translate: 12px 0;
 }
 @media (pointer: coarse) {
@@ -1096,10 +1224,10 @@ body:has(dialog[open]) .app-install-prompt {
 }
 @media (forced-colors: active) {
   .app-switch {
-    border: 1px solid CanvasText;
+    appearance: auto;
   }
-  .app-switch:checked {
-    background: Highlight;
+  .app-switch::before {
+    content: none;
   }
 }
 /* In the toolbar a segmented control is a glass group like the tabs. */
@@ -1107,10 +1235,6 @@ body:has(dialog[open]) .app-install-prompt {
   min-height: var(--toolbar-control);
   padding: calc((var(--toolbar-control) - var(--toolbar-item)) / 2 - 1px);
   border: 1px solid var(--glass-edge);
-  background: var(--glass-background);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
 }
 .app-view-tabs .app-segment {
   min-height: var(--toolbar-item);
@@ -1131,17 +1255,19 @@ body:has(dialog[open]) .app-install-prompt {
     max(0.5rem, var(--safe-area-inset-left));
 }
 .app-bottom-nav {
+  --tab-radius: 1.5rem;
+  --tab-padding: 0.25rem;
   display: grid;
   /* Let longer labels use more width before wrapping at larger text sizes. */
   grid-template-columns: repeat(5, auto);
   gap: 2px;
-  padding: 0.25rem;
-  border-radius: 2rem;
+  padding: var(--tab-padding);
+  border-radius: calc(var(--tab-radius) + var(--tab-padding) + 1px);
 }
 .app-bottom-nav .app-nav-item {
   min-width: 44px;
   padding: 0.375rem 0.125rem;
-  border-radius: 1.5rem;
+  border-radius: var(--tab-radius);
 }
 .app-bottom-nav .app-nav-label {
   font-size: 0.6875rem;
@@ -1149,11 +1275,29 @@ body:has(dialog[open]) .app-install-prompt {
   overflow-wrap: anywhere;
   max-width: 100%;
 }
-/* Tab bar items share the width equally once every label fits on one line.
-   The em threshold follows text size, so enlarged text keeps the fallback. */
-@container (min-width: 25em) {
+/* Give each tab room for its label before dividing the remaining width. */
+@container (min-width: 19rem) {
   .app-bottom-nav {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  }
+}
+/* With enlarged text, wrap whole destinations. The labels identify each
+   action on their own and leave room for the composer on short screens. */
+@container (width < 19rem) {
+  .app-bottom-nav {
+    --tab-radius: 0.875rem;
+    --tab-padding: 0.125rem;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .app-bottom-nav .app-nav-item {
+    flex: 1 1 max-content;
+    min-width: max(44px, 25%);
+    min-height: max(44px, 1.5rem);
+    padding: 0.125rem 2px;
+  }
+  .app-bottom-nav .app-nav-icon {
+    display: none;
   }
 }
 
@@ -1166,7 +1310,6 @@ body:has(dialog[open]) .app-install-prompt {
 .app-toolbar-button,
 .chat-header-action,
 .app-view-tabs .app-segmented {
-  background-color: var(--navigation-background);
   background-image: var(--navigation-reflection);
 }
 .app-navigation-cluster,
@@ -1176,23 +1319,23 @@ body:has(dialog[open]) .app-install-prompt {
 .chat-header-action,
 .app-view-tabs .app-segmented,
 .app-panel-material {
-  box-shadow: inset 0 1px 0 var(--glass-highlight),
-    inset 0 -1px 0 var(--navigation-rim), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--navigation-filter);
-  backdrop-filter: var(--navigation-filter);
+  box-shadow: var(--navigation-shadow);
 }
 /* Text and fill change together when appearance changes. A transition-all
    from the button primitive would also animate the blur and leave the new
    text color on the old material for several frames. Keep press feedback. */
+button.app-chrome,
+.app-chrome button,
 .app-view-tabs button,
-.app-bottom-nav button,
-.app-toolbar-button,
-.app-toolbar-item,
-.chat-header-action,
-.app-sidebar button,
-.app-sidebar .app-segment,
-.app-view-tabs .app-segment {
+.message-actions button,
+.app-sidebar .app-history-row,
+.app-menu button,
+.app-popover button,
+.app-dialog-panel button {
   transition: transform 160ms ease;
+}
+.app-chrome textarea {
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .app-nav-item:not([aria-selected='true']):not([aria-current='page']):hover {
@@ -1237,12 +1380,11 @@ body:has(dialog[open]) .app-install-prompt {
    Contrast reaches the page and applies it too. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root,
+  :root[data-theme],
   html.dark {
     --glass-background: rgb(var(--glass-tint));
     --glass-filter: none;
-    --navigation-background: rgb(var(--glass-tint));
     --navigation-reflection: none;
-    --navigation-filter: none;
     --glass-selection: rgb(var(--panel));
     --canvas-content: none;
     --dither-display: none;
@@ -1250,6 +1392,10 @@ body:has(dialog[open]) .app-install-prompt {
   }
   .app-panel-material {
     background: rgb(var(--glass-tint));
+  }
+  .image-gallery {
+    --image-shade: rgb(var(--palette-navy));
+    --caption-background: var(--image-shade);
   }
   *,
   *::before,
@@ -1261,9 +1407,7 @@ body:has(dialog[open]) .app-install-prompt {
 :root[data-transparency='reduced'] {
   --glass-background: rgb(var(--glass-tint));
   --glass-filter: none;
-  --navigation-background: rgb(var(--glass-tint));
   --navigation-reflection: none;
-  --navigation-filter: none;
   --glass-selection: rgb(var(--panel));
   --canvas-content: none;
   --dither-display: none;
@@ -1272,6 +1416,10 @@ body:has(dialog[open]) .app-install-prompt {
 :root[data-transparency='reduced'] .app-panel-material {
   background: rgb(var(--glass-tint));
 }
+:root[data-transparency='reduced'] .image-gallery {
+  --image-shade: rgb(var(--palette-navy));
+  --caption-background: var(--image-shade);
+}
 :root[data-transparency='reduced'] *,
 :root[data-transparency='reduced'] *::before,
 :root[data-transparency='reduced'] *::after {
@@ -1279,22 +1427,24 @@ body:has(dialog[open]) .app-install-prompt {
   backdrop-filter: none !important;
 }
 @media (prefers-contrast: more) {
-  :root {
-    --secondary-label: var(--palette-navy);
-    --muted-label: var(--palette-navy);
-    --separator: var(--palette-steel);
-  }
-  html.dark {
-    --secondary-label: var(--palette-snow);
-    --muted-label: var(--palette-snow);
-    --separator: var(--palette-glacier);
-  }
+  /* Match the specificity of the saved theme as well as the initial page. */
   :root,
+  :root[data-theme],
   html.dark {
+    --secondary-label: var(--label);
+    --muted-label: var(--label);
+    --raised-secondary: var(--label);
+    --bubble-secondary: var(--label);
+    --separator: var(--border-control);
     --glass-edge: rgb(var(--border-control));
     --glass-highlight: transparent;
     --glass-shadow: none;
-    --navigation-rim: transparent;
+    --surface-shadow: none;
+    --navigation-shadow: none;
+  }
+  .app-nav-item,
+  .app-segment {
+    color: var(--text-primary);
   }
   button,
   input,
@@ -1304,10 +1454,20 @@ body:has(dialog[open]) .app-install-prompt {
   }
   .app-nav-item[aria-current='page'],
   .app-nav-item[aria-selected='true'],
+  .app-history-row[data-selected='true'],
   .app-segment:is([aria-selected='true'], [aria-checked='true']),
   :checked + .app-segment {
     outline: 2px solid currentColor;
     outline-offset: -3px;
+  }
+}
+/* Keep focus outside the selected control in modes that draw selection
+   inside it. System colors can suppress the contrasting focus shadow. */
+@media (prefers-contrast: more), (forced-colors: active) {
+  .app-nav-item:is([aria-current='page'], [aria-selected='true']):focus-visible,
+  .app-segment[aria-selected='true']:focus-visible,
+  :checked:focus-visible + .app-segment {
+    outline-offset: 2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1321,22 +1481,31 @@ body:has(dialog[open]) .app-install-prompt {
   }
 }
 @media (forced-colors: active) {
-  :root {
+  :root,
+  :root[data-theme] {
     --canvas-content: none;
     --dither-display: none;
+    --glass-background: Canvas;
     --glass-filter: none;
-    --navigation-background: Canvas;
     --navigation-reflection: none;
-    --navigation-filter: none;
+    --scroll-edge-strength: 1;
+  }
+  .image-caption,
+  .image-status {
+    color: CanvasText;
+    background: Canvas;
   }
   .app-nav-item[aria-current='page'],
   .app-nav-item[aria-selected='true'],
+  .app-history-row[data-selected='true'],
   .app-segment:is([aria-selected='true'], [aria-checked='true']),
   :checked + .app-segment {
     outline: 2px solid Highlight;
+    outline-offset: -3px;
   }
   .app-card,
   .app-chrome,
+  :root[data-transparency='reduced'] .app-panel-material,
   .app-inspector,
   .app-menu,
   .app-popover,
@@ -1353,6 +1522,27 @@ body:has(dialog[open]) .app-install-prompt {
 }
 .image-workspace {
   container-type: inline-size;
+}
+@container (max-width: 15rem) {
+  .image-workspace > header button {
+    min-height: 44px;
+    padding: 0.25rem 0.5rem;
+  }
+  .image-workspace > header .app-segmented {
+    border-radius: 0.875rem;
+  }
+  .image-workspace > header .app-segmented label {
+    flex-basis: max-content;
+  }
+  .image-workspace > header .app-segment {
+    padding-inline: 0.25rem;
+    border-radius: calc(0.875rem - 2px);
+  }
+  .image-composer [data-create-actions] button {
+    height: auto;
+    min-height: max(44px, 1.5rem);
+    padding-inline: 0.5rem;
+  }
 }
 @container (max-width: 20rem) {
   .image-history-label,
@@ -1485,8 +1675,6 @@ body:has(dialog[open]) .app-install-prompt {
 .prose :where(th, td) {
   border-color: color-mix(in srgb, currentColor 28%, transparent);
 }
-/* Keep the requested apricot ring; the inner contrasting edge also remains
-   visible on white, where apricot alone is below 3:1. */
 button:disabled,
 input:disabled,
 textarea:disabled {

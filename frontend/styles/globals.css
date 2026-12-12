@@ -29,10 +29,12 @@
 
 :root {
   /* Color tokens live exclusively in appearance.css. */
-  --font-sans: 'SF Pro', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-sans: 'SF Pro', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
+    system-ui, sans-serif;
   --font-heading: var(--font-sans);
   --font-display: var(--font-sans);
-  --font-mono: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  --font-mono: 'SF Mono', SFMono-Regular, ui-monospace, Menlo, Consolas,
+    monospace;
   --color-success: var(--color-nvidia-teal);
   --color-success-light: var(--color-success);
   --color-success-dark: var(--color-success);
@@ -549,24 +551,6 @@ details div {
 }
 
 /* =================================================================
-   LIQUID GLASS MATERIAL SYSTEM
-   Dynamic, translucent materials for controls & navigation
-   ================================================================= */
-
-/* Legacy Glass Utilities (Deprecated - Use liquid-glass variants) */
-.glass {
-  background: rgb(var(--palette-white) / 0.1);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgb(var(--palette-white) / 0.1);
-}
-
-.dark .glass {
-  background: rgb(var(--palette-navy) / 0.2);
-  border: 1px solid rgb(var(--palette-white) / 0.05);
-}
-
-/* =================================================================
    PREMIUM MICRO-INTERACTIONS & ANIMATIONS
    Apple-style subtle animations for liquid glass
    ================================================================= */
@@ -857,7 +841,22 @@ details div {
   width: 100%;
   max-width: 52rem;
   margin-inline: auto;
-  padding-inline: 1rem;
+  /* Keep the phone margins aligned with the composer as text grows. */
+  padding-inline: min(1rem, 16px);
+}
+
+.app-content-rail,
+.app-content-rail .break-words {
+  overflow-wrap: anywhere;
+}
+
+/* The longest page titles fit at twice the default size on a 320px phone.
+   At larger scales keep titles one step above the body copy. */
+@media (max-width: 639px) {
+  .app-content-rail h1 {
+    font-size: clamp(1.125rem, 15vw, 1.5rem);
+    line-height: 1.333;
+  }
 }
 
 @media (min-width: 640px) {

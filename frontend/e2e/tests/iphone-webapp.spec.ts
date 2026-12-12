@@ -320,6 +320,15 @@ test('installed destinations and drawers preserve spacing below the status regio
       view,
       20,
     );
+    if (view === 'Autonomy') {
+      // Autonomy's controls now live in the page header.
+      await checkSpacing(
+        panel,
+        panel.getByRole('button', { name: 'Refresh', exact: true }),
+        'Autonomy controls',
+        20,
+      );
+    }
   }
 
   for (const drawer of [
@@ -334,12 +343,6 @@ test('installed destinations and drawers preserve spacing below the status regio
       trigger: 'History',
       name: 'Session history',
       close: 'Close history',
-    },
-    {
-      view: 'Autonomy',
-      trigger: 'Open workspace',
-      name: 'Daedalus workspace',
-      close: 'Close workspace',
     },
   ]) {
     await navigate(page, drawer.view);
@@ -399,6 +402,24 @@ test('installed destinations and drawers preserve spacing below the status regio
     testInfo.outputPath('safe-area-geometry.json'),
     JSON.stringify(measurements, null, 2),
   );
+});
+
+test('installation guidance leaves the sign-in controls uncovered', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.route('**/api/auth/me', (route) =>
+    route.fulfill({ status: 401, json: {} }),
+  );
+  await page.goto('/login');
+  const toggle = page.getByRole('switch', { name: 'Reduce transparency' });
+  await expect(toggle).toBeVisible();
+  // Let the delayed Safari installation prompt arrive before testing the hit.
+  await page.clock.fastForward(3000);
+  await expect(
+    page.getByRole('complementary', { name: 'Install Daedalus' }),
+  ).toBeHidden();
+  await toggle.click({ trial: true });
 });
 
 test('Safari explains installation while Home Screen launch suppresses it', async ({

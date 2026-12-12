@@ -342,14 +342,30 @@ export function ImagePanel({ onSendToChat }: ImagePanelProps) {
     const column = canvasColumnRef.current;
     const bar = bottomBarRef.current;
     if (!column || !bar || typeof ResizeObserver === 'undefined') return;
-    const update = () =>
+    const update = () => {
       column.style.setProperty(
         '--bottom-bar-inset',
         `${Math.round(bar.getBoundingClientRect().height)}px`,
       );
+
+      // A phone can scroll to the prompt before the keyboard resizes the
+      // column. Reveal the field and its focus ring without panning the page.
+      const prompt = bar.querySelector('textarea:focus');
+      if (!prompt || column.scrollHeight <= column.clientHeight) return;
+      const field = prompt.getBoundingClientRect();
+      const bounds = column.getBoundingClientRect();
+      if (field.height > bounds.height) return;
+      const gap = Math.min(4, (bounds.height - field.height) / 2);
+      if (field.top < bounds.top + gap) {
+        column.scrollTop += field.top - bounds.top - gap;
+      } else if (field.bottom > bounds.bottom - gap) {
+        column.scrollTop += field.bottom - bounds.bottom + gap;
+      }
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(bar);
+    observer.observe(column);
     return () => observer.disconnect();
   }, []);
 
@@ -717,7 +733,7 @@ export function ImagePanel({ onSendToChat }: ImagePanelProps) {
             </div>
           )}
 
-          <div className="relative min-h-0 flex-1">
+          <div className="image-gallery relative min-h-0 flex-1">
             <ImagesCanvas
               images={displayImages}
               loading={loading}
@@ -739,7 +755,10 @@ export function ImagePanel({ onSendToChat }: ImagePanelProps) {
           <div ref={bottomBarRef} className="image-bottom-bar flex-none">
             {error && (
               <div className="flex-none px-4 pb-1 pt-2">
-                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-error bg-error/10 px-3 py-2 text-xs text-primary backdrop-blur">
+                <div
+                  role="alert"
+                  className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-error bg-panel px-3 py-2 text-xs text-primary"
+                >
                   <span>{error}</span>
                   {!loading && (
                     <button

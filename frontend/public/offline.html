@@ -174,7 +174,6 @@
         --raised-secondary: var(--palette-steel);
         --bubble-secondary: var(--palette-slate);
         --glass-tint: var(--palette-white);
-        --glass-opacity: 0.74;
         --glass-edge: rgb(var(--palette-navy) / 0.13);
         --glass-highlight: rgb(var(--palette-white) / 0.95);
         --glass-shadow: 0 8px 32px -12px rgb(var(--palette-slate) / 0.2),
@@ -212,7 +211,6 @@
         --raised-secondary: var(--palette-snow);
         --bubble-secondary: var(--palette-glacier);
         --glass-tint: var(--palette-navy);
-        --glass-opacity: 0.8;
         --glass-edge: rgb(var(--palette-white) / 0.18);
         --glass-highlight: rgb(var(--palette-white) / 0.18);
         --glass-shadow: 0 12px 36px -12px rgb(0 0 0 / 0.48),
@@ -249,9 +247,8 @@
         /* Opaque by default: unsupported browsers get the same readable hierarchy. */
         --glass-background: rgb(var(--glass-tint));
         --glass-filter: none;
-        --navigation-background: rgb(var(--glass-tint));
         --reflection-end-opacity: 0.12;
-        --sidebar-tint-opacity: 0.9;
+        --sidebar-tint-opacity: 0.97;
         --navigation-sheen: linear-gradient(
           135deg,
           rgb(var(--palette-white) / var(--reflection-start-opacity)),
@@ -259,7 +256,10 @@
           rgb(var(--reflection-end) / var(--reflection-end-opacity))
         );
         --navigation-reflection: none;
-        --navigation-filter: none;
+        --surface-shadow: inset 0 1px 0 var(--glass-highlight),
+          var(--glass-shadow);
+        --navigation-shadow: inset 0 1px 0 var(--glass-highlight),
+          inset 0 -1px 0 var(--navigation-rim), var(--glass-shadow);
         --glass-radius: 1.75rem;
         /* Floating panels keep one inset from the window edge. On a pointer device
            their corners are concentric with the window's: Safari web-app windows on
@@ -392,13 +392,10 @@
       @supports (backdrop-filter: blur(1px)) or
         (-webkit-backdrop-filter: blur(1px)) {
         :root {
-          --glass-background: rgb(var(--glass-tint) / var(--glass-opacity));
-          --glass-filter: blur(24px) saturate(1.35);
-          /* Navigation needs a little more tint for labels over moving content.
-             A smaller blur keeps its edge and background context distinct. */
-          --navigation-background: rgb(var(--glass-tint) / 0.86);
+          /* Keep labels readable even when the compositor leaves the backdrop sharp. */
+          --glass-background: rgb(var(--glass-tint) / 0.93);
+          --glass-filter: blur(18px) saturate(1.2);
           --navigation-reflection: var(--navigation-sheen);
-          --navigation-filter: blur(18px) saturate(1.2);
         }
       }
       @media (min-width: 768px) and (pointer: fine) {

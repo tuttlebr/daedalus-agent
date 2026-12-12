@@ -142,23 +142,22 @@ backend, stream worker, WebSocket, and Next.js processes automatically.
 
 ## Appearance
 
-The interface adapts [Apple's Liquid Glass guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
-to the web: translucent navigation, composers, menus, and sheets sit above a
-quiet content layer. Reading surfaces and form controls remain solid. Shared
-colors and material tokens live in `styles/appearance.css`; components use
-`app-chrome` for glass and `app-card` for content. Avoid nesting glass surfaces.
+Daedalus adapts [Apple's materials guidance](https://developer.apple.com/design/human-interface-guidelines/materials)
+to the web. Apply `app-chrome` once to a navigation group, floating toolbar
+or composer. Each group shares one backdrop. Use `app-card` for reading
+surfaces. Conversation menus, Create popovers and dialog bodies have solid
+backgrounds so text beneath them stays out of the way.
 
-Navigation and toolbar surfaces share an additional reflective edge and an
-18px backdrop blur. The sidebar retains its denser fill for history labels;
-grouped toolbar commands share a single backdrop. Reflections use background
-layers, so they do not intercept input or clip focus rings. Keep foreground
-and material changes immediate when switching appearance; only press feedback
-animates on these controls.
+`styles/appearance.css` defines the colors and materials. Start with an
+opaque fill and enable translucency and blur together. The sidebar has a
+denser tint for history labels. Keep reflections in the background so they
+leave hit targets and focus rings clear. Change foreground and fill together
+when switching appearance.
 
-System, Light, and Dark appearance are available in the sidebar. Glass becomes
-opaque when backdrop filters are unsupported or reduced transparency or
-increased contrast is requested. Reduced motion disables decorative animation;
-forced colors retain visible boundaries and selection. Keep keyboard focus,
+The sidebar and sign-in page offer System, Light, Dark and a separate Reduce
+transparency switch. Glass stays opaque without filter support and when
+reduced transparency, increased contrast or forced colors are active.
+Reduced motion disables decorative animation. Keep keyboard focus,
 44px touch targets, safe-area insets, and enlarged text usable when adjusting
 these styles. `e2e/tests/hig-design.spec.ts` covers the shared appearance and
 accessibility behavior across desktop, phone, and tablet layouts.

@@ -17,6 +17,42 @@ test.use({ serviceWorkers: 'block' });
 
 const IPHONE_17_PRO = { width: 402, height: 874 } as const;
 
+function readMaterial(surface: Locator) {
+  return surface.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const channels = style.backgroundColor.match(/[\d.]+/g)!.map(Number);
+    return {
+      opacity: channels[3] ?? 1,
+      reflection: style.backgroundImage,
+      filter:
+        style.backdropFilter ||
+        style.getPropertyValue('-webkit-backdrop-filter'),
+    };
+  });
+}
+
+async function expectSolid(surface: Locator) {
+  await expect(surface).toBeVisible();
+  expect(await readMaterial(surface)).toEqual({
+    opacity: 1,
+    reflection: 'none',
+    filter: 'none',
+  });
+}
+
+async function expectSingleLine(labels: Locator) {
+  const wrapped = await labels.evaluateAll((elements) =>
+    elements
+      .filter(
+        (el) =>
+          el.getBoundingClientRect().height >
+          parseFloat(getComputedStyle(el).lineHeight) + 1,
+      )
+      .map((el) => el.textContent),
+  );
+  expect(wrapped).toEqual([]);
+}
+
 test('Alaska diagrams and charts follow the selected appearance', async ({
   page,
 }, testInfo) => {
@@ -115,13 +151,7 @@ test('Alaska chat colors keep messages, actions, focus, and errors readable', as
     await expect(user).toHaveCSS('background-color', 'rgb(76, 109, 139)');
     await expect(user.locator('p')).toHaveCSS('color', 'rgb(245, 247, 248)');
     // Reading surfaces stay opaque beneath the translucent control layer.
-    expect(
-      await assistant.evaluate((element) => {
-        const color = getComputedStyle(element).backgroundColor;
-        const channels = color.match(/[\d.]+/g)!.map(Number);
-        return channels.length === 3 || channels[3] === 1;
-      }),
-    ).toBe(true);
+    await expectSolid(assistant);
     await expect(assistant.locator('p').first()).toHaveCSS(
       'color',
       theme === 'light' ? 'rgb(22, 29, 39)' : 'rgb(245, 247, 248)',
@@ -527,6 +557,18 @@ test('destinations reflow in both appearances and at twice the text size', async
       await expect(panel.getByRole('heading', { level: 1 })).toBeVisible();
       await settleTransitions(page);
       await assertFits(page);
+      if (page.viewportSize()!.width < 768) {
+        await expectSingleLine(page.locator('.app-bottom-nav .app-nav-label'));
+      }
+      if (view === 'Memory') {
+        const rows = await panel
+          .getByRole('tablist', { name: 'Memory categories' })
+          .getByRole('tab')
+          .evaluateAll((tabs) =>
+            tabs.map((tab) => tab.getBoundingClientRect().top),
+          );
+        expect(new Set(rows).size).toBe(1);
+      }
       const accessibility = await new AxeBuilder({ page })
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
         .analyze();
@@ -549,7 +591,20 @@ test('destinations reflow in both appearances and at twice the text size', async
   for (const view of ['Chat', 'Create', 'Autonomy', 'Memory', 'Connections']) {
     await navigate(page, view);
     await assertFits(page);
+    if (page.viewportSize()!.width < 768) {
+      await expectSingleLine(page.locator('.app-bottom-nav .app-nav-label'));
+    }
     if (view === 'Create' && (page.viewportSize()?.width || 0) < 768) {
+      const modes = page.getByRole('radiogroup', {
+        name: 'Image creation mode',
+      });
+      expect(
+        await modes
+          .locator('.app-segment')
+          .evaluateAll((items) =>
+            items.every((item) => item.scrollWidth <= item.clientWidth + 1),
+          ),
+      ).toBe(true);
       const adjust = await page
         .getByRole('button', { name: 'Adjust image' })
         .boundingBox();
@@ -568,8 +623,40 @@ test('destinations reflow in both appearances and at twice the text size', async
         .boundingBox();
       expect(navigation).not.toBeNull();
       expect(submit!.y + submit!.height).toBeLessThanOrEqual(navigation!.y);
+      // An attachment row can push Apply edit past the bottom of a short
+      // screen. Users must be able to scroll it clear of the tab bar.
+      await modes.getByRole('radio', { name: 'Edit' }).check();
+      const column = page.locator('.image-canvas-column');
+      await expect(column).toHaveCSS('overflow-y', 'auto');
+      const apply = column.getByRole('button', { name: 'Apply edit' });
+      await apply.scrollIntoViewIfNeeded();
+      await expect(apply).toBeInViewport({ ratio: 1 });
+      const bounds = (await apply.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(navigation!.y);
+      await modes.getByRole('radio', { name: 'Generate' }).check();
     }
     if (view === 'Memory') {
+      const content = page.locator('.memory-content').locator('..');
+      expect(
+        await content.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      const categories = page.getByRole('tablist', {
+        name: 'Memory categories',
+      });
+      const tabs = categories.getByRole('tab');
+      const stacked = await tabs.evaluateAll(
+        ([first, second]) =>
+          first.getBoundingClientRect().top !==
+          second.getBoundingClientRect().top,
+      );
+      await expect(categories).toHaveAttribute(
+        'aria-orientation',
+        stacked ? 'vertical' : 'horizontal',
+      );
+      await tabs.first().press(stacked ? 'ArrowDown' : 'ArrowRight');
+      await expect(tabs.nth(1)).toBeFocused();
+      await tabs.nth(1).press(stacked ? 'ArrowUp' : 'ArrowLeft');
+      await expect(tabs.first()).toBeFocused();
       await page
         .getByRole('button', { name: 'Clear all memory', exact: true })
         .click();
@@ -602,18 +689,7 @@ test('glass navigation adapts to contrast and transparency preferences', async (
       ? '.app-bottom-nav'
       : '.app-navigation-cluster',
   );
-  const material = () =>
-    navigation.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const channels = style.backgroundColor.match(/[\d.]+/g)!.map(Number);
-      return {
-        opacity: channels[3] ?? 1,
-        reflection: style.backgroundImage,
-        filter:
-          style.backdropFilter ||
-          style.getPropertyValue('-webkit-backdrop-filter'),
-      };
-    });
+  const material = () => readMaterial(navigation);
 
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, contrast: 'no-preference' });
@@ -632,6 +708,11 @@ test('glass navigation adapts to contrast and transparency preferences', async (
     expect(solid.opacity).toBe(1);
     expect(solid.filter).toBe('none');
     expect(solid.reflection).toBe('none');
+    await expect(navigation).toHaveCSS('box-shadow', 'none');
+    await expect(navigation).toHaveCSS(
+      'border-color',
+      colorScheme === 'dark' ? 'rgb(157, 181, 181)' : 'rgb(76, 109, 139)',
+    );
     await expect(page.locator('.material-dither:visible')).toHaveCount(0);
     await expect(page.locator('.app-shell')).toHaveCSS('content', 'none', {
       pseudo: 'before',
@@ -682,6 +763,110 @@ test('glass navigation adapts to contrast and transparency preferences', async (
   }
 });
 
+test('Create settings have a solid backing over the floating composer', async ({
+  page,
+}) => {
+  await openApp(page);
+  await navigate(page, 'Create');
+  const width = page.viewportSize()!.width;
+  const name =
+    width < 768 ? 'Adjust image' : width < 1024 ? 'Settings' : 'Presets';
+  await page.getByRole('button', { name, exact: true }).click();
+  const surface = page.locator(
+    '.app-popover:visible, .app-popover-sheet:visible',
+  );
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-theme',
+      colorScheme,
+    );
+    await expectSolid(surface);
+    expect(
+      (await readMaterial(page.locator('.image-composer'))).filter,
+    ).toContain('blur(');
+  }
+});
+
+test('a growing composer keeps the latest reply or the selected search result in view', async ({
+  page,
+}) => {
+  const conversation = {
+    id: 'coast',
+    name: 'Coast survey',
+    folderId: null,
+    messages: Array.from({ length: 24 }, (_, day) => ({
+      role: 'assistant' as const,
+      content:
+        day === 4
+          ? 'Visibility improved at noon.'
+          : `Report for day ${day + 1}.`,
+    })),
+  };
+  await openApp(page, [conversation]);
+  await page.route('**/api/session/selectedConversation', (route) =>
+    route.fulfill({ json: conversation }),
+  );
+  await page.reload();
+  await expect(page.getByText('Report for day 24.')).toBeVisible();
+  const pane = page.locator('.chat-scroll-container');
+  const gap = () =>
+    pane.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  const lines = 'First day\nSecond day\nThird day\nFourth day';
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  const height = (await draft.boundingBox())!.height;
+  await draft.fill(lines);
+  await expect
+    .poll(async () => (await draft.boundingBox())!.height)
+    .toBeGreaterThan(height + 32);
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  await draft.clear();
+  await openSidebar(page);
+  await page
+    .getByRole('searchbox', { name: 'Search conversations' })
+    .fill('Visibility');
+  await page.getByRole('button', { name: /Coast survey.*Visibility/ }).click();
+  const result = pane.locator('[data-message-index="4"]');
+  await expect(result).toBeFocused();
+  await settleTransitions(page);
+  const toolbar = page.locator('.app-view-tabs:visible, .chat-header:visible');
+  const header = (await toolbar.boundingBox())!;
+  const top = (await result.boundingBox())!.y;
+  expect(top).toBeGreaterThan(header.y + header.height);
+  await draft.fill(lines);
+  await settleTransitions(page);
+  expect((await result.boundingBox())!.y).toBeCloseTo(top, 0);
+});
+
+test('network status leaves the Chat toolbar and composer usable', async ({
+  page,
+}) => {
+  await openApp(page);
+  const toolbar = page.getByRole('button', {
+    name:
+      page.viewportSize()!.width < 768
+        ? 'Open conversation history'
+        : 'Toggle sidebar',
+  });
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('Keep my draft');
+  for (const offline of [true, false]) {
+    await page.context().setOffline(offline);
+    const notice = page.getByText(offline ? 'You are offline' : 'Back online', {
+      exact: true,
+    });
+    const row = page.getByRole('status').filter({ has: notice });
+    await expectSolid(row);
+    const bounds = (await row.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+      (await toolbar.boundingBox())!.y,
+    );
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await expect(draft).toHaveValue('Keep my draft');
+  }
+});
+
 test('forced colors keep navigation and toolbar groups opaque', async ({
   page,
 }) => {
@@ -723,10 +908,13 @@ test('forced colors keep navigation and toolbar groups opaque', async ({
   }
 });
 
-test('navigation and toolbar labels stay readable while appearance changes', async ({
+test('navigation and composer controls stay readable while appearance changes', async ({
   page,
 }) => {
   await openApp(page);
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('Keep the draft visible');
+  await draft.blur();
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator('html')).toHaveAttribute(
@@ -755,7 +943,7 @@ test('navigation and toolbar labels stay readable while appearance changes', asy
       };
       const controls = Array.from(
         document.querySelectorAll<HTMLElement>(
-          '.app-nav-item, .app-toolbar-button, .chat-header-action',
+          '.app-nav-item, .app-toolbar-button, .chat-header-action, .chat-input-action, .chat-composer-textarea',
         ),
       ).filter((element) => element.getClientRects().length);
       const failures: { label: string; contrast: number }[] = [];
@@ -782,7 +970,11 @@ test('navigation and toolbar labels stay readable while appearance changes', asy
           const a = luminance(foreground);
           const b = luminance(background);
           const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-          const minimum = control.textContent?.trim() ? 4.5 : 3;
+          const minimum =
+            control instanceof HTMLTextAreaElement ||
+            control.textContent?.trim()
+              ? 4.5
+              : 3;
           if (contrast < minimum) {
             failures.push({
               label:
@@ -1143,16 +1335,14 @@ test('navigation fits the screen and the drawer uses a single safe inset', async
     name: 'Primary navigation',
   });
   if (mobile) {
-    const labels = await navigation
-      .locator('.app-nav-label')
-      .evaluateAll((elements) =>
-        elements.map((el) => ({
-          height: el.getBoundingClientRect().height,
-          lineHeight: parseFloat(getComputedStyle(el).lineHeight),
-        })),
-      );
-    for (const label of labels)
-      expect(label.height).toBeLessThanOrEqual(label.lineHeight + 1);
+    // Between the compact and wide layouts, Connections still needs more
+    // than a fifth of the available space.
+    const viewport = page.viewportSize()!;
+    for (const width of [375, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width });
+      await settleTransitions(page);
+      await expectSingleLine(navigation.locator('.app-nav-label'));
+    }
     const widths: number[] = [];
     for (const button of await navigation.getByRole('button').all()) {
       const box = (await button.boundingBox())!;
@@ -1191,6 +1381,16 @@ test('navigation fits the screen and the drawer uses a single safe inset', async
       name: 'Conversation history',
     });
     const panel = history.locator('..');
+    const labelLines = await panel
+      .locator('.app-appearance .app-segment')
+      .evaluateAll((labels) =>
+        labels.map((label) => {
+          const range = document.createRange();
+          range.selectNodeContents(label.lastChild!);
+          return range.getClientRects().length;
+        }),
+      );
+    expect(labelLines).toEqual([1, 1, 1]);
     const panelBox = (await panel.boundingBox())!;
     const panelBottom = panelBox.y + panelBox.height;
     expect(panelBottom).toBeLessThanOrEqual(page.viewportSize()!.height);
@@ -1337,6 +1537,7 @@ test('tab changes preserve drafts and memory state; memory editing is a modal', 
   ).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Edit memory' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit memory' });
+  await expectSolid(editor.locator('.app-dialog-panel'));
   await expect(
     editor.getByRole('textbox', { name: 'Memory text' }),
   ).toHaveValue('I prefer concise answers.');
@@ -1381,6 +1582,41 @@ test('sign-in and offline recovery use readable appearance and named controls', 
   }
 });
 
+test('the Create prompt fits above a phone keyboard at large text sizes', async ({
+  page,
+}) => {
+  test.skip(page.viewportSize()!.width >= 768);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openApp(page);
+  await page.emulateMedia({ contrast: 'more', reducedMotion: 'reduce' });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '250%'));
+  await navigate(page, 'Create');
+  const prompt = page.getByRole('textbox', {
+    name: 'Describe an image to create',
+  });
+  await prompt.fill('A coastal path at sunset, framed by cliffs');
+  const keyboardTop = 308;
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, 'height', {
+      configurable: true,
+      value: height,
+    });
+    viewport.dispatchEvent(new Event('resize'));
+  }, keyboardTop);
+  await expect(page.locator('#main-content')).toHaveAttribute(
+    'data-keyboard-open',
+    'true',
+  );
+  await page.keyboard.type(' at dusk');
+  await expect(prompt).toHaveValue(/at dusk/);
+  await settleTransitions(page);
+  const field = (await prompt.boundingBox())!;
+  const column = (await page.locator('.image-canvas-column').boundingBox())!;
+  expect(field.y).toBeGreaterThanOrEqual(column.y - 1);
+  expect(field.y + field.height).toBeLessThanOrEqual(keyboardTop + 1);
+});
+
 test('saved images remain visible and can continue into editing', async ({
   page,
 }, testInfo) => {
@@ -1421,6 +1657,19 @@ test('saved images remain visible and can continue into editing', async ({
       image.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth),
     )
     .toBeGreaterThan(0);
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  const caption = image.locator('.image-caption');
+  await expect(caption).toBeVisible();
+  const tile = (await image.boundingBox())!;
+  const text = (await caption.boundingBox())!;
+  expect(text.y).toBeGreaterThanOrEqual(tile.y);
+  expect(text.y + text.height).toBeLessThanOrEqual(tile.y + tile.height);
+  await page.emulateMedia({ contrast: 'more' });
+  await expectSolid(caption);
+  await page.emulateMedia({ contrast: 'no-preference' });
+  await page.evaluate(() =>
+    document.documentElement.style.removeProperty('font-size'),
+  );
   await image.click();
   const sheet = page.getByRole('dialog', { name: 'Selected image actions' });
   await expect(sheet).toBeVisible();
@@ -1652,6 +1901,7 @@ test('populated activity stays readable and supports keyboard search and details
   expect(result.violations).toEqual([]);
   await more.press('Enter');
   const menu = page.getByRole('menu', { name: 'Actions for Design review' });
+  await expectSolid(menu);
   const rename = menu.getByRole('menuitem', { name: 'Rename' });
   await expect(rename).toBeFocused();
   await expect(more).toHaveAttribute('aria-expanded', 'true');

@@ -4,6 +4,7 @@ import React, { memo } from 'react';
 
 import { useIsMobile } from '@/hooks/useMediaQuery';
 
+import { OfflineIndicator } from '@/components/pwa/OfflineIndicator';
 import { GlassOverlay } from '@/components/surfaces';
 import { MaterialDither } from '@/components/surfaces/MaterialDither';
 
@@ -36,7 +37,8 @@ export const MobileShell = memo(
       >
         <MaterialDither kind="wash" />
         {/* Main content */}
-        <div className="app-shell-content app-safe-x min-h-0 flex-1 overflow-hidden">
+        <div className="app-shell-content app-safe-x flex min-h-0 flex-1 flex-col overflow-hidden">
+          <OfflineIndicator />
           {children}
         </div>
 
@@ -48,6 +50,7 @@ export const MobileShell = memo(
           open={isMobile && showChatbar}
           onClose={() => setShowChatbar(false)}
           position="left"
+          className="app-sidebar-wrapper"
           aria-label="Navigation menu"
         >
           <div className="h-full min-h-0 w-[min(22rem,calc(100vw-2rem))]">

@@ -140,8 +140,25 @@ export function MemoryCenter() {
 
   const refreshSequence = useRef(0);
   const detailSequence = useRef(0);
+  const categoriesRef = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
   // Each editor opening is a session; a save only closes the editor it began in.
   const editSession = useRef(0);
+
+  // Follow the actual layout when text size or sidebar width changes.
+  useEffect(() => {
+    const categories = categoriesRef.current;
+    if (!categories || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const [first, second] = categories.children;
+      setStacked(
+        first.getBoundingClientRect().top !==
+          second.getBoundingClientRect().top,
+      );
+    });
+    observer.observe(categories);
+    return () => observer.disconnect();
+  }, []);
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
@@ -402,7 +419,7 @@ export function MemoryCenter() {
 
   return (
     <section className="app-page app-workspace h-full overflow-y-auto pb-8">
-      <div className="app-content-rail space-y-6">
+      <div className="app-content-rail memory-content space-y-6">
         <PageHeader
           title="Memory Center"
           description="Review what Daedalus remembers, where it came from, and what you want to change."
@@ -442,7 +459,7 @@ export function MemoryCenter() {
                 Last {retentionStatus.total} operations
               </span>
             </div>
-            <div className="flex flex-wrap gap-2 text-xs">
+            <div className="memory-activity-counts flex flex-wrap gap-2 text-xs">
               <Badge variant="secondary">
                 Completed {retentionStatus.counts.completed || 0}
               </Badge>
@@ -469,9 +486,11 @@ export function MemoryCenter() {
         )}
 
         <div
-          className="app-segmented"
+          ref={categoriesRef}
+          className="app-segmented memory-categories"
           role="tablist"
           aria-label="Memory categories"
+          aria-orientation={stacked ? 'vertical' : 'horizontal'}
         >
           {(['pages', 'memories', 'sources'] as const).map((item) => (
             <button
@@ -488,9 +507,11 @@ export function MemoryCenter() {
                 );
                 const index = tabs.indexOf(event.currentTarget);
                 const next =
-                  event.key === 'ArrowRight'
+                  event.key === 'ArrowRight' ||
+                  (stacked && event.key === 'ArrowDown')
                     ? (index + 1) % tabs.length
-                    : event.key === 'ArrowLeft'
+                    : event.key === 'ArrowLeft' ||
+                      (stacked && event.key === 'ArrowUp')
                     ? (index + tabs.length - 1) % tabs.length
                     : event.key === 'Home'
                     ? 0

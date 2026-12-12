@@ -95,9 +95,7 @@ export const BottomNav = memo(
                 !active && 'text-muted',
               )}
             >
-              <div className="relative">
-                <Icon size={22} aria-hidden="true" />
-              </div>
+              <Icon className="app-nav-icon" size={22} aria-hidden="true" />
               <span className="app-nav-label font-medium">{label}</span>
             </button>
           ))}

@@ -286,12 +286,18 @@ export const ChatView = memo(() => {
     const update = () => {
       const height = Math.round(bar.getBoundingClientRect().height);
       if (height === previous) return;
+      // An in-flow composer has already shortened the pane by the time the
+      // observer runs. Measure how close the reader was before that change.
+      const growth =
+        previous < 0 || getComputedStyle(bar).position === 'absolute'
+          ? 0
+          : Math.max(0, height - previous);
       previous = height;
       const container = scrollContainerRef.current;
       const atBottom =
         !!container &&
         container.scrollHeight - container.scrollTop - container.clientHeight <=
-          AT_BOTTOM_THRESHOLD_PX;
+          AT_BOTTOM_THRESHOLD_PX + growth;
       workspace.style.setProperty('--bottom-bar-inset', `${height}px`);
       if (container && atBottom && hasMessagesRef.current) {
         container.scrollTop = container.scrollHeight;
@@ -1407,9 +1413,16 @@ export const ChatView = memo(() => {
     );
     if (container && target) {
       isFollowingRef.current = false;
+      // Honor the floating toolbar and the message's focus margin while
+      // scrolling only this pane. Moving the page can pan the iOS viewport.
+      const inset =
+        parseFloat(getComputedStyle(container).scrollPaddingTop) || 0;
+      const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
       container.scrollTop +=
         target.getBoundingClientRect().top -
-        container.getBoundingClientRect().top;
+        container.getBoundingClientRect().top -
+        inset -
+        margin;
       lastScrollTopRef.current = container.scrollTop;
       target.focus({ preventScroll: true });
       setShowScrollToBottom(

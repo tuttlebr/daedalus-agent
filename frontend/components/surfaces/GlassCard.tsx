@@ -13,7 +13,7 @@ export interface GlassCardProps extends React.HTMLAttributes<HTMLDivElement> {
 const variantClasses: Record<NonNullable<GlassCardProps['variant']>, string> = {
   default: 'app-card border',
   elevated: 'app-card border shadow-sm',
-  subtle: 'bg-control/60 border border-separator/60',
+  subtle: 'bg-control border border-separator/60',
 };
 
 const paddingClasses: Record<NonNullable<GlassCardProps['padding']>, string> = {
@@ -39,7 +39,7 @@ export const GlassCard = memo(
       <div
         ref={ref}
         className={classNames(
-          'rounded-xl transition-all duration-200',
+          'rounded-xl',
           variantClasses[variant],
           paddingClasses[padding],
           hover && 'hover:bg-control cursor-pointer',

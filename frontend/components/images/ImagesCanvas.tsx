@@ -2,7 +2,7 @@
 
 import React, { memo, useMemo, useRef, useState } from 'react';
 
-import { useIsMobile, useMediaQuery } from '@/hooks/useMediaQuery';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 import { getImageOutputMimeType } from '@/utils/app/imageModelCapabilities';
 
@@ -41,9 +41,8 @@ interface ImagesCanvasProps {
 }
 
 /**
- * Grid of generated outputs. Columns adapt to viewport:
- * mobile (2), tablet (3), desktop (4). Empty space is reserved for
- * the introductory message until there are outputs to display.
+ * The gallery fits up to two, three or four columns. Narrow panes and
+ * enlarged text reduce that count so captions stay inside their tiles.
  */
 export const ImagesCanvas = memo(function ImagesCanvas({
   images,
@@ -57,10 +56,7 @@ export const ImagesCanvas = memo(function ImagesCanvas({
   openActionsOnSelect,
   emptyState,
 }: ImagesCanvasProps) {
-  const isMobile = useIsMobile();
-  const isTablet = useMediaQuery('(min-width: 768px) and (max-width: 1023px)');
   const isLarge = useMediaQuery('(min-width: 1024px)');
-  const cols = isMobile ? 2 : isTablet ? 3 : 4;
 
   const loadingSlots = loading ? Math.max(1, expectedCount) : 0;
   const populated = Math.max(images.length, loadingSlots);
@@ -73,12 +69,7 @@ export const ImagesCanvas = memo(function ImagesCanvas({
 
   return (
     <div className="relative w-full h-full">
-      <div
-        className="image-canvas-scroll grid h-full content-start gap-4 overflow-y-auto p-4"
-        style={{
-          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-        }}
-      >
+      <div className="image-canvas-scroll grid h-full grid-cols-2 content-start gap-4 overflow-y-auto p-4 md:grid-cols-3 lg:grid-cols-4">
         {cells.map((idx) => {
           const img = images[idx];
           return (
@@ -200,20 +191,20 @@ const CanvasTile = memo(function CanvasTile({
         </div>
       ))}
       {visibleImage.partial && (
-        <div className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-xs font-medium text-white">
+        <div className="image-status absolute left-2 top-2 rounded-full px-2 py-1 text-xs font-medium">
           Partial
         </div>
       )}
       {previous && (
         <span
           role="status"
-          className="absolute bottom-2 left-2 rounded-full bg-black/70 px-2 py-1 text-xs text-white"
+          className="image-status absolute bottom-2 inset-x-2 rounded-xl px-2 py-1 text-xs"
         >
           {image.partial ? 'Updating preview' : 'Loading final image'}
         </span>
       )}
       {ready && !image.partial && (
-        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2 pb-2 pt-8 text-left text-[0.75rem] font-medium text-white opacity-100 transition-opacity touch-action-controls md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+        <span className="image-caption pointer-events-none absolute inset-x-0 bottom-0 px-2 pb-2 text-left text-xs font-medium opacity-100 transition-opacity touch-action-controls md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
           {selected ? 'Selected · view actions' : 'Tap to view actions'}
         </span>
       )}
