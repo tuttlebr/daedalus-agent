@@ -144,14 +144,14 @@ const ImageView = memo(({ src, alt, ...props }: ImageProps) => {
   // Use OptimizedImage for uploaded base64 images
   if (uploadedRef) {
     return (
-      <OptimizedImage imageRef={uploadedRef} alt={alt || 'Generated image'} />
+      <OptimizedImage imageRef={uploadedRef} alt={alt ?? 'Generated image'} />
     );
   }
 
   // Use OptimizedImage component for images stored in Redis
   if (imageRef) {
     return (
-      <OptimizedImage imageRef={imageRef} alt={alt || 'Generated image'} />
+      <OptimizedImage imageRef={imageRef} alt={alt ?? 'Generated image'} />
     );
   }
 
@@ -174,7 +174,7 @@ const ImageView = memo(({ src, alt, ...props }: ImageProps) => {
           <div className="relative">
             <img
               src={src}
-              alt={alt || 'image'}
+              alt={alt ?? 'image'}
               onError={handleImageError}
               className="object-cover rounded-lg border border-separator shadow-xs max-w-full h-auto"
               loading="lazy"

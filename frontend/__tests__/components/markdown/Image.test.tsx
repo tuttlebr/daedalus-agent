@@ -129,11 +129,37 @@ describe('markdown image lifecycle', () => {
     expect(mocks.upload).toHaveBeenCalledTimes(2);
   });
 
+  it('preserves decorative and descriptive alt text in markdown', () => {
+    act(() =>
+      root.render(
+        <MarkdownRenderer
+          allowHtml={false}
+          content="![](https://example.test/divider.png) ![Route map](https://example.test/map.png)"
+        />,
+      ),
+    );
+    expect(
+      Array.from(container.querySelectorAll('img'), (img) =>
+        img.getAttribute('alt'),
+      ),
+    ).toEqual(['', 'Route map']);
+  });
+
+  it('keeps a decorative image silent after upload', async () => {
+    mocks.upload.mockResolvedValueOnce(reference('divider'));
+    await act(async () =>
+      root.render(<Image src={source('DIVIDER')} alt="" />),
+    );
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('');
+  });
+
   it('does not replace a new external source when an old upload completes', async () => {
     const pending = deferred<ReturnType<typeof reference>>();
     mocks.upload.mockReturnValueOnce(pending.promise);
-    act(() => root.render(<Image src={source('STALE')} />));
-    act(() => root.render(<Image src="https://example.test/new.png" />));
+    act(() => root.render(<Image src={source('STALE')} alt="First" />));
+    act(() =>
+      root.render(<Image src="https://example.test/new.png" alt="Second" />),
+    );
     await act(async () => pending.resolve(reference('stale')));
     expect(container.querySelector('img')?.src).toBe(
       'https://example.test/new.png',

@@ -479,7 +479,9 @@ export const getReactMarkDownCustomComponents = (
       ),
 
       img: memo(
-        (props) => <Image {...props} />,
+        ({ alt, ...props }: MarkdownComponentProps) => (
+          <Image alt={alt} {...props} />
+        ),
         (prevProps, nextProps) => isEqual(prevProps, nextProps),
       ),
       video: memo(

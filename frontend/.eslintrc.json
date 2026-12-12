@@ -4,7 +4,7 @@
     "@next/next/no-img-element": "off",
     "react/display-name": "off",
     "react/no-unescaped-entities": "off",
-    "jsx-a11y/alt-text": "off"
+    "jsx-a11y/alt-text": "error"
   },
   "overrides": [
     {
