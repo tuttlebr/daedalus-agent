@@ -8,7 +8,7 @@ import {
 import type { RunUsage } from '@/server/chat/types';
 import { getRedis, sessionKey } from '@/server/session/redis';
 import { evalScript, redisScript } from '@/server/session/redisScript';
-import { createHash } from 'node:crypto';
+import { createHash, hash } from 'node:crypto';
 
 /**
  * `Idempotency-Key` support for compatibility API submissions.
@@ -98,8 +98,7 @@ export function hashCompatRequest(
 }
 
 function recordKey(username: string, route: string, key: string): string {
-  const digest = (value: string) =>
-    createHash('sha256').update(value).digest('hex');
+  const digest = (value: string) => hash('sha256', value, 'hex');
   return sessionKey([
     'api-idempotency',
     digest(username).slice(0, 32),

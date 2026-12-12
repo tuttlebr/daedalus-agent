@@ -350,6 +350,7 @@ class TestRouteHandlers:
         import asyncio
         import json
         from types import SimpleNamespace
+        from unittest.mock import AsyncMock
 
         closed = []
 
@@ -413,7 +414,18 @@ class TestRouteHandlers:
         failed = asyncio.run(collect(True))
         assert failed[-1].startswith("event: error\n")
         assert "private upstream detail" not in failed[-1]
-        assert closed == [True, True]
+        monkeypatch.setattr(
+            routes,
+            "store_image_in_redis",
+            AsyncMock(
+                side_effect=routes.ContentCredentialsError("private signing detail")
+            ),
+        )
+        unsigned = asyncio.run(collect(False))
+        assert unsigned[-1].startswith("event: error\n")
+        assert "Image signing is unavailable" in unsigned[-1]
+        assert "private signing detail" not in unsigned[-1]
+        assert closed == [True, True, True]
 
 
 @pytest.mark.parametrize("mode", ["generate", "edit"])

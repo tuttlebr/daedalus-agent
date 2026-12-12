@@ -10,7 +10,7 @@ import {
   jsonSetWithExpiry,
   sessionKey,
 } from '@/server/session/redis';
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 
 const OAUTH_CALLBACK_TARGET_TTL_SECONDS = 11 * 60;
@@ -36,7 +36,7 @@ function isValidOwner(userId: unknown): userId is string {
 }
 
 function callbackTargetKey(state: string): string {
-  const stateHash = createHash('sha256').update(state).digest('hex');
+  const stateHash = hash('sha256', state, 'hex');
   return sessionKey(['mcp-oauth-callback', stateHash]);
 }
 

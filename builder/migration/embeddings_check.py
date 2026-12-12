@@ -347,7 +347,8 @@ def main(args):
         peers = Peers()
         plain = Server(("127.0.0.1", 0), peers.handler())
         secure = Server(("127.0.0.1", 0), peers.handler())
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(root / "server.pem", root / "server.key")
         secure.socket = context.wrap_socket(secure.socket, server_side=True)
         servers = [plain, secure]

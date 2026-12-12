@@ -57,6 +57,7 @@ from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+_SIGNING_ERROR = "Image signing is unavailable. Try again later."
 
 router = APIRouter(prefix="/v1/images", tags=["images"])
 
@@ -391,8 +392,9 @@ async def _stream_stored_images(
             ).model_dump(),
         )
         yield "data: [DONE]\n\n"
-    except ContentCredentialsError as exc:
-        yield _sse("error", {"type": "error", "error": str(exc)})
+    except ContentCredentialsError:
+        logger.exception("%s image signing failed", source)
+        yield _sse("error", {"type": "error", "error": _SIGNING_ERROR})
     except OpenAIError:
         logger.exception("%s stream failed", source)
         yield _sse(
@@ -491,8 +493,9 @@ async def generate(
         results = await generate_images(
             client, model=model, prompt=context.prompt, **options
         )
-    except ContentCredentialsError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except ContentCredentialsError:
+        logger.exception("Image signing failed")
+        raise HTTPException(status_code=503, detail=_SIGNING_ERROR) from None
     except OpenAIError as e:
         logger.exception("images.generate failed")
         # F-022: log the full upstream error server-side; return a generic
@@ -513,8 +516,9 @@ async def generate(
             session_id=(x_session_id or req.sessionId or None),
             image_context=context,
         )
-    except ContentCredentialsError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except ContentCredentialsError:
+        logger.exception("Image signing failed")
+        raise HTTPException(status_code=503, detail=_SIGNING_ERROR) from None
     return ImageResponse(
         imageIds=ids, model=model, prompt=context.prompt, imageContext=context
     )
@@ -689,8 +693,9 @@ async def edit(
             mask=mask_file,
             **options,
         )
-    except ContentCredentialsError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except ContentCredentialsError:
+        logger.exception("Image signing failed")
+        raise HTTPException(status_code=503, detail=_SIGNING_ERROR) from None
     except OpenAIError as e:
         logger.exception("images.edit failed")
         # F-022: log the full upstream error server-side; return a generic
@@ -711,8 +716,9 @@ async def edit(
             session_id=(x_session_id or req.sessionId or None),
             image_context=context,
         )
-    except ContentCredentialsError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except ContentCredentialsError:
+        logger.exception("Image signing failed")
+        raise HTTPException(status_code=503, detail=_SIGNING_ERROR) from None
     return ImageResponse(
         imageIds=ids, model=model, prompt=context.prompt, imageContext=context
     )

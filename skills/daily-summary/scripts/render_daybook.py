@@ -697,6 +697,27 @@ def _render_operations(value: Any, registry: SourceRegistry) -> str:
     )
 
 
+class VisibleText(HTMLParser):
+    """Collect text for the word count without counting CSS or JavaScript."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style"}:
+            self.hidden = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"}:
+            self.hidden = False
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(data)
+
+
 class DepartmentIds(HTMLParser):
     """Allocate section and heading IDs without changing semantic desk keys."""
 
@@ -988,17 +1009,14 @@ def render_daybook(
         raise RenderError("template has the wrong daybook version")
     if f'data-template-version="{TEMPLATE_VERSION}"' not in document:
         raise RenderError("template has the wrong template version")
-    visible_document = re.sub(
-        r"<(?:style|script)\b[^>]*>.*?</(?:style|script)>",
-        " ",
-        document,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
+    visible = VisibleText()
+    visible.feed(document)
+    visible.close()
     metrics = {
         "coverage_items": len(manifest["desks"]),
         "departments": len(navigation),
         "sources": registry.count,
-        "words": _words([re.sub(r"<[^>]+>", " ", visible_document)]),
+        "words": _words(visible.parts),
     }
     return document.rstrip() + "\n", manifest, metrics
 

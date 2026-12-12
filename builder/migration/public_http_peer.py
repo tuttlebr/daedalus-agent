@@ -242,12 +242,14 @@ def serve(root, bridge=None):
     plain = FixtureServer(("8.8.8.8", 80), peer.handler())
     secure = FixtureServer(("8.8.8.8", 443), peer.handler())
     secure12 = FixtureServer(("8.8.8.8", 444), peer.handler())
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(root / "server.crt", root / "server.key")
     profiles = {}
     for certificate in root.glob("server-*.crt"):
         profile = certificate.stem.removeprefix("server-")
-        selected = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        selected = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        selected.minimum_version = ssl.TLSVersion.TLSv1_2
         selected.load_cert_chain(certificate, root / "server.key")
         profiles[profile] = selected
 
@@ -260,7 +262,8 @@ def serve(root, bridge=None):
 
     context.set_servername_callback(server_name)
     secure.socket = context.wrap_socket(secure.socket, server_side=True)
-    context12 = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context12 = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context12.minimum_version = ssl.TLSVersion.TLSv1_2
     context12.maximum_version = ssl.TLSVersion.TLSv1_2
     context12.load_cert_chain(root / "server.crt", root / "server.key")
     context12.set_servername_callback(server_name)

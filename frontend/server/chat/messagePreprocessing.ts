@@ -49,11 +49,22 @@ function collectDocumentRefs(attachments: any[]): any[] {
 function stripClientDocumentRefHints(content: string): string {
   if (!content) return '';
 
-  return content
-    .replace(
-      /\n?\*\*Document References? for Tools:\*\*\nUse this documentRefs? parameter: documentRefs?=[\s\S]*?(?=\n\n|\n\*\*|$)/gi,
-      '',
-    )
+  // Advance once per block. A new heading or blank line belongs to the
+  // user's message, even when several document hints appear back to back.
+  const header =
+    /\n?\*\*Document References? for Tools:\*\*\nUse this documentRefs? parameter: documentRefs?=/gi;
+  const boundary = /\n(?:\n|\*\*)/g;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (let match; (match = header.exec(content)); ) {
+    parts.push(content.slice(cursor, match.index));
+    boundary.lastIndex = header.lastIndex;
+    cursor = boundary.exec(content)?.index ?? content.length;
+    header.lastIndex = cursor;
+  }
+  parts.push(content.slice(cursor));
+  return parts
+    .join('')
     .replace(/\n?\[DOCUMENT_REFERENCE_\d+\]:\s*\{[^\n]*\}/gi, '')
     .replace(/\n?Document \d+:\s*\{[^\n]*\}/gi, '')
     .trimEnd();

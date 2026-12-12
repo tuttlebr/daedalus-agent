@@ -33,12 +33,12 @@ def test_nginx_uses_service_ports_for_both_http_upstreams():
         for r in resources
         if r["kind"] == "ConfigMap" and "frontend.conf" in r.get("data", {})
     )["data"]["frontend.conf"]
-    assert "http://fixture-daedalus-frontend.default.svc.cluster.local:8085" in config
-    assert (
-        "http://fixture-daedalus-backend-default.default.svc.cluster.local:8086"
-        in config
-    )
-    assert "http://fixture-daedalus-frontend.default.svc.cluster.local:3001" in config
+    upstreams = set(re.findall(r"\bproxy_pass\s+(http://[^/;\s]+)", config))
+    assert {
+        "http://fixture-daedalus-frontend.default.svc.cluster.local:8085",
+        "http://fixture-daedalus-backend-default.default.svc.cluster.local:8086",
+        "http://fixture-daedalus-frontend.default.svc.cluster.local:3001",
+    } <= upstreams
     assert ":3000" not in config
     assert ":8001" not in config
 

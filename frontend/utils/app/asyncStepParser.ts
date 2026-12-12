@@ -1,5 +1,6 @@
 // Pure parsing helpers for the async chat stream: NAT intermediate-step lines
 // and OpenAI-compatible content deltas. No I/O — safe to unit test directly.
+import { v4 as uuidv4 } from 'uuid';
 
 function stringifyContent(value: any): string {
   if (value === null || value === undefined) return '';
@@ -95,7 +96,7 @@ export function parseIntermediateDataLine(json: string): any | null {
         name: cleanName,
         metadata: { original_payload: parsed },
         data: { output: parsed.payload || '' },
-        UUID: parsed.id || `${Date.now()}-${Math.random()}`,
+        UUID: parsed.id || uuidv4(),
       },
     };
   } catch {

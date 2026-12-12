@@ -171,6 +171,18 @@ describe('multipart document type allowlist', () => {
     },
   );
 
+  it('accepts escaped quotes and rejects a missing closing quote', async () => {
+    const body = Buffer.from('%PDF-1.7 body');
+    const parsed = await upload(body, 'my\\"paper.pdf', 'application/pdf');
+    expect(parsed.filename).toBe('my"paper.pdf');
+    for await (const _chunk of parsed.stream) {
+      // Validate the closing boundary.
+    }
+    await expect(
+      upload(body, 'paper.pdf' + '\\'.repeat(101), 'application/pdf'),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   it('infers an allowed type for a generic upload with a known extension', async () => {
     const parsed = await upload(
       Buffer.from('%PDF-1.7 body'),

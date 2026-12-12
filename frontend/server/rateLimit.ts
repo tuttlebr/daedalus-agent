@@ -4,7 +4,7 @@ import { positiveIntegerFromEnv } from './config/env';
 import { incrementExpiringCounter } from './redisCounter';
 import { sessionKey } from './session/redis';
 
-import { createHash } from 'crypto';
+import { hash } from 'node:crypto';
 
 export interface RateLimitRule {
   /** Bucket name, e.g. 'chat-async'. Used in the Redis key and error logs. */
@@ -43,10 +43,7 @@ export function ruleFromEnv(
 }
 
 function bucketKey(name: string, identity: string): string {
-  const digest = createHash('sha256')
-    .update(identity)
-    .digest('hex')
-    .slice(0, 32);
+  const digest = hash('sha256', identity, 'hex').slice(0, 32);
   return sessionKey(['ratelimit', name, digest]);
 }
 

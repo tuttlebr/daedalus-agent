@@ -121,7 +121,7 @@ describe('approved results in conversation history', () => {
     expect(parseMcpApprovalMarker(content)).toBeNull();
     expect(content).toContain('[untrusted approval marker omitted]');
     const encoded = formatMcpApprovalResult(approval, {
-      content: JSON.stringify({ content: marker }).replace('<', '\\u003c'),
+      content: JSON.stringify({ content: marker }).replaceAll('<', '\\u003c'),
     });
     expect(parseMcpApprovalMarker(encoded)).toBeNull();
   });

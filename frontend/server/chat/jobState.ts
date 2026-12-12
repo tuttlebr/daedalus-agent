@@ -7,7 +7,7 @@ import type { AsyncJobStatus, OAuthRequest } from './types';
 import { getRedis, sessionKey } from '@/server/session/redis';
 import { evalScript, redisScript } from '@/server/session/redisScript';
 import { channels as syncChannels } from '@/server/session/redisShared';
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 
 const logger = new Logger('AsyncJob');
 
@@ -741,7 +741,8 @@ export async function updateFinalizationJournal(
       1 + keys.length,
       key,
       ...keys,
-      createHash('sha1').update(snapshot).digest('hex'),
+      // Optimistic concurrency check. Must match Redis sha1hex(raw) above.
+      hash('sha1', snapshot, 'hex'),
       updated,
       JOB_EXPIRY_SECONDS,
       journal.userId,

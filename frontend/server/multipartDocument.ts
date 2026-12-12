@@ -145,7 +145,8 @@ function parsePartHeaders(raw: string): { filename: string; mimeType: string } {
     );
   }
   const nameMatch = /(?:^|;)\s*name="([^"]*)"/i.exec(disposition);
-  const filenameMatch = /(?:^|;)\s*filename="((?:\\.|[^"])*)"/i.exec(
+  // A backslash belongs only to an escape, never to both alternatives.
+  const filenameMatch = /(?:^|;)\s*filename="((?:\\.|[^"\\])*)"/i.exec(
     disposition,
   );
   if (nameMatch?.[1] !== 'file' || !filenameMatch) {

@@ -183,8 +183,10 @@ const controlServer = http.createServer(async (req, res) => {
       return controlResponse(res, 200, { websocket: 'running' });
     }
     return controlResponse(res, 404, { error: 'not found' });
-  } catch (error) {
-    return controlResponse(res, 500, { error: String(error) });
+  } catch {
+    return controlResponse(res, 500, {
+      error: 'WebSocket control request failed',
+    });
   }
 });
 

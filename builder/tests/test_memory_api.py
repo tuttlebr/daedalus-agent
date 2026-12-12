@@ -11,6 +11,15 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_sanitize_turn_skips_private_blocks_and_keeps_the_next_section():
+    value = (
+        "visible[Identity] private\n[MEMORY_CONTEXT] private\n"
+        "[SOURCES] citations\n[SOURCE_POLICY] internal"
+    )
+    assert memory_api._sanitize_turn_part(value) == "visible\n\n[SOURCES] citations"
+    assert memory_api._sanitize_turn_part("[identity]" * 4096) == ""
+
+
 class _RecordingRouter:
     """Record route registrations; conftest replaces FastAPI with a MagicMock."""
 

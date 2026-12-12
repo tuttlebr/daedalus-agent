@@ -448,7 +448,6 @@ def main(argv=None) -> int:
     )
     print(f"Local settings: {directory / 'local.env'}")
     print(f"Helm settings: {directory / 'helm-values.yaml'}")
-    print(f"Kubernetes Secret name: {report['kubernetesSecret']}")
     print(
         "Use only chain.pem and key.pem in the backend Secret. Keep root-key.pem offline."
     )

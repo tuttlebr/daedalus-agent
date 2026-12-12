@@ -9,7 +9,7 @@ import {
 import { isValidConversationId } from './conversationId';
 
 import { JOB_ID_PATTERN } from '@/server/session/redisShared';
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 
 // The request scope is the job ID; the backend's run identity alphabet is the
 // same one every job-scoped route accepts.
@@ -87,10 +87,7 @@ export function buildNatSessionId(username: string): string {
   // NAT uses this cookie as the per-user MCP/OAuth cache key. Keep it opaque,
   // but stable across turns so a completed Google authorization remains usable
   // for the authenticated user instead of starting a new OAuth flow per job.
-  return `daedalus-user-${createHash('sha256')
-    .update(username)
-    .digest('hex')
-    .slice(0, 32)}`;
+  return `daedalus-user-${hash('sha256', username, 'hex').slice(0, 32)}`;
 }
 
 export function buildNatRequestHeaders(

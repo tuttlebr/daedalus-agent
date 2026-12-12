@@ -118,7 +118,10 @@ describe('MCP OAuth redirect API', () => {
     );
     expect(page).toContain('<button type="submit">Continue</button>');
     // The page's own CSP must allow exactly its auto-submit script.
-    const script = /<script>([^<]*)<\/script>/.exec(page)![1];
+    const document = new DOMParser().parseFromString(page, 'text/html');
+    expect(document.scripts).toHaveLength(1);
+    const script = document.scripts[0].textContent!;
+    expect(script).not.toBe('');
     const policy = header(res, 'Content-Security-Policy') as string;
     expect(policy).toContain(
       `script-src 'sha256-${createHash('sha256')

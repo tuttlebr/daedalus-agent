@@ -2,7 +2,7 @@ import { getAuthConfig } from '@/utils/auth/config';
 
 import { getRedis, sessionKey } from '@/server/session/redis';
 import { evalScript, redisScript } from '@/server/session/redisScript';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { hash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /**
  * User-bound API keys for the OpenAI/Anthropic compatible endpoints.
@@ -67,7 +67,7 @@ const userKeysKey = (username: string) =>
   sessionKey(['user', username, 'api-keys']);
 
 function verifierFor(secret: string): string {
-  return createHash('sha256').update(secret, 'utf8').digest('hex');
+  return hash('sha256', secret, 'hex');
 }
 
 function prefixFor(id: string): string {

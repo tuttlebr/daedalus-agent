@@ -86,7 +86,8 @@ def secure_peer(peer):
         (root / "ca.pem").chmod(0o644)
         secure = ThreadingHTTPServer(("127.0.0.1", 0), peer.handler())
         secure.daemon_threads = True
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(root / "server.crt", root / "server.key")
         secure.socket = context.wrap_socket(secure.socket, server_side=True)
 

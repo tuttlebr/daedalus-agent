@@ -30,10 +30,10 @@ _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 _MAX_TURN_CHARS = 12_000
 _MAX_TURN_PART_CHARS = 5_500
 _CLEAR_CONFIRMATION = "DELETE ALL MY MEMORIES"
-_CONTROL_BLOCK = re.compile(
-    r"\[(?:IDENTITY|MEMORY_CONTEXT|SOURCE_POLICY)\][\s\S]*?" r"(?=\n\[[A-Z_]+\]|\Z)",
-    re.IGNORECASE,
+_CONTROL_MARKER = re.compile(
+    r"\[(?:IDENTITY|MEMORY_CONTEXT|SOURCE_POLICY)\]", re.IGNORECASE
 )
+_NEXT_SECTION = re.compile(r"\n(?=\[[A-Z_]+\])", re.IGNORECASE)
 _DATA_URL = re.compile(r"data:[^\s)\]]+", re.IGNORECASE)
 _REDIS_REFERENCE = re.compile(r"redis(?:s)?://[^\s)\]]+", re.IGNORECASE)
 
@@ -138,7 +138,20 @@ async def _call(operation) -> Any:
 
 
 def _sanitize_turn_part(value: str) -> str:
-    cleaned = _CONTROL_BLOCK.sub("", value or "")
+    # Skip each private block up to the next section, including blocks
+    # appended to a line of visible text. Never rescan the skipped content.
+    value = value or ""
+    parts = []
+    cursor = 0
+    while marker := _CONTROL_MARKER.search(value, cursor):
+        parts.append(value[cursor : marker.start()])
+        section = _NEXT_SECTION.search(value, marker.end())
+        if section is None:
+            break
+        cursor = section.start()
+    else:
+        parts.append(value[cursor:])
+    cleaned = "".join(parts)
     cleaned = _DATA_URL.sub("[embedded data omitted]", cleaned)
     cleaned = _REDIS_REFERENCE.sub("[internal reference omitted]", cleaned)
     return cleaned.strip()[:_MAX_TURN_PART_CHARS]

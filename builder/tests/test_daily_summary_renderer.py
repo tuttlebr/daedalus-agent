@@ -42,6 +42,17 @@ def _render(edition: dict | None = None):
     )
 
 
+def test_word_count_ignores_scripts_styles_and_comments():
+    text = renderer.VisibleText()
+    text.feed(
+        '<STYLE media="screen">hidden rule</STYLE><!-- hidden comment -->'
+        '<p>First &amp; second.</p><script data-id=">">hidden code</script>'
+        "<strong>Third</strong>"
+    )
+    text.close()
+    assert text.parts == ["First & second.", "Third"]
+
+
 class _Anchors(HTMLParser):
     def __init__(self, document):
         super().__init__()

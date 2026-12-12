@@ -372,7 +372,8 @@ const server = http.createServer(async (req, res) => {
     try {
       return await streamChat(req, res);
     } catch (error) {
-      if (!res.headersSent) return json(res, 500, { error: String(error) });
+      if (!res.headersSent)
+        return json(res, 500, { error: 'Mock backend request failed' });
       return res.destroy(error instanceof Error ? error : undefined);
     }
   }
@@ -410,7 +411,8 @@ const server = http.createServer(async (req, res) => {
     try {
       return await streamDocumentIngest(req, res);
     } catch (error) {
-      if (!res.headersSent) return json(res, 500, { error: String(error) });
+      if (!res.headersSent)
+        return json(res, 500, { error: 'Mock backend request failed' });
       return res.destroy(error instanceof Error ? error : undefined);
     }
   }

@@ -7,6 +7,8 @@ import {
   getEventState,
 } from '@/types/intermediateSteps';
 
+import { v4 as uuidv4 } from 'uuid';
+
 /**
  * Format duration in human-readable format
  */
@@ -583,7 +585,7 @@ export function migrateOldStepFormat(oldStep: any): IntermediateStep | null {
         data: {
           output: oldStep.content?.payload || oldStep.content,
         },
-        UUID: oldStep.id || `migrated-${Date.now()}-${Math.random()}`,
+        UUID: oldStep.id || `migrated-${uuidv4()}`,
       },
     };
 
