@@ -63,11 +63,17 @@ function stripClientDocumentRefHints(content: string): string {
     header.lastIndex = cursor;
   }
   parts.push(content.slice(cursor));
-  return parts
-    .join('')
-    .replace(/\n?\[DOCUMENT_REFERENCE_\d+\]:\s*\{[^\n]*\}/gi, '')
-    .replace(/\n?Document \d+:\s*\{[^\n]*\}/gi, '')
-    .trimEnd();
+  return (
+    parts
+      .join('')
+      // Consume the rest of the line once, even for an incomplete marker.
+      // Keep anything after the last brace, as well as malformed user text.
+      .replace(
+        /\n?(?:\[DOCUMENT_REFERENCE_\d+\]|Document \d+):\s*\{[^\n]*/gi,
+        (line) => line.slice(line.lastIndexOf('}') + 1),
+      )
+      .trimEnd()
+  );
 }
 
 async function validateDocumentAttachmentsForMessage(
