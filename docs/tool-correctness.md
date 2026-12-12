@@ -64,12 +64,26 @@ explain a blocker. It can also confirm that the user asked for the wording
 itself. Two consecutive progress-only replies end with an incomplete-response
 error. These checks count toward the run's iteration limit.
 
-The shared policy also covers requests that describe a situation. The model
-answers a hypothetical, dry run or what-if from the facts in the request and its
-procedures. It reads live or private data when the user asks for a tool or live
-check, asks about their own data, or requests an action. The runtime does not classify
-requests; this is an instruction to the model and needs evaluation like any
-other wording.
+The shared policy tells the model to answer a hypothetical from the supplied
+facts and the relevant procedure. Users can also ask about their actual data
+or request a live check. When a short English question asks what follows from
+a stated situation, the runtime gives the model one chance to reconsider a
+proposed lookup or action before it runs.
+
+In interactive chat with automatic tool selection, the first such batch gets
+a `scope_review` result with `executed: false` for each affected call. This
+covers MCP operations, explicit memory access, document and domain retrieval,
+web scraping and Perplexity searches. Discovery, skill loading and independent
+calls such as the clock can still run. The result uses the proposed call ID
+and stays in the tool conversation. It consumes no argument correction.
+The model can answer immediately or request a real operation with a fresh ID.
+That call goes through the usual validation and approval checks.
+
+Steering starts a new scope decision. Caller-required tools, daily summaries
+and autonomous work skip this review. The review leaves the advertised tools
+and automatic memory recall unchanged. It can cost a model round on a genuine
+request. The wording check can miss a scenario and the model can reissue a
+call, so keep authorization and isolation checks in place.
 
 `daedalus_runtime/tool_contracts.py` projects each native dispatcher's actual
 parameter types into operation-specific constraints. The published schema and

@@ -557,6 +557,12 @@ impl Agent {
             .map(|m| m.content.clone())
             .unwrap_or_default();
         let initial_menu = crate::tool_contracts::initial_menu(&prepared.tools, &query);
+        // Use the original tool choice. A successful required call releases
+        // the choice to auto but does not make this a new interactive request.
+        let interactive_auto = matches!(requirement, crate::tool_contracts::Requirement::Auto)
+            && !self.handle.autonomy
+            && !prepared.daily_summary;
+        let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
         let mut latest_steering = None;
         response_policy.observe_user(&query);
         while (report_problems.is_empty() && iterations < prepared.max_iterations)
@@ -566,6 +572,8 @@ impl Agent {
             self.drain().await?;
             for (_, instruction) in &self.pending {
                 response_policy.observe_user(instruction);
+                scope_pending =
+                    interactive_auto && crate::tool_contracts::review_scenario(instruction);
                 latest_steering = Some(instruction.clone());
             }
             // A retry continues already visible text, potentially mid-word.
@@ -1351,7 +1359,7 @@ impl Agent {
                     }
                     "Tools with repeated invalid arguments have been disabled for this run. Continue with successful results and other available tools. Report the affected gap without claiming those calls succeeded. Do not repeat disabled calls."
                 } else {
-                    "Invalid calls did not run; valid calls in the same batch will execute. Correct invalid arguments once using the advertised schemas and fresh call IDs. Resolve identifiers from earlier results, supplied context or available memory; do not guess missing values. Read results before dependent calls."
+                    "Invalid calls did not run. Check the other results before continuing. Correct invalid arguments once using the advertised schemas and fresh call IDs. Resolve identifiers from earlier results, supplied context or available memory; do not guess missing values. Read results before dependent calls."
                 };
                 let mut valid = Vec::new();
                 for (call, problem) in calls.into_iter().zip(problems) {
@@ -1368,6 +1376,35 @@ impl Agent {
                     ));
                 }
                 calls = valid;
+            }
+            // Ask once, before scheduling any affected sibling. The model
+            // still sees the full menu and may issue a new, validated call.
+            // Bind the review to each proposal so routing stays on this turn.
+            if scope_pending {
+                let config = preparation
+                    .as_ref()
+                    .map(|p| &p.config)
+                    .or_else(|| legacy_context.as_ref().map(|(cfg, _)| cfg));
+                let before = calls.len();
+                calls.retain(|call| {
+                    let name = call.function.name.as_str();
+                    let kind = config.and_then(|cfg| cfg.raw["functions"][name]["_type"].as_str());
+                    if !crate::tool_contracts::accesses_data(name, kind) {
+                        return true;
+                    }
+                    history.push(Message::tool_result(
+                        call.id.clone(),
+                        call.function.name.clone(),
+                        json!({"status":"scope_review", "executed":false,
+                            "guidance":crate::tool_contracts::SCOPE_REVIEW})
+                        .to_string(),
+                    ));
+                    false
+                });
+                if before != calls.len() {
+                    scope_pending = false;
+                    tracing::info!(event = "tool_scope_review", calls = before - calls.len());
+                }
             }
             let mut queued = VecDeque::from(calls);
             let mut active = FuturesUnordered::new();
@@ -3338,6 +3375,104 @@ mod tests {
         assert!(!outcome.stream.contains("private unvalidated draft"));
         assert!(!outcome.stream.contains("\"finish_reason\":\"stop\""));
         assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn scope_review_keeps_siblings_and_accepts_a_fresh_request() {
+        let outcome = run(
+            lookup_and_clock(),
+            json!({"tools":["lookup_tool","clock"]}),
+            "A shipment is delayed. What can we infer?",
+            vec![
+                completed(vec![
+                    call("one", "lookup_tool", r#"{"query":"private one"}"#),
+                    call("two", "lookup_tool", r#"{"query":"private two"}"#),
+                    call("time", "clock", "{}"),
+                ]),
+                completed(vec![call(
+                    "fresh",
+                    "lookup_tool",
+                    r#"{"query":"requested"}"#,
+                )]),
+                completed(vec![text("Only the time is known.")]),
+            ],
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert!(outcome.tool_calls[0].to_string().contains("requested"));
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        assert_eq!(
+            tool_names(&outcome.requests[0]),
+            tool_names(&outcome.requests[1])
+        );
+        let input = outcome.requests[1]["input"].as_array().unwrap();
+        assert_no_runtime_user_turn(input, "scope_review");
+        for id in ["one", "two"] {
+            let receipt = input
+                .iter()
+                .find(|v| v["type"] == "function_call_output" && v["call_id"] == id)
+                .unwrap();
+            let content: Value = serde_json::from_str(receipt["output"].as_str().unwrap()).unwrap();
+            assert_eq!(content["executed"], false);
+            assert_eq!(content["status"], "scope_review");
+            assert!(!content.to_string().contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn scope_review_does_not_delay_a_caller_selected_tool() {
+        for choice in [
+            json!("required"),
+            json!({"type":"function","function":{"name":"lookup_tool"}}),
+        ] {
+            let outcome = run_scripted(
+                lookup_and_clock(),
+                json!({"tools":["lookup_tool","clock"]}),
+                "An export was archived. Is this sufficient?",
+                vec![
+                    completed(vec![call("lookup", "lookup_tool", r#"{"query":"check"}"#)]),
+                    completed(vec![text("Checked.")]),
+                ],
+                json!({}),
+                None,
+                json!({"tool_choice":choice}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.tool_calls.len(), 1);
+            assert!(!outcome.requests[1].to_string().contains("scope_review"));
+        }
+    }
+
+    #[tokio::test]
+    async fn scope_review_follows_steering_in_both_directions() {
+        let example = "A log is empty. What can we infer?";
+        let lookup = "Please inspect the actual record.";
+        for (query, instruction, review) in [(example, lookup, false), (lookup, example, true)] {
+            let outcome = run_scripted(
+                lookup_and_clock(),
+                json!({"tools":["lookup_tool","clock"]}),
+                query,
+                vec![
+                    None,
+                    completed(vec![call("lookup", "lookup_tool", r#"{"query":"record"}"#)]),
+                    completed(vec![text("Recorded.")]),
+                ],
+                json!({}),
+                Some((1, instruction)),
+                json!({}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.tool_calls.is_empty(), review);
+            assert_eq!(
+                outcome.requests[2]["input"]
+                    .to_string()
+                    .contains("scope_review"),
+                review
+            );
+        }
     }
 
     #[tokio::test]

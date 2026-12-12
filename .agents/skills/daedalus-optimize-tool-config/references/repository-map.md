@@ -45,8 +45,13 @@ reachable, and a read-only label does not override the execution gate.
 
 Google Docs waits for discovery, so document tasks connect first. Gmail and
 Calendar send their schemas on every request. The shared tool policy tells the
-model to answer a described scenario from its supplied facts; test a what-if
-question together with a question about the user's own data.
+model to answer a described scenario from its supplied facts. In interactive
+auto mode, `builder/runtime/src/tool_contracts.rs` recognizes some questions
+about a stated situation. Before dispatch, `builder/runtime/src/agent.rs`
+can return one round of `scope_review` results without executing the proposed
+access. The menu stays available. Test a what-if alongside a request that
+also asks for a real lookup. Trace the actual operation and any fresh call ID.
+Discovery alone does not show that a record was read.
 
 The skill dispatcher points Hue API and behavior questions to `use-hue-api`.
 Test a worked example and a requested bridge read together. The example can use

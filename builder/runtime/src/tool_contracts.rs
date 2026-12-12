@@ -53,6 +53,56 @@ pub fn announces_work(reply: &str, user_request: &str) -> bool {
     PROGRESS.is_match(last) && !DEFERRED.is_match(last)
 }
 
+/// A premise followed by a question about judgment or evidence can be
+/// mistaken for a request to inspect records. This cue only invites a second
+/// look at the first proposed access. It cannot grant or deny permission.
+pub fn review_scenario(text: &str) -> bool {
+    static JUDGMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?ix)^(?:should\b|(?:what|which|how|when)\b.*\b(?:should|would)\b|",
+            r"(?:is|does|would)\s+(?:this|that)\b|",
+            r"(?:did|have)\s+we\s+(?:verif|confirm|establish)|",
+            r"(?:can|could|what)\b.*\b(?:infer|conclude|prove|establish|alone)\b)",
+        ))
+        .unwrap()
+    });
+    if text.len() > 1024 {
+        return false;
+    }
+    let Some(body) = text.trim().strip_suffix('?') else {
+        return false;
+    };
+    let Some((premise, question)) = body.rsplit_once(['.', '!', ',', '\n']) else {
+        return false;
+    };
+    !premise.trim().is_empty() && !body.contains('?') && JUDGMENT.is_match(question.trim())
+}
+
+/// Discovery and local procedures may be needed to explain a workflow.
+/// Check live operations and record access, including configured aliases.
+pub fn accesses_data(name: &str, kind: Option<&str>) -> bool {
+    if let Some(kind) = kind {
+        return crate::memory_tools::owns(kind)
+            || matches!(
+                kind,
+                "nat_nv_ingest" | "domain_retriever" | "perplexity_search" | "webscrape"
+            );
+    }
+    name.split_once("__")
+        .is_some_and(|(_, operation)| operation != "connect")
+        || matches!(
+            name,
+            "get_memory"
+                | "add_memory"
+                | "user_document_tool"
+                | "domain_retriever_tool"
+                | "webscrape_tool"
+                | "perplexity_search_tool"
+        )
+}
+
+pub const SCOPE_REVIEW: &str = "This call has not run. Re-read the user's question. If it asks what to do, what is authorized, or what the stated facts establish, answer directly from those facts and the relevant procedure. Do not look up records or act on the situation just described. A reported request or a quoted action is part of the example. This check does not mean access failed. If the user also asked for an actual lookup or action, reissue the necessary call with a fresh ID.";
+
 /// Reduce first-step schema distraction for explicitly named capabilities.
 /// This is only a model-facing menu, never an instruction to execute anything.
 /// The full authorized catalogue returns on the next iteration, including after
@@ -786,5 +836,42 @@ mod tests {
                 .unwrap()[0]
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::{accesses_data, review_scenario};
+
+    #[test]
+    fn review_needs_a_premise_and_a_question_about_it() {
+        for text in [
+            "Two records conflict. How should you proceed?",
+            "The display is blank.\nWhat can we infer?",
+            "In a scheduling example, which week should we select?",
+            "A test passed. Does that authorize publication?",
+        ] {
+            assert!(review_scenario(text), "{text}");
+        }
+        for text in [
+            "Read the records and tell me what you found.",
+            "Which week should we select?",
+            "We booked tickets. Can you check the confirmation?",
+            "We booked tickets. Would you find the booking?",
+            "The log is blank. What can we infer? Please inspect it.",
+        ] {
+            assert!(!review_scenario(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reviews_operations_without_intercepting_discovery() {
+        assert!(accesses_data("records__read", None));
+        assert!(accesses_data("save", Some("daedalus_add_memory")));
+        assert!(accesses_data("lookup", Some("nat_nv_ingest")));
+        assert!(accesses_data("get_memory", None));
+        assert!(!accesses_data("records__connect", None));
+        assert!(!accesses_data("procedures", Some("agent_skills")));
+        assert!(!accesses_data("clock", Some("current_datetime")));
     }
 }
