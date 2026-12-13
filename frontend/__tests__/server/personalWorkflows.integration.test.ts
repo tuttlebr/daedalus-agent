@@ -159,6 +159,14 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         expect(convo.messages).toHaveLength(1);
         expect(convo.messages[0].content).toContain(summary);
         expect(convo.messages[0].content).toContain('Recorded calendar check.');
+        expect(convo.discussion.result).toEqual({
+          title: 'Calendar',
+          responsibility: 'calendar',
+          completedAt: 2,
+          status,
+          summary,
+          evidence: ['Recorded calendar check.'],
+        });
         expect(JSON.stringify(convo)).not.toMatch(
           /hidden-reference|private-diagnostic|forged/,
         );
@@ -179,10 +187,11 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         expect(request.toolsDisabled).toBe(true);
         expect(messagesForNat.at(-2).content).toContain(runId);
         expect(messagesForNat.at(-2).content).toContain(summary);
+        expect(messagesForNat.at(-2).content).not.toContain('"result":');
         await finalizeSuccess(job, request, summary, []);
         expect(
-          (await readConversationForUser(alice, convo.id))?.discussion.runId,
-        ).toBe(runId);
+          (await readConversationForUser(alice, convo.id))?.discussion,
+        ).toEqual(convo.discussion);
         expect(
           (await api(handler, alice, { runId })).body.messages,
         ).toHaveLength(3);

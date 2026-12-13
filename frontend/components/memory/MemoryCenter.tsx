@@ -20,6 +20,7 @@ import { Badge, Button, Select } from '@/components/primitives';
 import { GlassCard, ModalSurface } from '@/components/surfaces';
 
 import { PersonalProcedures } from './PersonalProcedures';
+import { ProfileImport } from './ProfileImport';
 
 import { useUISettingsStore } from '@/state/uiSettingsStore';
 
@@ -134,7 +135,9 @@ export function MemoryCenter() {
   const [clearText, setClearText] = useState('');
   const [showClear, setShowClear] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [workingId, setWorkingId] = useState<string | null>(null);
+  const [workingItem, setWorkingId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const workingId = importing ? 'profile-import' : workingItem;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -722,6 +725,7 @@ export function MemoryCenter() {
                         <button
                           type="button"
                           aria-label="Edit memory"
+                          disabled={importing}
                           className="rounded-lg p-2 text-dark-text-muted hover:bg-fill/[0.05] hover:text-dark-text-primary"
                           onClick={() => openEditor(memory)}
                         >
@@ -730,7 +734,7 @@ export function MemoryCenter() {
                         <button
                           type="button"
                           aria-label="Forget memory"
-                          disabled={workingId === memory.id}
+                          disabled={importing || workingId === memory.id}
                           className="rounded-lg p-2 text-dark-text-muted hover:bg-error/10 hover:text-primary disabled:opacity-50"
                           onClick={() => void invalidateMemory(memory)}
                         >
@@ -825,6 +829,13 @@ export function MemoryCenter() {
           </div>
         )}
 
+        <ProfileImport
+          disabled={loading || !!workingId || showClear}
+          importing={importing}
+          onBusy={setImporting}
+          onImported={() => void refreshCurrent.current()}
+        />
+
         <GlassCard
           variant="subtle"
           className="space-y-3 border border-destructive/40"
@@ -849,6 +860,7 @@ export function MemoryCenter() {
             <Button
               variant="danger"
               size="sm"
+              disabled={importing}
               onClick={() => setShowClear(true)}
             >
               Clear all memory

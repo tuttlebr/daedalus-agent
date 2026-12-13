@@ -1,3 +1,4 @@
+import type { Outcome, Responsibility } from './autonomy';
 import type { ImageContext } from './imageBrief';
 import { IntermediateStep } from './intermediateSteps';
 
@@ -81,6 +82,19 @@ export interface Conversation {
   name: string;
   messages: Message[];
   folderId: string | null;
+  /** The server binds this chat to one completed automation attempt. */
+  discussion?: {
+    runId: string;
+    note: string;
+    result?: {
+      title: string;
+      responsibility: Responsibility;
+      completedAt: number;
+      status: Outcome['status'];
+      summary: string;
+      evidence: string[];
+    };
+  };
   updatedAt?: number;
   isPartial?: boolean;
   error?: string;

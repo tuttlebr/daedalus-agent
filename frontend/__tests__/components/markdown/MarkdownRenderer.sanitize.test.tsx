@@ -6,9 +6,7 @@ import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-// Model output is untrusted. The schema test checks configuration; this
-// exercises the rendered result so removing the sanitizer from the
-// pipeline fails as well.
+// Exercise the whole Markdown pipeline so removing the sanitizer fails here.
 describe('rendered model HTML sanitization', () => {
   beforeEach(() => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

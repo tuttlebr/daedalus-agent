@@ -74,6 +74,12 @@ interface uses Tabler icons.
   width equally when every label fits. At large text sizes, labels replace
   icons and whole buttons wrap to another row. Visited tabs retain drafts,
   selections and scroll position.
+- Each chat keeps its own unsent text, attachments and document destination in
+  memory. Uploads finish in the chat where they started. Deleting a chat,
+  changing accounts or reloading the page clears its draft.
+- A saved automation result opens with the outcome and completion time. The
+  composer says that tools are off. **Open Autonomy** takes the user back to
+  the relevant controls without requesting a new run.
 - Wider windows, including phones in landscape, use a single toolbar. It
   holds the sidebar toggle, tabs with arrow, Home and End navigation, and
   the current destination's controls. Chat shows the conversation title
@@ -112,6 +118,9 @@ interface uses Tabler icons.
 - Permission and destructive-action confirmation remain explicit. Sign-in has
   persistent labels and associated validation. Connection and memory copy
   explains access and saved data without exposing internal storage details.
+- Memory Center previews a profile file on the device. Users confirm before
+  sending it. Replacing earlier imports requires a separate checkbox. A queued
+  addition and a completed replacement have different confirmations.
 - Populated Agent Activity uses the same semantic text colors and solid surfaces
   as the rest of the app. Search is directly available; separate buttons expand
   child steps and open details. Details use a scrollable modal with keyboard

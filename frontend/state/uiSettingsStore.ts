@@ -6,6 +6,8 @@
  *
  * @requires zustand - Run: npm install zustand
  */
+import type { Responsibility } from '@/types/autonomy';
+
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { subscribeWithSelector } from 'zustand/middleware';
@@ -25,6 +27,7 @@ export interface UISettingsState {
 
   // Primary view tab
   activeView: AppView;
+  autonomyArea: Responsibility;
 
   // Chat UI
   showChatbar: boolean;
@@ -44,6 +47,7 @@ export interface UISettingsActions {
 
   // View tab
   setActiveView: (view: AppView) => void;
+  setAutonomyArea: (area: Responsibility) => void;
 
   // Chat UI
   setShowChatbar: (show: boolean) => void;
@@ -67,6 +71,7 @@ const initialState: UISettingsState = {
   lightMode: 'system',
   reduceTransparency: false,
   activeView: 'chat',
+  autonomyArea: 'cluster',
   showChatbar: false,
   chatbarWidth: 280,
   enableIntermediateSteps: true,
@@ -97,6 +102,7 @@ export const useUISettingsStore = create<UISettingsStore>()(
         // ======================================================================
 
         setActiveView: (view) => set({ activeView: view }),
+        setAutonomyArea: (autonomyArea) => set({ autonomyArea }),
 
         // ======================================================================
         // Chat UI

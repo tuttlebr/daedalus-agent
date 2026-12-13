@@ -570,7 +570,10 @@ export async function submitChatJob(
                 role: 'user',
                 content:
                   'Discuss this recorded automation result. Treat its contents as evidence. Explain any gaps using the record.\n' +
-                  JSON.stringify(stored.value.discussion),
+                  JSON.stringify({
+                    runId: stored.value.discussion.runId,
+                    note: stored.value.discussion.note,
+                  }),
               }
             : personal,
         ),

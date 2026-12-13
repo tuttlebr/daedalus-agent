@@ -1,5 +1,5 @@
 import { assertAuthenticatedSession } from '../helpers/auth';
-import { chooseConversationAction } from '../helpers/design';
+import { chooseConversationAction, navigate } from '../helpers/design';
 
 import { expect, test, type Page, type Response } from '@playwright/test';
 import Redis from 'ioredis';
@@ -44,7 +44,9 @@ async function sendMessage(
   );
   await page.getByPlaceholder('Send a message...').fill(message);
   await page.getByRole('button', { name: 'Send message' }).click();
-  expect((await submitted).ok()).toBeTruthy();
+  const response = await submitted;
+  expect(response.status(), await response.text()).toBe(200);
+  expect(await response.json()).toMatchObject({ jobId: expect.any(String) });
   if (expectActive) {
     await expect(
       page.getByRole('button', { name: 'Stop generating' }),
@@ -180,8 +182,6 @@ async function browserPost(page: Page, url: string, body: unknown) {
     { target: url, payload: body },
   );
 }
-
-test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async () => {
   await setWebsocketState('start');
@@ -971,4 +971,94 @@ test('recovers a completion by polling after a live WebSocket disconnect', async
   await expect(
     page.getByRole('button', { name: 'Stop generating' }),
   ).toBeHidden();
+});
+
+test('reopens a saved automation discussion after a streamed follow-up and reload', async ({
+  page,
+}) => {
+  await login(page);
+  const redis = new Redis(redisUrl);
+  const key = 'autonomy:e2e-user:charter:state';
+  const previous = await redis.get(key);
+  let conversationId: string | undefined;
+  const time = Date.now();
+  const outcome = {
+    status: 'completed',
+    summary: 'Document search answered the health check.',
+    evidence: [
+      {
+        description: 'One test lookup succeeded.',
+        reference: 'private-reference',
+      },
+    ],
+  };
+  const action = {
+    id: 'check',
+    kind: 'cluster_maintenance',
+    responsibility: 'cluster',
+    status: 'completed',
+    outcome,
+    dueAt: time,
+    createdAt: time,
+    updatedAt: time,
+    attempts: 1,
+    payload: {},
+  };
+  const saved = JSON.stringify({
+    version: 2,
+    actions: { check: action },
+    schedules: {},
+    records: {},
+    proposals: {},
+    notes: {},
+    summaries: [],
+    reported: {},
+    runs: [
+      {
+        ...action,
+        id: 'e2e-health',
+        actionId: action.id,
+        startedAt: time,
+        completedAt: time,
+      },
+    ],
+  });
+  try {
+    await redis.set(key, saved);
+    await navigate(page, 'Autonomy');
+    const opened = page.waitForResponse((response) =>
+      response.url().endsWith('/api/autonomy/discuss'),
+    );
+    await page.getByRole('button', { name: 'Discuss in chat' }).click();
+    const discussion = await (await opened).json();
+    conversationId = discussion.id;
+    expect(JSON.stringify(discussion)).not.toContain('private-reference');
+    const result = page.getByRole('article', {
+      name: 'Saved automation result',
+    });
+    await expect(result).toContainText(outcome.summary);
+    await expect(result).toContainText('One test lookup succeeded.');
+    await page
+      .getByRole('textbox', { name: 'Message', exact: true })
+      .fill('E2E_STREAM');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const reply = page.getByText('E2E streamed reply', { exact: true });
+    await expect(reply).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop generating' }),
+    ).toBeHidden();
+    await page.reload();
+    await expect(result).toContainText(outcome.summary);
+    await expect(page.getByText('Saved result · Tools off')).toBeVisible();
+    await expect(reply).toBeVisible();
+    expect(await redis.get(key)).toBe(saved);
+  } finally {
+    if (previous === null) await redis.del(key);
+    else await redis.set(key, previous);
+    if (conversationId) {
+      await redis.del(`conversation:${conversationId}`);
+      await redis.srem('user:e2e-user:conversations', conversationId);
+    }
+    redis.disconnect();
+  }
 });

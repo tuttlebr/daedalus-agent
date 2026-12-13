@@ -11,7 +11,7 @@ type TimerCallback = () => void | Promise<void>;
 interface TimerOptions {
   /** Interval in milliseconds when app is visible */
   interval: number;
-  /** Optional: longer interval when app becomes visible again (one-shot catch-up) */
+  /** Run once on returning to a visible page before waiting for the next tick. */
   runImmediatelyOnVisible?: boolean;
   /** Optional: multiplier for interval on mobile devices (default: 2x) */
   mobileMultiplier?: number;
@@ -24,19 +24,6 @@ export interface ManagedTimer {
   stop: () => void;
 }
 
-// Track all managed timers for global visibility handling
-const managedTimers = new Map<
-  string,
-  {
-    callback: TimerCallback;
-    options: TimerOptions;
-    intervalId: ReturnType<typeof setInterval> | null;
-    isPaused: boolean;
-    isMobile: boolean;
-  }
->();
-
-let visibilityListenerInitialized = false;
 let globalTimerIdCounter = 0;
 
 // Detect mobile device
@@ -50,87 +37,6 @@ function isMobile(): boolean {
     );
   const isSmallScreen = window.innerWidth <= 768;
   return isMobileUA || isSmallScreen;
-}
-
-// Initialize global visibility change listener
-function initVisibilityListener(): void {
-  if (typeof document === 'undefined' || visibilityListenerInitialized) return;
-
-  visibilityListenerInitialized = true;
-
-  document.addEventListener('visibilitychange', () => {
-    const isVisible = document.visibilityState === 'visible';
-
-    managedTimers.forEach((timer) => {
-      if (timer.options.pauseWhenHidden !== false) {
-        if (isVisible) {
-          // Resume timer
-          if (timer.isPaused && !timer.intervalId) {
-            const effectiveInterval = timer.isMobile
-              ? timer.options.interval * (timer.options.mobileMultiplier ?? 2)
-              : timer.options.interval;
-
-            // Optionally run immediately when becoming visible
-            if (timer.options.runImmediatelyOnVisible) {
-              try {
-                timer.callback();
-              } catch (e) {
-                console.error('Timer callback error on visibility change:', e);
-              }
-            }
-
-            timer.intervalId = setInterval(() => {
-              try {
-                timer.callback();
-              } catch (e) {
-                console.error('Timer callback error:', e);
-              }
-            }, effectiveInterval);
-            timer.isPaused = false;
-          }
-        } else {
-          // Pause timer
-          if (timer.intervalId) {
-            clearInterval(timer.intervalId);
-            timer.intervalId = null;
-            timer.isPaused = true;
-          }
-        }
-      }
-    });
-  });
-
-  // Also handle page freeze/resume events for aggressive battery saving
-  if ('onfreeze' in document) {
-    document.addEventListener('freeze', () => {
-      managedTimers.forEach((timer) => {
-        if (timer.intervalId) {
-          clearInterval(timer.intervalId);
-          timer.intervalId = null;
-          timer.isPaused = true;
-        }
-      });
-    });
-
-    document.addEventListener('resume', () => {
-      managedTimers.forEach((timer) => {
-        if (timer.isPaused && timer.options.pauseWhenHidden !== false) {
-          const effectiveInterval = timer.isMobile
-            ? timer.options.interval * (timer.options.mobileMultiplier ?? 2)
-            : timer.options.interval;
-
-          timer.intervalId = setInterval(() => {
-            try {
-              timer.callback();
-            } catch (e) {
-              console.error('Timer callback error:', e);
-            }
-          }, effectiveInterval);
-          timer.isPaused = false;
-        }
-      });
-    });
-  }
 }
 
 /**
@@ -148,47 +54,49 @@ export function createVisibilityAwareInterval(
   callback: TimerCallback,
   options: TimerOptions,
 ): ManagedTimer {
-  initVisibilityListener();
-
-  const id = `timer_${++globalTimerIdCounter}`;
-  const mobile = isMobile();
-  const effectiveInterval = mobile
+  const page = typeof document === 'undefined' ? undefined : document;
+  const interval = isMobile()
     ? options.interval * (options.mobileMultiplier ?? 2)
     : options.interval;
+  let intervalId: ReturnType<typeof setInterval> | null = null;
+  let frozen = false;
 
-  // Start the timer
-  const intervalId = setInterval(() => {
+  async function tick() {
     try {
-      callback();
-    } catch (e) {
-      console.error('Timer callback error:', e);
+      await callback();
+    } catch (error) {
+      console.error('Timer callback error:', error);
     }
-  }, effectiveInterval);
+  }
 
-  const timerState: {
-    callback: TimerCallback;
-    options: TimerOptions;
-    intervalId: ReturnType<typeof setInterval> | null;
-    isPaused: boolean;
-    isMobile: boolean;
-  } = {
-    callback,
-    options,
-    intervalId,
-    isPaused: false,
-    isMobile: mobile,
-  };
+  function pause() {
+    if (intervalId !== null) clearInterval(intervalId);
+    intervalId = null;
+  }
 
-  managedTimers.set(id, timerState);
+  // A resumed page can still be hidden. Check both conditions on initial
+  // registration and on every transition, regardless of event order.
+  function sync(event?: Event) {
+    if (event?.type === 'freeze') frozen = true;
+    if (event?.type === 'resume') frozen = false;
+    const hidden = page?.visibilityState === 'hidden';
+    if (frozen || (hidden && options.pauseWhenHidden !== false)) {
+      pause();
+    } else if (intervalId === null) {
+      intervalId = setInterval(tick, interval);
+      if (event && !hidden && options.runImmediatelyOnVisible) void tick();
+    }
+  }
+
+  const events = ['visibilitychange', 'freeze', 'resume'];
+  for (const event of events) page?.addEventListener(event, sync);
+  sync();
 
   return {
-    id,
-    stop: () => {
-      if (timerState.intervalId) {
-        clearInterval(timerState.intervalId);
-        timerState.intervalId = null;
-      }
-      managedTimers.delete(id);
+    id: `timer_${++globalTimerIdCounter}`,
+    stop() {
+      for (const event of events) page?.removeEventListener(event, sync);
+      pause();
     },
   };
 }

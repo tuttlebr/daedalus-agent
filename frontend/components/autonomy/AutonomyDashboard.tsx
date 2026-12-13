@@ -8,7 +8,15 @@ import {
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { outcomeNote, shortText } from '@/utils/app/autonomyPresentation';
+import { getWebSocketManager } from '@/services/websocket';
+
+import {
+  areaLabels as labels,
+  statusLabels,
+  automationStatusLabels,
+  outcomeNote,
+  shortText,
+} from '@/utils/app/autonomyPresentation';
 import {
   AutonomyRequestError,
   autonomyResponseError,
@@ -27,26 +35,7 @@ import { AutonomyJson, buttonClass } from './AutonomyJson';
 
 import { useConversationStore, useUISettingsStore } from '@/state';
 
-const labels: Record<Responsibility, string> = {
-  calendar: 'Calendar',
-  lighting: 'Home',
-  cluster: 'System health',
-  evolution: 'Learning',
-  automations: 'Custom automations',
-};
 const names = Object.keys(labels) as Responsibility[];
-const statusLabels: Record<string, string> = {
-  completed: 'Verified',
-  partial: 'Partly completed',
-  failed: 'Needs attention',
-  deferred: 'Blocked',
-  uncertain: 'Needs verification',
-};
-const automationStatusLabels: Record<string, string> = {
-  ...statusLabels,
-  completed: 'Succeeded',
-  failed: 'Failed',
-};
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -138,9 +127,12 @@ export function AutonomyDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [ideaPage, setIdeaPage] = useState(0);
-  const [selectedArea, setSelectedArea] = useState<Responsibility>('cluster');
+  const active = useUISettingsStore((s) => s.activeView === 'autonomy');
+  const selectedArea = useUISettingsStore((s) => s.autonomyArea);
+  const setSelectedArea = useUISettingsStore((s) => s.setAutonomyArea);
   const generation = useRef(0);
   const working = useRef(false);
+  const reading = useRef(false);
 
   const refresh = useCallback(async (manual = false) => {
     if (manual) {
@@ -148,6 +140,7 @@ export function AutonomyDashboard() {
       setNotice('');
     }
     const current = ++generation.current;
+    reading.current = true;
     try {
       const [settings, activity] = await Promise.all([
         request<AutonomyConfig>('/api/autonomy/config'),
@@ -163,21 +156,44 @@ export function AutonomyDashboard() {
       if (current === generation.current)
         setError('Updates are unavailable. Showing any last saved activity.');
     } finally {
+      if (current === generation.current) reading.current = false;
       if (manual) setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !working.current)
+    if (!active) return;
+    const update = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        !working.current &&
+        !reading.current
+      )
         void refresh();
-    }, 15000);
-    return () => {
-      window.clearInterval(timer);
-      generation.current += 1;
     };
-  }, [refresh]);
+    // Events only invalidate the view. Fetch authoritative data through the
+    // authenticated API and retain polling for disconnected clients.
+    let pendingUpdate: number | undefined;
+    const unsubscribe = getWebSocketManager().on('autonomy_status', () => {
+      if (document.visibilityState !== 'visible' || pendingUpdate !== undefined)
+        return;
+      pendingUpdate = window.setTimeout(() => {
+        pendingUpdate = undefined;
+        update();
+      }, 250);
+    });
+    update();
+    document.addEventListener('visibilitychange', update);
+    const timer = window.setInterval(update, 15000);
+    return () => {
+      unsubscribe();
+      window.clearTimeout(pendingUpdate);
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+      generation.current += 1;
+      reading.current = false;
+    };
+  }, [active, refresh]);
 
   async function perform(
     key: string,
@@ -190,6 +206,7 @@ export function AutonomyDashboard() {
     working.current = true;
     // Invalidate reads started before this mutation; they cannot restore old settings.
     generation.current += 1;
+    reading.current = false;
     setPending(key);
     setError('');
     setNotice('');
@@ -230,7 +247,8 @@ export function AutonomyDashboard() {
         },
       );
       const store = useConversationStore.getState();
-      store.addConversation(conversation);
+      if (!store.streamingConversationIds.has(conversation.id))
+        store.addConversation(conversation);
       store.selectConversation(conversation.id);
       void persistSelectedConversation(conversation.id);
       useUISettingsStore.getState().setActiveView('chat');

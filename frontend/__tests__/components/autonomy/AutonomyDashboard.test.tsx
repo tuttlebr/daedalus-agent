@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+
+import { getWebSocketManager } from '@/services/websocket';
 
 import type {
   AutomationRule,
@@ -22,6 +23,11 @@ let container: HTMLDivElement;
 let state: AutonomyState;
 let config: AutonomyConfig;
 beforeEach(() => {
+  useUISettingsStore.setState({
+    activeView: 'autonomy',
+    autonomyArea: 'cluster',
+  });
+  useConversationStore.setState(useConversationStore.getInitialState());
   config = defaultConfig();
   state = {
     version: 2,
@@ -40,18 +46,13 @@ beforeEach(() => {
   (
     globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () =>
-        url.endsWith('/config') ? config : dashboardState(state),
-    })),
-  );
+  vi.stubGlobal('fetch', vi.fn(dashboardResponse));
 });
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function render() {
@@ -59,15 +60,59 @@ async function render() {
     root.render(<AutonomyDashboard />);
   });
 }
-it('shows current work without a briefing, history or settings forms', async () => {
+it('refreshes on return and status changes without polling in another view or a hidden tab', async () => {
+  vi.useFakeTimers();
+  const subscribe = vi.spyOn(getWebSocketManager(), 'on');
+  const visible = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockReturnValue('visible');
+  await render();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => useUISettingsStore.getState().setActiveView('chat'));
+  await act(async () => vi.advanceTimersByTimeAsync(45000));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    useUISettingsStore.getState().setActiveView('autonomy'),
+  );
+  expect(fetch).toHaveBeenCalledTimes(4);
+  const [event, notify] = subscribe.mock.calls.at(-1)!;
+  expect(event).toBe('autonomy_status');
+  visible.mockReturnValue('hidden');
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    notify({});
+    await vi.advanceTimersByTimeAsync(45000);
+  });
+  expect(fetch).toHaveBeenCalledTimes(4);
+  visible.mockReturnValue('visible');
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(fetch).toHaveBeenCalledTimes(6);
+  await act(async () => {
+    notify({});
+    notify({});
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(fetch).toHaveBeenCalledTimes(8);
+});
+it('shows current work and ignores private history sent by older servers', async () => {
+  state.summaries.push({
+    id: 'old',
+    date: '2026-11-07',
+    title: 'Stored private title',
+    message: 'Stored private briefing',
+    createdAt: 1,
+    items: [],
+  });
+  // Bypass dashboardState, which strips the history on current servers.
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    response(String(url).endsWith('/config') ? config : state),
+  );
   await render();
   expect(container.textContent).toContain('Calendar');
   expect(container.textContent).toContain('Home');
-  expect(container.textContent).not.toContain('Latest briefing');
-  expect(container.textContent).not.toContain('Daily at');
-  expect(container.textContent).not.toContain(
-    'Scheduled work and action history',
-  );
+  expect(container.textContent).not.toContain('Stored private');
   expect(container.querySelector('input[type=number]')).toBeNull();
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
     '/api/autonomy/config',
@@ -105,29 +150,14 @@ it('shows a human handoff without mounting diagnostic records', async () => {
   expect(container.textContent).not.toContain('DIAGNOSTIC_');
   expect(container.textContent).not.toContain('Details');
 });
-it('pauses all through the config API', async () => {
-  await render();
-  const button = Array.from(container.querySelectorAll('button')).find(
-    (node) => node.textContent === 'Pause all',
-  )!;
-  await act(async () => button.click());
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.some(
-        ([url, options]) =>
-          url === '/api/autonomy/config' &&
-          options?.body === '{"enabled":false}',
-      ),
-  ).toBe(true);
-});
 it('does not present a failed load as an empty successful dashboard', async () => {
-  vi.mocked(fetch).mockRejectedValue(new Error('offline'));
+  vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
   await render();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     'unavailable',
   );
-  expect(container.textContent).not.toContain('No briefing yet.');
+  expect(container.querySelector('[aria-label="Autonomy status"]')).toBeNull();
+  expect(button('Refresh').disabled).toBe(false);
 });
 
 it('records useful-idea feedback without representing it as new action authority', async () => {
@@ -143,30 +173,20 @@ it('records useful-idea feedback without representing it as new action authority
     updatedAt: 0,
   };
   state.proposals.idea = proposal;
-  state.summaries = [
-    {
-      id: 'summary',
-      date: '2026-11-07',
-      title: 'Daily summary',
-      message: '',
-      createdAt: 0,
-      items: [{ responsibility: 'evolution', status: 'proposed', proposal }],
-    },
-  ];
   await render();
-  const button = Array.from(container.querySelectorAll('button')).find(
-    (node) => node.textContent === 'Mark useful',
-  )!;
-  await act(async () => button.click());
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.some(
-        ([url, options]) =>
-          url === '/api/autonomy/state' &&
-          options?.body === '{"operation":"accept","id":"idea"}',
-      ),
-  ).toBe(true);
+  await act(async () => button('Mark useful').click());
+  const writes = vi
+    .mocked(fetch)
+    .mock.calls.filter(([, options]) => options?.body);
+  expect(writes).toEqual([
+    [
+      '/api/autonomy/state',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ operation: 'accept', id: 'idea' }),
+      }),
+    ],
+  ]);
   expect(container.textContent).toContain('No automation enabled.');
 });
 
@@ -186,27 +206,28 @@ function deferred<T>() {
   return { promise, resolve };
 }
 function response(value: unknown) {
-  return { ok: true, json: async () => value } as Response;
+  return Response.json(value);
+}
+async function dashboardResponse(url: RequestInfo | URL) {
+  return response(
+    String(url).endsWith('/config') ? config : dashboardState(state),
+  );
 }
 it('shows refresh progress until data arrives and confirms completion', async () => {
   await render();
   const pending = deferred<Response>();
-  vi.mocked(fetch).mockImplementation(() => pending.promise);
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
   act(() => button('Refresh').click());
   expect(button('Refreshing…').disabled).toBe(true);
   expect(button('Refreshing…').getAttribute('aria-busy')).toBe('true');
-  await act(async () => pending.resolve(response({ ...config, ...state })));
+  await act(async () => pending.resolve(response(config)));
   expect(button('Refresh').disabled).toBe(false);
   expect(container.textContent).toContain('Up to date.');
 });
 it('distinguishes queueing from queued and running work, preventing duplicate checks', async () => {
   await render();
   const pending = deferred<Response>();
-  vi.mocked(fetch).mockImplementation(async (url, options) =>
-    options?.method === 'POST'
-      ? pending.promise
-      : response(String(url).endsWith('/config') ? config : state),
-  );
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
   act(() => button('Check System health now').click());
   expect(button('Check System health now').textContent).toContain('Queueing…');
   state.actions.check = {
@@ -231,46 +252,30 @@ it('distinguishes queueing from queued and running work, preventing duplicate ch
 });
 it('retains the last good state on refresh failure and can recover', async () => {
   await render();
-  vi.mocked(fetch).mockRejectedValue(new Error('offline'));
+  vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
   await act(async () => button('Refresh').click());
   expect(container.querySelector('[role=alert]')?.textContent).toContain(
     'last saved activity',
   );
   expect(button('Refresh').disabled).toBe(false);
   expect(container.textContent).toContain('Automations');
-  vi.mocked(fetch).mockImplementation(async (url) =>
-    response(String(url).endsWith('/config') ? config : state),
-  );
   await act(async () => button('Refresh').click());
   expect(container.querySelector('[role=alert]')).toBeNull();
 });
-it('never renders stored briefings, even from an older API response', async () => {
-  state.summaries = [1, 3, 2].map((n) => ({
-    id: String(n),
-    date: '2026-11-07',
-    title: 'Daily summary',
-    message: `Briefing number ${n}`,
-    createdAt: n,
-    items: [],
-  }));
-  await render();
-  expect(container.textContent).not.toContain('Briefing number 3');
-  expect(container.textContent).not.toContain('Latest briefing');
-  expect(container.textContent).not.toContain('Briefing number 1');
-  expect(container.textContent).not.toContain('Briefing number 2');
-});
-it('rejects a stale refresh started before a pause', async () => {
+it('pauses all work and rejects an earlier refresh that finishes after the save', async () => {
   await render();
   const oldRead = deferred<Response>();
-  vi.mocked(fetch).mockImplementation(() => oldRead.promise);
+  vi.mocked(fetch).mockImplementationOnce(() => oldRead.promise);
   act(() => button('Refresh').click());
-  const paused = { ...config, enabled: false };
-  vi.mocked(fetch).mockImplementation(async (url) =>
-    response(String(url).endsWith('/config') ? paused : state),
-  );
+  const oldConfig = config;
+  config = { ...config, enabled: false };
   await act(async () => button('Pause all').click());
-  await act(async () => oldRead.resolve(response({ ...config, ...state })));
-  expect(button('Resume all')).toBeDefined();
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/autonomy/config',
+    expect.objectContaining({ method: 'PUT', body: '{"enabled":false}' }),
+  );
+  await act(async () => oldRead.resolve(response(oldConfig)));
+  expect(button('Resume all').disabled).toBe(false);
   expect(container.textContent).toContain('Autonomy paused');
 });
 async function upload(patch: string, size = patch.length) {
@@ -293,20 +298,17 @@ it('validates an uploaded patch before applying and retains it after a failed sa
   await upload('{"enabled":false}');
   expect(container.textContent).toContain('Ready to apply: automations.json');
   const pending = deferred<Response>();
-  vi.mocked(fetch).mockImplementation(() => pending.promise);
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
   act(() => button('Apply JSON').click());
   expect(button('Applying JSON…').disabled).toBe(true);
   await act(async () => pending.resolve({ ok: false } as Response));
   expect(container.textContent).toContain('Ready to apply: automations.json');
   expect(button('Apply JSON').disabled).toBe(false);
-  config.enabled = false;
-  vi.mocked(fetch).mockImplementation(async (url) =>
-    response(String(url).endsWith('/config') ? config : state),
-  );
+  config = { ...config, enabled: false };
   await act(async () => button('Apply JSON').click());
   expect(container.textContent).toContain('Automation JSON applied.');
   expect(container.textContent).not.toContain('Ready to apply:');
-  expect(button('Resume all')).toBeDefined();
+  expect(button('Resume all').disabled).toBe(false);
 });
 it('rejects oversized files and unknown automation types without writes', async () => {
   await render();
@@ -381,9 +383,6 @@ it('shows a custom automation schedule and supports its own pause and removal co
   expect(container.textContent).toContain('Morning forecast');
   expect(container.textContent).toContain('08:00 Eastern');
   expect(container.textContent).not.toContain('nws_weather_tool');
-  vi.mocked(fetch).mockImplementation(async (url) =>
-    response(String(url).endsWith('/state') ? state : config),
-  );
   await act(async () => button('Pause').click());
   expect(fetch).toHaveBeenCalledWith(
     '/api/autonomy/plan',
@@ -587,54 +586,73 @@ it('keeps the last result visible and identifies the automation currently runnin
   expect(button('Stop action').disabled).toBe(false);
 });
 
-it('opens the recorded attempt in chat from the result shown on the dashboard', async () => {
-  const completed = {
-    ...automationAction('health', 'health', 'completed', 10),
-    kind: 'cluster_maintenance' as const,
-    responsibility: 'cluster' as const,
-  };
-  state.actions.health = {
-    ...completed,
-    runId: 'in-progress',
-    status: 'running',
-    updatedAt: 20,
-  };
-  state.runs.push({
-    id: 'recorded-run',
-    actionId: 'health',
-    kind: completed.kind,
-    responsibility: 'cluster',
-    status: 'completed',
-    startedAt: 5,
-    completedAt: 10,
-    outcome: completed.outcome,
-  });
-  const conversation = {
-    id: 'result-chat',
-    name: 'Health check result',
-    folderId: null,
-    messages: [{ role: 'assistant', content: 'Result for health.' }],
-  };
-  await render();
-  vi.mocked(fetch).mockResolvedValueOnce(response(conversation));
-  await act(async () => button('Discuss in chat').click());
-  expect(fetch).toHaveBeenCalledWith(
-    '/api/autonomy/discuss',
-    expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({ runId: 'recorded-run' }),
-    }),
-  );
-  expect(useConversationStore.getState().selectedConversationId).toBe(
-    conversation.id,
-  );
-  expect(useUISettingsStore.getState().activeView).toBe('chat');
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(
-        ([url, init]) =>
-          url === '/api/autonomy/state' && init?.method === 'POST',
-      ),
-  ).toEqual([]);
-});
+it.each([false, true])(
+  'opens the recorded attempt and preserves a live reply (streaming=%s)',
+  async (streaming) => {
+    const completed = {
+      ...automationAction('health', 'health', 'completed', 10),
+      kind: 'cluster_maintenance' as const,
+      responsibility: 'cluster' as const,
+    };
+    state.actions.health = {
+      ...completed,
+      runId: 'in-progress',
+      status: 'running',
+      updatedAt: 20,
+    };
+    state.runs.push({
+      id: 'recorded-run',
+      actionId: 'health',
+      kind: completed.kind,
+      responsibility: 'cluster',
+      status: 'completed',
+      startedAt: 5,
+      completedAt: 10,
+      outcome: completed.outcome,
+    });
+    const conversation = {
+      id: 'result-chat',
+      name: 'Health check result',
+      folderId: null,
+      messages: [{ role: 'assistant' as const, content: 'Result for health.' }],
+    };
+    const liveMessages = [
+      ...conversation.messages,
+      { role: 'user' as const, content: 'What changed?' },
+      { role: 'assistant' as const, content: 'Checking the saved result…' },
+    ];
+    if (streaming) {
+      const store = useConversationStore.getState();
+      store.addConversation({ ...conversation, messages: liveMessages });
+      store.setStreaming(conversation.id, true);
+    }
+    await render();
+    vi.mocked(fetch).mockResolvedValueOnce(response(conversation));
+    await act(async () => button('Discuss in chat').click());
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/autonomy/discuss',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ runId: 'recorded-run' }),
+      }),
+    );
+    const store = useConversationStore.getState();
+    expect(store.selectedConversationId).toBe(conversation.id);
+    expect(store.conversations).toEqual([
+      {
+        ...conversation,
+        messages: streaming ? liveMessages : conversation.messages,
+      },
+    ]);
+    expect(store.streamingConversationIds.has(conversation.id)).toBe(streaming);
+    expect(useUISettingsStore.getState().activeView).toBe('chat');
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([url, init]) =>
+            url === '/api/autonomy/state' && init?.method === 'POST',
+        ),
+    ).toEqual([]);
+  },
+);

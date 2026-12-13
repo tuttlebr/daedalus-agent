@@ -64,6 +64,10 @@ holds only frozen fixtures they include), `builder/migration/`,
 executable checks under `scripts/`. Compare test discovery to tracked files so
 misplaced or excluded tests do not disappear from the audit. Ignored Rust tests
 are opt-in acceptance runners invoked by `make migration` scripts.
+Check Playwright discovery with `npx playwright test --list` in `frontend/`
+with neither image selected, then with each of `E2E_CANDIDATE_IMAGE` and
+`E2E_RESPONSES_IMAGE` separately. Each image selects one Chromium spec. The
+ordinary suite shares the test user's active chat limit across files.
 Inspect builder stubs and frontend setup/mocks before interpreting green runs.
 Unit fakes that emulate Redis Lua by matching script text
 (`frontend/__tests__/pages/api/chat/async.test.ts` and similar `eval` doubles)

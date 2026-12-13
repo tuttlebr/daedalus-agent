@@ -13,6 +13,7 @@ import React, {
   useRef,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
 } from 'react';
 import toast from 'react-hot-toast';
@@ -54,6 +55,7 @@ import { IntermediateStep } from '@/types/intermediateSteps';
 import { useAuth } from '@/components/auth';
 import { IconButton } from '@/components/primitives';
 
+import { AutomationResult } from './AutomationResult';
 import { ChatInput } from './ChatInput';
 import { ChatTitle, NewChatButton } from './ChatTitle';
 import { DocumentIngestProgress } from './DocumentIngestProgress';
@@ -61,6 +63,7 @@ import { MessageBubble } from './MessageBubble';
 
 import { branding } from '@/generated/branding';
 import { useConversationStore, useUISettingsStore } from '@/state';
+import { createChatDraft } from '@/state/chatDraft';
 import { v4 as uuidv4 } from 'uuid';
 
 const INITIAL_VISIBLE_MESSAGES = 80;
@@ -142,6 +145,29 @@ export const ChatView = memo(() => {
   const selectedConversationId = useConversationStore(
     (s) => s.selectedConversationId,
   );
+  const { owner, drafts } = useMemo(
+    () => ({
+      owner: userId,
+      drafts: new Map<string, ReturnType<typeof createChatDraft>>(),
+    }),
+    [userId],
+  );
+  const draft = useMemo(
+    () =>
+      (selectedConversationId && drafts.get(selectedConversationId)) ||
+      createChatDraft(),
+    [drafts, selectedConversationId],
+  );
+  useLayoutEffect(() => {
+    if (!selectedConversationId) return;
+    drafts.set(selectedConversationId, draft);
+    return () => {
+      const { content, attachments, uploading, isSubmitting } =
+        draft.store.getState();
+      if (!content && !attachments.length && !uploading.length && !isSubmitting)
+        drafts.delete(selectedConversationId);
+    };
+  }, [drafts, draft, selectedConversationId]);
   const selectedConversation = useConversationStore((s) => {
     const id = s.selectedConversationId;
     return id ? s.conversations.find((c) => c.id === id) ?? null : null;
@@ -1140,6 +1166,7 @@ export const ChatView = memo(() => {
           for (const { id } of previous) {
             if (remaining.has(id) || removed.has(id)) continue;
             removed.add(id);
+            drafts.delete(id);
             clearOpenedOAuthPromptsForConversation(id);
             setOauthPrompts((current) =>
               withoutOAuthPromptsForConversation(current, id),
@@ -1152,7 +1179,7 @@ export const ChatView = memo(() => {
           }
         },
       ),
-    [cancelJob, clearOpenedOAuthPromptsForConversation, setStreaming],
+    [cancelJob, clearOpenedOAuthPromptsForConversation, drafts, setStreaming],
   );
 
   // Send to the conversation selected when the composer submitted, read from
@@ -1523,6 +1550,19 @@ export const ChatView = memo(() => {
 
               {visibleMessages.map((msg, i) => {
                 const messageIndex = hiddenMessageCount + i;
+                if (
+                  messageIndex === 0 &&
+                  msg.role === 'assistant' &&
+                  selectedConversation?.discussion &&
+                  msg.content === selectedConversation.discussion.note
+                ) {
+                  return (
+                    <AutomationResult
+                      key={msg.id || 'result'}
+                      discussion={selectedConversation.discussion}
+                    />
+                  );
+                }
                 const isLastMessage = messageIndex === messages.length - 1;
                 const ingestProgress = selectedConversationId
                   ? jobStatusByConversationId[selectedConversationId]
@@ -1664,6 +1704,9 @@ export const ChatView = memo(() => {
           </div>
         ) : (
           <ChatInput
+            key={owner}
+            draft={draft}
+            discussion={selectedConversation?.discussion}
             onSend={handleSend}
             onStop={handleStop}
             onSteer={selectedConversationId ? handleSteer : undefined}

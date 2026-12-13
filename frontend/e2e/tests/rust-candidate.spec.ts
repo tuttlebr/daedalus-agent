@@ -165,14 +165,17 @@ test('candidate image preserves chat, memory, and profile workflows through the 
   await expect(
     page.getByText('Browser corrected preference 雪🌲', { exact: true }),
   ).toBeHidden();
-  await page.getByRole('tab', { name: 'Autonomy', exact: true }).click();
-  await page.getByRole('button', { name: 'Open workspace' }).click();
-  const workspace = page.getByRole('dialog', { name: 'Daedalus workspace' });
+  let imports = 0;
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      request.url().endsWith('/api/profile/import')
+    )
+      imports++;
+  });
   for (const mode of ['append', 'replace']) {
     const chooser = page.waitForEvent('filechooser');
-    await workspace
-      .getByRole('button', { name: 'Import profile JSON' })
-      .click();
+    await page.getByRole('button', { name: 'Import profile JSON' }).click();
     const response = page.waitForResponse(
       (reply) =>
         reply.url().includes('/api/profile/import') &&
@@ -194,7 +197,19 @@ test('candidate image preserves chat, memory, and profile workflows through the 
         }),
       ),
     });
+    const preview = page.getByRole('group', { name: 'Review profile' });
+    await expect(preview).toContainText('Synthetic preference 雪🌲');
+    expect(imports).toBe(mode === 'append' ? 0 : 1);
+    const confirm = preview.getByRole('button', {
+      name: mode === 'append' ? 'Add to memory' : 'Replace profile',
+    });
+    if (mode === 'replace') {
+      await expect(confirm).toBeDisabled();
+      await preview.getByRole('checkbox').check();
+    }
+    await confirm.click();
     const reply = await response;
+    expect(reply.request().postDataJSON()).not.toHaveProperty('user_id');
     expect(reply.status()).toBe(mode === 'append' ? 202 : 200);
     expect(await reply.json()).toMatchObject({
       status: mode === 'append' ? 'accepted' : 'success',
@@ -204,14 +219,15 @@ test('candidate image preserves chat, memory, and profile workflows through the 
       profile_version: 'browser-fixture',
     });
     await expect(
-      workspace.getByText(
+      page.getByText(
         mode === 'append'
-          ? 'Profile import accepted. Hindsight is processing 1 memory.'
+          ? '1 profile entry queued for processing.'
           : 'Profile import completed.',
         { exact: true },
       ),
     ).toBeVisible();
   }
+  expect(imports).toBe(2);
 });
 
 test('candidate preserves weather evidence, partial failures, and Stop through the frontend', async ({

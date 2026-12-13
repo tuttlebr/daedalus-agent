@@ -4,6 +4,12 @@
 browsers. The runner builds the production application and creates disposable
 Redis and object-store services with test credentials.
 
+The default suite uses one worker because chat and admission tests share a
+user with five active chat slots. Running them concurrently can return HTTP 429
+to an unrelated chat. The iPhone web app cases run on mobile WebKit. Setting
+`E2E_CANDIDATE_IMAGE` or `E2E_RESPONSES_IMAGE` selects just the corresponding
+Chromium suite, even without a project flag.
+
 The browser opens `https://127.0.0.1:15000`. A loopback TLS proxy forwards HTTP
 requests to the standalone Next server on 15002 and real WebSocket upgrades to
 the sidecar on 15001. The build uses `wss://127.0.0.1:15000`; restart/outage tests
@@ -37,8 +43,8 @@ and `E2E_MILVUS_PEER_IMAGE` (the retained SDK image for a scripted gRPC peer), v
 that readiness identifies Rust, and never starts the mock backend in this mode.
 The candidate spec exercises real login, stream worker chat, native tool output,
 exact cached Unicode output recovery, native memory save/recall, completed-turn
-retention/polling, Memory Center editing/clearing, profile JSON append/replacement
-uploads through the Workspace drawer, conversation persistence,
+retention/polling, Memory Center editing/clearing, local profile JSON preview,
+addition and confirmed replacement from Memory Center, conversation persistence,
 steering and Stop. It also uploads a UTF-8 document to S3, verifies inline
 truncation, and downloads the complete Markdown attachment through the UI. It checks
 the native collection metadata API and the "My documents" selector, including the

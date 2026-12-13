@@ -343,6 +343,150 @@ const conversations = [1, 2].map((id) => ({
   updatedAt: id,
 }));
 
+test('profile files stay local through review and a lost response never retries', async ({
+  page,
+}, testInfo) => {
+  await openApp(page, conversations);
+  let attempts = 0;
+  await page.route('**/api/profile/import', async (route) => {
+    attempts++;
+    await route.abort();
+  });
+  await navigate(page, 'Memory');
+  const choose = async (text: string) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import profile JSON' }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'preferences.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(text),
+    });
+  };
+  await choose('{bad file');
+  await expect(page.getByText(/Choose a JSON profile/)).toBeVisible();
+  const entry = { label: 'Writing style', memory: 'Prefer short paragraphs.' };
+  await choose(JSON.stringify({ entries: [entry, entry] }));
+  await expect(page.getByText(/unique label/)).toBeVisible();
+  const file = JSON.stringify({ mode: 'replace', entries: [entry] });
+  await choose(file);
+  const preview = page.getByRole('group', { name: 'Review profile' });
+  await expect(preview).toContainText(entry.memory);
+  const commit = preview.getByRole('button', { name: 'Replace profile' });
+  await expect(commit).toBeDisabled();
+  await preview.getByRole('checkbox').check();
+  await expect(commit).toBeEnabled();
+  await commit.scrollIntoViewIfNeeded();
+  await assertFits(page);
+  await page.screenshot({ path: testInfo.outputPath('profile-review.png') });
+  await preview.getByRole('button', { name: 'Cancel' }).click();
+  await expect(preview).toBeHidden();
+  await choose(file);
+  await expect(commit).toBeDisabled();
+  expect(attempts).toBe(0);
+  await preview.getByRole('checkbox').check();
+  await commit.click();
+  await expect(page.getByText(/Could not confirm the import/)).toBeVisible();
+  await expect(preview).toBeHidden();
+  expect(attempts).toBe(1);
+});
+
+test('a saved automation result has its own draft and opens the right controls', async ({
+  page,
+}, testInfo) => {
+  await openApp(page, conversations);
+  const note =
+    'Calendar · deferred · 2026-11-09T14:02:00.000Z\n\nReconnect your calendar.\n\n• Calendar access expired.';
+  const runId = 'run_calendar';
+  const time = Date.parse('2026-11-09T14:02:00.000Z');
+  const outcome = { status: 'deferred', summary: 'Reconnect your calendar.' };
+  await page.route('**/api/autonomy/state', (route) =>
+    route.fulfill({
+      json: {
+        version: 2,
+        proposals: {},
+        actions: {
+          check: {
+            id: 'check',
+            responsibility: 'calendar',
+            kind: 'calendar_discovery',
+            status: 'failed',
+            updatedAt: time,
+            runId,
+            outcome,
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/autonomy/discuss', (route) =>
+    route.fulfill({
+      json: {
+        id: 'discussion-1',
+        name: 'Calendar result',
+        folderId: null,
+        discussion: {
+          runId,
+          note,
+          result: {
+            title: 'Calendar',
+            responsibility: 'calendar',
+            completedAt: time,
+            ...outcome,
+            evidence: ['Calendar access expired.'],
+          },
+        },
+        messages: [{ id: 'seed', role: 'assistant', content: note }],
+      },
+    }),
+  );
+  let sends = 0;
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      request.url().endsWith('/api/chat/async')
+    )
+      sends++;
+  });
+  await openSidebar(page);
+  const first = page.getByRole('button', {
+    name: 'Review conversation 1',
+    exact: true,
+  });
+  await first.click();
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  await composer.fill('Private draft for the first chat');
+  await navigate(page, 'Autonomy');
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await page.getByRole('button', { name: 'Discuss in chat' }).click();
+  await expect(page.getByText(/Calendar access expired/)).toBeVisible();
+  await expect(composer).toHaveValue('');
+  await expect(page.getByText('Saved result · Tools off')).toBeVisible();
+  const result = page.getByRole('article', { name: 'Saved automation result' });
+  await expect(result.getByText('Blocked', { exact: true })).toBeVisible();
+  await expect(result.locator('time')).toHaveAttribute(
+    'datetime',
+    new Date(time).toISOString(),
+  );
+  await expect(result.locator('time')).toContainText('Nov 9, 2026');
+  await assertFits(page);
+  await page.screenshot({ path: testInfo.outputPath('saved-result.png') });
+  await composer.fill('What can I check?');
+  await navigate(page, 'Autonomy');
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await navigate(page, 'Chat');
+  await page.getByRole('button', { name: 'Open Autonomy' }).click();
+  await expect(page.getByRole('article', { name: 'Calendar' })).toBeVisible();
+  await navigate(page, 'Chat');
+  await expect(composer).toHaveValue('What can I check?');
+  if (!(await first.isVisible())) await openSidebar(page);
+  await first.click();
+  await expect(composer).toHaveValue('Private draft for the first chat');
+  await expect(page.getByText('Saved result · Tools off')).toHaveCount(0);
+  expect(sends).toBe(0);
+});
+
 test('conversation selection reaches Chat and failed deletion preserves history', async ({
   page,
 }) => {

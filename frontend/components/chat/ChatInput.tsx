@@ -2,6 +2,7 @@
 
 import {
   IconArrowUp,
+  IconArrowUpRight,
   IconSquare,
   IconPaperclip,
   IconX,
@@ -11,13 +12,21 @@ import {
   IconDatabase,
   IconRefresh,
 } from '@tabler/icons-react';
-import React, { memo, useState, useRef, useCallback, useEffect } from 'react';
+import React, {
+  memo,
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useMemo,
+} from 'react';
 import toast from 'react-hot-toast';
 
 import { useFileSave } from '@/hooks/useFileSave';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useAppVisualViewport } from '@/hooks/useVisualViewportKeyboard';
 
+import { savedResult } from '@/utils/app/autonomyPresentation';
 import { uploadDocument } from '@/utils/app/documentHandler';
 import { readFileAsBase64 } from '@/utils/app/fileBase64';
 import { uploadImage } from '@/utils/app/imageHandler';
@@ -25,7 +34,7 @@ import { useMilvusCollections } from '@/utils/app/queries';
 import { admitUploadBatch } from '@/utils/app/uploadBatch';
 import { uploadVideo, getVideoMimeType } from '@/utils/app/videoHandler';
 
-import { Message } from '@/types/chat';
+import { Conversation, Message } from '@/types/chat';
 
 import { IconButton, Select } from '@/components/primitives';
 import { Textarea } from '@/components/primitives';
@@ -34,22 +43,17 @@ import { ProgressBar } from '@/components/primitives';
 import { GlassToolbar } from '@/components/surfaces';
 
 import { UPLOAD_LIMITS, validateFileSize } from '@/constants/uploadLimits';
+import { createChatDraft } from '@/state/chatDraft';
 import { useImageChatDraftStore } from '@/state/imageChatDraftStore';
+import { useUISettingsStore } from '@/state/uiSettingsStore';
 import classNames from 'classnames';
+import { useStore } from 'zustand';
 
 type Attachment = NonNullable<Message['attachments']>[number];
 
-interface UploadingFile {
-  id: string;
-  file: File;
-  type: 'image' | 'document' | 'video';
-  progress: number;
-  error?: string;
-}
-
 interface PendingUpload {
   id: string;
-  file: File;
+  start: () => Promise<void>;
 }
 
 const MAX_CONCURRENT_UPLOADS = 2;
@@ -87,6 +91,8 @@ function describeUploadError(err: unknown, status?: number): string {
 }
 
 interface ChatInputProps {
+  draft?: ReturnType<typeof createChatDraft>;
+  discussion?: Conversation['discussion'];
   onSend: (message: Message) => void;
   onStop?: () => void;
   onSteer?: (instruction: string) => Promise<void>;
@@ -110,11 +116,29 @@ function classifyFile(file: File): 'image' | 'document' | 'video' {
 }
 
 export const ChatInput = memo(
-  ({ onSend, onStop, onSteer, isStreaming = false }: ChatInputProps) => {
-    const [content, setContent] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const submittingRef = useRef(false);
-    const [attachments, setAttachments] = useState<Attachment[]>([]);
+  ({
+    draft,
+    discussion,
+    onSend,
+    onStop,
+    onSteer,
+    isStreaming = false,
+  }: ChatInputProps) => {
+    const {
+      store,
+      setContent,
+      setAttachments,
+      setUploading,
+      setSelectedCollection,
+      setIsSubmitting,
+    } = useMemo(() => draft ?? createChatDraft(), [draft]);
+    const {
+      content,
+      attachments,
+      uploading,
+      selectedCollection,
+      isSubmitting,
+    } = useStore(store);
     const pendingImage = useImageChatDraftStore((state) => state.pending);
     useEffect(() => {
       if (!pendingImage) return;
@@ -127,10 +151,7 @@ export const ChatInput = memo(
           attachment,
         ]);
       }
-    }, [pendingImage]);
-    const [uploading, setUploading] = useState<UploadingFile[]>([]);
-    const [selectedCollection, setSelectedCollection] = useState<string>('');
-    const [showCollections, setShowCollections] = useState(false);
+    }, [pendingImage, setAttachments]);
     const [downloadingDocumentId, setDownloadingDocumentId] = useState<
       string | null
     >(null);
@@ -161,8 +182,7 @@ export const ChatInput = memo(
         (!!onSteer && !!content.trim() && attachments.length === 0)) &&
       !isUploading &&
       !isSubmitting;
-    const hasComposerExtras =
-      uploading.length > 0 || attachments.length > 0 || showCollections;
+    const hasComposerExtras = uploading.length > 0 || attachments.length > 0;
     let maxTextareaRows = isMobile ? 4 : 6;
     if (visualViewport.keyboardOpen)
       maxTextareaRows = hasComposerExtras ? 2 : 4;
@@ -173,42 +193,16 @@ export const ChatInput = memo(
     )
       maxTextareaRows = 1;
 
-    // Show collection selector when documents are attached
     useEffect(() => {
-      if (hasDocumentAttachment && !showCollections) {
-        setShowCollections(true);
-      } else if (!hasDocumentAttachment) {
-        setShowCollections(false);
+      if (!hasDocumentAttachment && selectedCollection)
         setSelectedCollection('');
-      }
-    }, [hasDocumentAttachment, showCollections]);
+    }, [hasDocumentAttachment, selectedCollection, setSelectedCollection]);
 
     const uploadFile = useCallback(
-      async (file: File, existingUploadId?: string) => {
+      async (file: File, uploadId: string) => {
         const type = classifyFile(file);
-        const validation = validateFileSize(file, type);
-        if (!validation.valid) {
-          toast.error(validation.error || 'File too large');
-          return;
-        }
-
-        const uploadId =
-          existingUploadId ?? `upload-${Date.now()}-${Math.random()}`;
         const controller = new AbortController();
         uploadControllers.current.set(uploadId, controller);
-
-        if (existingUploadId) {
-          setUploading((prev) =>
-            prev.map((u) =>
-              u.id === uploadId ? { ...u, progress: 10, error: undefined } : u,
-            ),
-          );
-        } else {
-          setUploading((prev) => [
-            ...prev,
-            { id: uploadId, file, type, progress: 10 },
-          ]);
-        }
 
         const releaseController = () => {
           uploadControllers.current.delete(uploadId);
@@ -319,7 +313,7 @@ export const ChatInput = memo(
           );
         }
       },
-      [],
+      [setAttachments, setUploading],
     );
 
     const drainUploadQueue = useCallback(() => {
@@ -331,7 +325,7 @@ export const ChatInput = memo(
         const next = pendingUploads.current.shift();
         if (!next) break;
         activeUploadCount.current += 1;
-        void uploadFile(next.file, next.id).finally(() => {
+        void next.start().finally(() => {
           activeUploadCount.current = Math.max(
             0,
             activeUploadCount.current - 1,
@@ -339,7 +333,7 @@ export const ChatInput = memo(
           uploadQueueDrain.current();
         });
       }
-    }, [uploadFile]);
+    }, []);
     uploadQueueDrain.current = drainUploadQueue;
 
     const enqueueUpload = useCallback(
@@ -376,27 +370,35 @@ export const ChatInput = memo(
             { id: uploadId, file, type, progress: 0 },
           ]);
         }
-        pendingUploads.current.push({ id: uploadId, file });
+        pendingUploads.current.push({
+          id: uploadId,
+          start: () => uploadFile(file, uploadId),
+        });
         uploadQueueDrain.current();
       },
-      [],
+      [setUploading, uploadFile],
     );
 
-    const cancelUpload = useCallback((uploadId: string) => {
-      const controller = uploadControllers.current.get(uploadId);
-      if (controller) {
-        controller.abort();
-        return;
-      }
+    const cancelUpload = useCallback(
+      (uploadId: string) => {
+        const controller = uploadControllers.current.get(uploadId);
+        if (controller) {
+          controller.abort();
+          return;
+        }
 
-      const queuedIndex = pendingUploads.current.findIndex(
-        (upload) => upload.id === uploadId,
-      );
-      if (queuedIndex >= 0) {
-        pendingUploads.current.splice(queuedIndex, 1);
-        setUploading((prev) => prev.filter((upload) => upload.id !== uploadId));
-      }
-    }, []);
+        const queuedIndex = pendingUploads.current.findIndex(
+          (upload) => upload.id === uploadId,
+        );
+        if (queuedIndex >= 0) {
+          pendingUploads.current.splice(queuedIndex, 1);
+          setUploading((prev) =>
+            prev.filter((upload) => upload.id !== uploadId),
+          );
+        }
+      },
+      [setUploading],
+    );
 
     const retryUpload = useCallback(
       (uploadId: string) => {
@@ -407,9 +409,12 @@ export const ChatInput = memo(
       [uploading, enqueueUpload],
     );
 
-    const dismissUpload = useCallback((uploadId: string) => {
-      setUploading((prev) => prev.filter((u) => u.id !== uploadId));
-    }, []);
+    const dismissUpload = useCallback(
+      (uploadId: string) => {
+        setUploading((prev) => prev.filter((u) => u.id !== uploadId));
+      },
+      [setUploading],
+    );
 
     useEffect(() => {
       uploadComponentMounted.current = true;
@@ -479,9 +484,12 @@ export const ChatInput = memo(
       [attachments, uploading, enqueueUpload],
     );
 
-    const removeAttachment = useCallback((index: number) => {
-      setAttachments((prev) => prev.filter((_, i) => i !== index));
-    }, []);
+    const removeAttachment = useCallback(
+      (index: number) => {
+        setAttachments((prev) => prev.filter((_, i) => i !== index));
+      },
+      [setAttachments],
+    );
 
     // Convert an uploaded document to a full Markdown file and download it
     // locally. This request is separate from send/history and goes directly to
@@ -535,8 +543,7 @@ export const ChatInput = memo(
     );
 
     const handleSend = useCallback(async () => {
-      if (!canSend || submittingRef.current) return;
-      submittingRef.current = true;
+      if (!canSend || store.getState().isSubmitting) return;
       setIsSubmitting(true);
       try {
         if (isStreaming && onSteer) {
@@ -679,7 +686,6 @@ export const ChatInput = memo(
 
         setTimeout(() => textareaRef.current?.focus(), 50);
       } finally {
-        submittingRef.current = false;
         setIsSubmitting(false);
       }
     }, [
@@ -691,6 +697,10 @@ export const ChatInput = memo(
       isStreaming,
       hasDocumentAttachment,
       selectedCollection,
+      store,
+      setAttachments,
+      setContent,
+      setIsSubmitting,
     ]);
 
     const handleKeyDown = useCallback(
@@ -729,6 +739,24 @@ export const ChatInput = memo(
         <div className="chat-content-rail space-y-2">
           <GlassToolbar className="chat-composer-surface border">
             <DropZone onDrop={handleFileSelect} className="chat-input-dropzone">
+              {discussion && (
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 border-b border-separator px-2 text-xs text-secondary">
+                  <span id="discussion-scope">Saved result · Tools off</span>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-touch-min items-center gap-1 rounded-lg font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-focus"
+                    onClick={() => {
+                      const settings = useUISettingsStore.getState();
+                      const result = savedResult(discussion);
+                      if (result)
+                        settings.setAutonomyArea(result.responsibility);
+                      settings.setActiveView('autonomy');
+                    }}
+                  >
+                    Open Autonomy <IconArrowUpRight size={14} aria-hidden />
+                  </button>
+                </div>
+              )}
               {hasComposerExtras && (
                 <div className="chat-input-extras mb-2 space-y-2">
                   {/* Upload progress bars */}
@@ -849,7 +877,7 @@ export const ChatInput = memo(
                   )}
 
                   {/* Collection selector for documents */}
-                  {showCollections && (
+                  {hasDocumentAttachment && (
                     <div className="px-1">
                       <div className="flex items-center gap-2">
                         <IconDatabase
@@ -936,6 +964,9 @@ export const ChatInput = memo(
                   <Textarea
                     ref={textareaRef}
                     aria-label="Message"
+                    aria-describedby={
+                      discussion ? 'discussion-scope' : undefined
+                    }
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -947,6 +978,8 @@ export const ChatInput = memo(
                         ? 'Add instructions or send to ingest...'
                         : attachments.some((a) => a.type === 'image')
                         ? 'Ask about this image...'
+                        : discussion
+                        ? 'Ask about this run...'
                         : 'Send a message...'
                     }
                     maxRows={maxTextareaRows}

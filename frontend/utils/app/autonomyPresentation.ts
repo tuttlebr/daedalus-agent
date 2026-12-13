@@ -1,4 +1,48 @@
-import type { Outcome } from '@/types/autonomy';
+import type { Outcome, Responsibility } from '@/types/autonomy';
+import type { Conversation } from '@/types/chat';
+
+export const areaLabels: Record<Responsibility, string> = {
+  calendar: 'Calendar',
+  lighting: 'Home',
+  cluster: 'System health',
+  evolution: 'Learning',
+  automations: 'Custom automations',
+};
+export const statusLabels: Record<Outcome['status'], string> = {
+  completed: 'Verified',
+  partial: 'Partly completed',
+  failed: 'Needs attention',
+  deferred: 'Blocked',
+  uncertain: 'Needs verification',
+};
+export const automationStatusLabels = {
+  ...statusLabels,
+  completed: 'Succeeded',
+  failed: 'Failed',
+};
+
+// The original plain note survives older clients and partial history records.
+export function savedResult(
+  discussion: NonNullable<Conversation['discussion']>,
+) {
+  const { result } = discussion;
+  if (
+    !result ||
+    typeof result.title !== 'string' ||
+    typeof result.summary !== 'string' ||
+    typeof result.completedAt !== 'number' ||
+    !Number.isFinite(new Date(result.completedAt).getTime()) ||
+    typeof result.responsibility !== 'string' ||
+    !Object.hasOwn(areaLabels, result.responsibility) ||
+    typeof result.status !== 'string' ||
+    !Object.hasOwn(statusLabels, result.status) ||
+    !Array.isArray(result.evidence) ||
+    result.evidence.length > 3 ||
+    !result.evidence.every((item) => typeof item === 'string')
+  )
+    return;
+  return result;
+}
 
 /** Keep legacy results readable without exposing their diagnostic fields. New
  * results are validated at publication; this also bounds old/cached responses. */

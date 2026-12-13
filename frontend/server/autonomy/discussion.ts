@@ -1,5 +1,11 @@
-import { outcomeNote, shortText } from '@/utils/app/autonomyPresentation';
+import {
+  areaLabels,
+  outcomeNote,
+  shortText,
+} from '@/utils/app/autonomyPresentation';
 import { withConversationRevision } from '@/utils/app/conversationRevision';
+
+import type { Conversation } from '@/types/chat';
 
 import { getState } from './store';
 
@@ -17,7 +23,12 @@ export async function openRunDiscussion(username: string, runId: string) {
   if (!run?.outcome || run.completedAt === null) return null;
   const action = state.actions[run.actionId];
   const title = shortText(
-    String(action?.payload.title || run.responsibility),
+    String(
+      action?.payload.title ||
+        (run.responsibility === 'summary'
+          ? 'Summary'
+          : areaLabels[run.responsibility]),
+    ),
     12,
     80,
   );
@@ -25,15 +36,31 @@ export async function openRunDiscussion(username: string, runId: string) {
     .slice(0, 3)
     .map((item) => shortText(item.description, 35, 220))
     .filter(Boolean);
+  const summary = outcomeNote(run.outcome);
   const note = [
     title +
       ' · ' +
       run.outcome.status +
       ' · ' +
       new Date(run.completedAt).toISOString(),
-    outcomeNote(run.outcome),
+    summary,
     ...evidence.map((text) => '• ' + text),
   ].join('\n\n');
+  const discussion: Conversation['discussion'] = {
+    runId,
+    note,
+    result:
+      run.responsibility === 'summary'
+        ? undefined
+        : {
+            title,
+            responsibility: run.responsibility,
+            completedAt: run.completedAt,
+            status: run.outcome.status,
+            summary,
+            evidence,
+          },
+  };
   const id = uuidv5(JSON.stringify([username, runId]), namespace);
   const stored = await saveConversationForUser(
     username,
@@ -48,7 +75,7 @@ export async function openRunDiscussion(username: string, runId: string) {
         name: title + ' result',
         folderId: null,
         updatedAt: Date.now(),
-        discussion: { runId, note },
+        discussion,
         messages: [
           { id: uuidv5(runId, namespace), role: 'assistant', content: note },
         ],

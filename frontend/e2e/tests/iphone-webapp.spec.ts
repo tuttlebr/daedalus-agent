@@ -10,9 +10,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 test.use({ serviceWorkers: 'block' });
-test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name !== 'mobile-webkit');
-});
 
 // These sizes also cover newer models sharing the same CSS screen dimensions.
 const phones = [

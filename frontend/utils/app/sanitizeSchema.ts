@@ -1,4 +1,4 @@
-import { defaultSchema } from 'rehype-sanitize';
+import { defaultSchema, type Options } from 'rehype-sanitize';
 
 const MATH_CLASSES = ['math', 'math-inline', 'math-display'];
 
@@ -142,4 +142,4 @@ export const sanitizeSchema = {
     'textarea',
     'button',
   ],
-};
+} satisfies Options;

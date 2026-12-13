@@ -1,3 +1,5 @@
+import { assertAuthenticatedSession } from '../helpers/auth';
+
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -19,18 +21,33 @@ for (const fixture of fixtures.filter((fixture) => !fixture.error)) {
     await page.goto('/login');
     await page.getByLabel('Username').fill('e2e-user');
     await page.getByLabel('Password').fill('e2e-password');
+    // The composer mounts before the previous session selects its draft.
+    const restored = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().endsWith('/api/session/selectedConversation'),
+    );
     await page.getByRole('button', { name: 'Sign In' }).click();
     await expect(page).toHaveURL('/');
-    await page
-      .getByPlaceholder('Send a message...')
-      .fill(`RESPONSES_CASE:${fixture.name}`);
+    expect((await restored).status()).toBe(200);
+    await assertAuthenticatedSession(page);
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    const composer = page.getByRole('textbox', {
+      name: 'Message',
+      exact: true,
+    });
+    const marker = `RESPONSES_CASE:${fixture.name}`;
+    await composer.fill(marker);
+    await expect(composer).toHaveValue(marker);
     const submitted = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         response.url().endsWith('/api/chat/async'),
     );
     await page.getByRole('button', { name: 'Send message' }).click();
-    const { jobId } = await (await submitted).json();
+    const response = await submitted;
+    expect(response.status(), await response.text()).toBe(200);
+    const { jobId } = await response.json();
     if (fixture.name === 'correction' || fixture.name === 'empty_correction') {
       const provisional =
         fixture.name === 'correction'

@@ -93,6 +93,54 @@ describe('Memory Center curation', () => {
     return paragraph!.parentElement!.parentElement!;
   }
 
+  it('checks the file size before reading and never infers completion from a partial import response', async () => {
+    await showMemories();
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Profile file"]',
+    )!;
+    const choose = async (file: unknown) => {
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: [file],
+      });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+    const text = vi.fn(async () =>
+      JSON.stringify({
+        entries: [{ label: 'Style', memory: 'Short replies' }],
+      }),
+    );
+    await choose({ size: 1024 * 1024 + 1, text });
+    expect(text).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('1 MB or less');
+    await choose({ size: 120, text });
+    expect(container.textContent).toContain('Short replies');
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === '/api/profile/import'),
+    ).toBe(false);
+    const add = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Add to memory',
+    )!;
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ status: 'accepted', imported: 1, queued: 0 }),
+        { status: 202 },
+      ),
+    );
+    await act(async () => {
+      add.click();
+      add.click();
+    });
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/profile/import'),
+    ).toHaveLength(1);
+    expect(container.textContent).toContain('Check Memory before trying again');
+    expect(container.textContent).not.toContain('Short replies');
+    expect(container.textContent).not.toContain('queued for processing');
+  });
+
   it('shows page controls only when results span more than one page', async () => {
     const pageButtons = () =>
       Array.from(container.querySelectorAll('button')).filter((button) =>

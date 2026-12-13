@@ -1,13 +1,29 @@
 import { sanitizeSchema } from '@/utils/app/sanitizeSchema';
 
-import { describe, it, expect } from 'vitest';
+import rehypeSanitize from 'rehype-sanitize';
+import { describe, expect, it } from 'vitest';
 
-describe('sanitizeSchema', () => {
-  const tags = sanitizeSchema.tagNames ?? [];
+const sanitize = rehypeSanitize(sanitizeSchema);
+type Element = Extract<
+  Parameters<typeof sanitize>[0]['children'][number],
+  { type: 'element' }
+>;
 
-  describe('KaTeX elements', () => {
-    const katexTags = [
-      'math',
+function element(
+  tagName: string,
+  properties: Element['properties'] = {},
+  children: Element['children'] = [],
+): Element {
+  return { type: 'element', tagName, properties, children };
+}
+
+function clean(...children: Element[]) {
+  return sanitize({ type: 'root', children }).children;
+}
+
+describe('sanitizing model HTML', () => {
+  it('keeps math notation and only renderer-owned wrapper classes', () => {
+    const notation = [
       'semantics',
       'mrow',
       'mi',
@@ -31,306 +47,177 @@ describe('sanitizeSchema', () => {
       'menclose',
       'mphantom',
       'mpadded',
-      'annotation',
-      'annotation-xml',
-    ];
-
-    it.each(katexTags)('includes KaTeX element <%s>', (tag) => {
-      expect(tags).toContain(tag);
-    });
-  });
-
-  describe('media elements', () => {
-    it.each(['img', 'video', 'source'])(
-      'includes media element <%s>',
-      (tag) => {
-        expect(tags).toContain(tag);
-      },
+    ].map((tag) => element(tag));
+    const math = element(
+      'math',
+      { xmlns: 'http://www.w3.org/1998/Math/MathML', display: 'block' },
+      [
+        ...notation,
+        element('annotation', { encoding: 'application/x-tex' }),
+        element('annotation-xml', { encoding: 'application/mathml+xml' }),
+      ],
     );
+    for (const [tag, mode] of [
+      ['span', 'math-inline'],
+      ['div', 'math-display'],
+    ]) {
+      const classes = ['math', mode];
+      const wrapped = element(
+        tag,
+        {
+          className: ['fixed', ...classes, 'opacity-0'],
+          style: 'position:fixed',
+        },
+        [math],
+      );
+      expect(clean(wrapped)).toEqual([
+        element(tag, { className: classes }, [math]),
+      ]);
+    }
   });
 
-  describe('GFM elements', () => {
-    const gfmTags = [
-      'table',
-      'thead',
-      'tbody',
-      'tfoot',
-      'tr',
-      'th',
-      'td',
-      'details',
-      'summary',
+  it('preserves table structure, sections and embedded results', () => {
+    const cell = { align: 'left', valign: 'top', colSpan: 2, rowSpan: 1 };
+    const table = element('table', {}, [
+      element('colgroup', { span: 2 }, [element('col', { span: 2 })]),
+      element('thead', {}, [
+        element('tr', {}, [element('th', { ...cell, scope: 'col' })]),
+      ]),
+      element('tbody', {}, [element('tr', {}, [element('td', cell)])]),
+      element('tfoot'),
+    ]);
+    const content = [
+      table,
+      ...[
+        'details',
+        'summary',
+        'figure',
+        'figcaption',
+        'chart',
+        'searchresults',
+        'section',
+        'article',
+        'aside',
+        'nav',
+        'header',
+        'footer',
+        'main',
+        'address',
+        'u',
+        'bdi',
+      ].map((tag) => element(tag)),
+      element('data', { value: '7' }),
+      element('progress', { value: 2, max: 5 }),
+      element('meter', {
+        value: 3,
+        min: 1,
+        max: 5,
+        low: 2,
+        high: 4,
+        optimum: 3,
+      }),
+      element('q', { cite: 'https://example.test' }),
+      element('output', {
+        for: 'total',
+        role: 'status',
+        'aria-hidden': 'false',
+      }),
     ];
-
-    it.each(gfmTags)('includes GFM element <%s>', (tag) => {
-      expect(tags).toContain(tag);
-    });
+    expect(clean(...content)).toEqual(content);
   });
 
-  describe('KaTeX wrapper elements', () => {
-    it.each(['span', 'div'])('includes wrapper element <%s>', (tag) => {
-      expect(tags).toContain(tag);
-    });
+  it('removes entire active subtrees, including their text', () => {
+    const unsafe = [
+      'script',
+      'style',
+      'iframe',
+      'object',
+      'embed',
+      'form',
+      'textarea',
+      'button',
+    ].map((tag) => element(tag, {}, [{ type: 'text', value: 'discard me' }]));
+    expect(clean(...unsafe)).toEqual([]);
   });
 
-  describe('semantic sectioning elements', () => {
-    const sectioningTags = [
-      'section',
-      'article',
-      'aside',
-      'nav',
-      'header',
-      'footer',
-      'main',
-      'address',
-    ];
-
-    it.each(sectioningTags)('includes sectioning element <%s>', (tag) => {
-      expect(tags).toContain(tag);
-    });
-  });
-
-  describe('additional text-level elements', () => {
-    it.each(['u', 'bdi', 'data', 'output'])(
-      'includes text-level element <%s>',
-      (tag) => {
-        expect(tags).toContain(tag);
-      },
+  it('restricts standalone inputs to disabled task-list checkboxes', () => {
+    const [input] = clean(
+      element('input', { type: 'text', onFocus: 'run()', disabled: false }),
     );
+    expect(input).toMatchObject({
+      tagName: 'input',
+      properties: { type: 'checkbox', disabled: true },
+    });
+    expect(input).not.toHaveProperty('properties.onFocus');
   });
 
-  describe('interactive/presentational elements', () => {
-    it.each(['progress', 'meter'])('includes element <%s>', (tag) => {
-      expect(tags).toContain(tag);
-    });
+  it('preserves safe media, relative downloads and contact links', () => {
+    const content = [
+      element('img', {
+        src: '/api/images/1',
+        alt: 'Photo',
+        title: 'Example',
+        width: 40,
+        height: 30,
+        loading: 'lazy',
+      }),
+      element(
+        'video',
+        {
+          src: 'https://example.test/clip',
+          controls: true,
+          controlsList: 'nodownload',
+          poster: '/poster',
+          preload: 'none',
+          width: 80,
+          height: 60,
+          muted: true,
+          loop: true,
+          playsinline: true,
+        },
+        [
+          element('source', {
+            src: 'http://example.test/clip',
+            type: 'video/mp4',
+          }),
+        ],
+      ),
+      ...[
+        '/files/report',
+        'http://example.test',
+        'https://example.test',
+        'mailto:hello@example.test',
+      ].map((href) =>
+        element('a', {
+          href,
+          title: 'Link',
+          target: '_blank',
+          rel: ['noopener'],
+        }),
+      ),
+    ];
+    expect(clean(...content)).toEqual(content);
   });
 
-  describe('table enhancement elements', () => {
-    it.each(['col', 'colgroup'])('includes table element <%s>', (tag) => {
-      expect(tags).toContain(tag);
+  it('drops unsafe URLs and event handlers without losing surrounding content', () => {
+    const link = element('a', {
+      href: 'javascript:run()',
+      onClick: 'run()',
+      title: 'Link',
     });
-  });
-
-  describe('dangerous elements are stripped', () => {
-    const stripped = sanitizeSchema.strip ?? [];
-    const dangerous = ['script', 'style', 'iframe', 'object', 'embed', 'form'];
-
-    it.each(dangerous)('strips dangerous element <%s>', (tag) => {
-      expect(stripped).toContain(tag);
+    const image = element('img', {
+      src: 'data:text/html,unsafe',
+      onError: 'run()',
+      alt: 'Photo',
     });
-
-    it('also strips input, textarea, and button', () => {
-      expect(stripped).toContain('input');
-      expect(stripped).toContain('textarea');
-      expect(stripped).toContain('button');
+    const source = element('source', {
+      src: 'javascript:run()',
+      type: 'video/mp4',
     });
-
-    it('does not include stripped elements in tagNames', () => {
-      for (const tag of dangerous) {
-        expect(tags).not.toContain(tag);
-      }
-    });
-  });
-
-  describe('safe attributes', () => {
-    const globalAttrs = sanitizeSchema.attributes?.['*'] ?? [];
-
-    it('does not allow arbitrary classes on all elements', () => {
-      expect(globalAttrs).not.toContain('className');
-      expect(globalAttrs).not.toContain('class');
-    });
-
-    it('limits span and div classes to math wrappers', () => {
-      for (const tag of ['span', 'div'] as const) {
-        expect(sanitizeSchema.attributes?.[tag]).toContainEqual([
-          'className',
-          'math',
-          'math-inline',
-          'math-display',
-        ]);
-      }
-    });
-
-    it('does not allow inline style on all elements', () => {
-      expect(globalAttrs).not.toContain('style');
-    });
-
-    it('allows aria-hidden on all elements', () => {
-      expect(globalAttrs).toContain('aria-hidden');
-    });
-
-    it('allows role on all elements', () => {
-      expect(globalAttrs).toContain('role');
-    });
-
-    it('allows src, alt, title, width, height, loading on img', () => {
-      const imgAttrs = sanitizeSchema.attributes?.img ?? [];
-      expect(imgAttrs).toEqual(
-        expect.arrayContaining([
-          'src',
-          'alt',
-          'title',
-          'width',
-          'height',
-          'loading',
-        ]),
-      );
-    });
-
-    it('allows media attributes on video', () => {
-      const videoAttrs = sanitizeSchema.attributes?.video ?? [];
-      expect(videoAttrs).toEqual(
-        expect.arrayContaining([
-          'src',
-          'controls',
-          'controlsList',
-          'preload',
-          'poster',
-          'width',
-          'height',
-          'muted',
-          'loop',
-          'playsinline',
-        ]),
-      );
-    });
-
-    it('allows src and type on source', () => {
-      const sourceAttrs = sanitizeSchema.attributes?.source ?? [];
-      expect(sourceAttrs).toEqual(expect.arrayContaining(['src', 'type']));
-    });
-
-    it('allows href, title, target, rel on anchor', () => {
-      const aAttrs = sanitizeSchema.attributes?.a ?? [];
-      expect(aAttrs).toEqual(
-        expect.arrayContaining(['href', 'title', 'target', 'rel']),
-      );
-    });
-
-    it('allows table cell attributes on td and th', () => {
-      const tdAttrs = sanitizeSchema.attributes?.td ?? [];
-      const thAttrs = sanitizeSchema.attributes?.th ?? [];
-      expect(tdAttrs).toEqual(
-        expect.arrayContaining(['align', 'valign', 'colSpan', 'rowSpan']),
-      );
-      expect(thAttrs).toEqual(
-        expect.arrayContaining([
-          'align',
-          'valign',
-          'colSpan',
-          'rowSpan',
-          'scope',
-        ]),
-      );
-    });
-
-    it('allows xmlns and display on math', () => {
-      const mathAttrs = sanitizeSchema.attributes?.math ?? [];
-      expect(mathAttrs).toEqual(expect.arrayContaining(['xmlns', 'display']));
-    });
-
-    it('allows encoding on annotation and annotation-xml', () => {
-      const annotationAttrs = sanitizeSchema.attributes?.annotation ?? [];
-      const annotationXmlAttrs =
-        sanitizeSchema.attributes?.['annotation-xml'] ?? [];
-      expect(annotationAttrs).toContain('encoding');
-      expect(annotationXmlAttrs).toContain('encoding');
-    });
-
-    it('allows datetime on time', () => {
-      const timeAttrs = sanitizeSchema.attributes?.time ?? [];
-      expect(timeAttrs).toContain('datetime');
-    });
-
-    it('allows title on abbr', () => {
-      const abbrAttrs = sanitizeSchema.attributes?.abbr ?? [];
-      expect(abbrAttrs).toContain('title');
-    });
-
-    it('allows value on data', () => {
-      const dataAttrs = sanitizeSchema.attributes?.data ?? [];
-      expect(dataAttrs).toContain('value');
-    });
-
-    it('allows value and max on progress', () => {
-      const progressAttrs = sanitizeSchema.attributes?.progress ?? [];
-      expect(progressAttrs).toEqual(expect.arrayContaining(['value', 'max']));
-    });
-
-    it('allows value, min, max, low, high, optimum on meter', () => {
-      const meterAttrs = sanitizeSchema.attributes?.meter ?? [];
-      expect(meterAttrs).toEqual(
-        expect.arrayContaining([
-          'value',
-          'min',
-          'max',
-          'low',
-          'high',
-          'optimum',
-        ]),
-      );
-    });
-
-    it('allows span on col and colgroup', () => {
-      const colAttrs = sanitizeSchema.attributes?.col ?? [];
-      const colgroupAttrs = sanitizeSchema.attributes?.colgroup ?? [];
-      expect(colAttrs).toContain('span');
-      expect(colgroupAttrs).toContain('span');
-    });
-
-    it('allows cite on q', () => {
-      const qAttrs = sanitizeSchema.attributes?.q ?? [];
-      expect(qAttrs).toContain('cite');
-    });
-
-    it('allows dir on bdo', () => {
-      const bdoAttrs = sanitizeSchema.attributes?.bdo ?? [];
-      expect(bdoAttrs).toContain('dir');
-    });
-
-    it('allows for and name on output', () => {
-      const outputAttrs = sanitizeSchema.attributes?.output ?? [];
-      expect(outputAttrs).toEqual(expect.arrayContaining(['for', 'name']));
-    });
-  });
-
-  describe('safe protocols', () => {
-    it('restricts src protocols while still allowing relative URLs', () => {
-      const srcProtocols = sanitizeSchema.protocols?.src ?? [];
-      expect(srcProtocols).toContain('http');
-      expect(srcProtocols).toContain('https');
-      expect(srcProtocols).not.toContain('javascript');
-      expect(srcProtocols).not.toContain('data');
-    });
-
-    it('allows http, https, and mailto for href', () => {
-      const hrefProtocols = sanitizeSchema.protocols?.href ?? [];
-      expect(hrefProtocols).toContain('http');
-      expect(hrefProtocols).toContain('https');
-      expect(hrefProtocols).toContain('mailto');
-    });
-
-    it('does not allow javascript protocol for href', () => {
-      const hrefProtocols = sanitizeSchema.protocols?.href ?? [];
-      expect(hrefProtocols).not.toContain('javascript');
-    });
-
-    it('does not allow javascript protocol for src', () => {
-      const srcProtocols = sanitizeSchema.protocols?.src ?? [];
-      expect(srcProtocols).not.toContain('javascript');
-    });
-  });
-
-  describe('schema structure', () => {
-    it('extends defaultSchema (has tagNames, attributes, protocols, strip)', () => {
-      expect(sanitizeSchema.tagNames).toBeDefined();
-      expect(sanitizeSchema.attributes).toBeDefined();
-      expect(sanitizeSchema.protocols).toBeDefined();
-      expect(sanitizeSchema.strip).toBeDefined();
-    });
-
-    it('tagNames is an array', () => {
-      expect(Array.isArray(sanitizeSchema.tagNames)).toBe(true);
-    });
+    expect(clean(link, image, source)).toEqual([
+      element('a', { title: 'Link' }),
+      element('img', { alt: 'Photo' }),
+      element('source', { type: 'video/mp4' }),
+    ]);
   });
 });

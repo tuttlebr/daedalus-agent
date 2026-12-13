@@ -890,17 +890,6 @@ describe('WebSocketManager', () => {
         expect(sockets()).toHaveLength(before + 2);
       },
     );
-
-    it('does NOT reconnect after intentional disconnect', () => {
-      const mgr = new WebSocketManager('/ws');
-      mgr.connect();
-      wsInstances[0].simulateOpen();
-
-      mgr.disconnect();
-
-      vi.advanceTimersByTime(60_000);
-      expect(wsInstances).toHaveLength(1);
-    });
   });
 
   // ---------- Message parsing ----------

@@ -10,6 +10,7 @@ import { parseInlineDocuments } from '@/components/chat/UserMessage';
 
 import { imageContext } from '../../fixtures/imageContext';
 
+import { createChatDraft } from '@/state/chatDraft';
 import { useImageChatDraftStore } from '@/state/imageChatDraftStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -103,6 +104,56 @@ describe('ChatInput inline document download', () => {
       },
       imageContext,
     });
+    act(() => root.unmount());
+  });
+
+  it('keeps active and queued uploads with the draft that started them', async () => {
+    const first = createChatDraft();
+    const second = createChatDraft();
+    const onSend = vi.fn();
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const show = (draft: typeof first) =>
+      act(async () => {
+        root.render(<ChatInput draft={draft} onSend={onSend} />);
+      });
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(uploadDocument).mockImplementation(async (file) => {
+      await stalled;
+      return {
+        documentId: file.name,
+        filename: file.name,
+        sessionId: 'session-1',
+        mimeType: file.type,
+      };
+    });
+    await show(first);
+    const files = ['one.pdf', 'two.pdf', 'three.pdf'].map(
+      (name) => new File(['%PDF'], name, { type: 'application/pdf' }),
+    );
+    const picker =
+      container.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(picker, 'files', { value: files });
+    await act(async () => {
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(uploadDocument).toHaveBeenCalledTimes(2);
+    await show(second);
+    await act(async () => release());
+    expect(uploadDocument).toHaveBeenCalledTimes(3);
+    expect(second.store.getState().attachments).toEqual([]);
+    expect(second.store.getState().uploading).toEqual([]);
+    await show(first);
+    expect(first.store.getState().attachments.map((a) => a.content)).toEqual(
+      files.map((f) => f.name),
+    );
+    expect(
+      container.querySelectorAll('[aria-label="Remove attachment"]'),
+    ).toHaveLength(3);
+    expect(onSend).not.toHaveBeenCalled();
     act(() => root.unmount());
   });
 

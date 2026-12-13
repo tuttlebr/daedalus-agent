@@ -2,6 +2,11 @@ import { defineConfig, devices } from '@playwright/test';
 
 const iphone17ProViewport = { width: 402, height: 874 };
 const baseURL = `https://127.0.0.1:${process.env.E2E_WEB_PORT || '15000'}`;
+const backendSpec = process.env.E2E_RESPONSES_IMAGE
+  ? /responses-accumulation\.spec\.ts/
+  : process.env.E2E_CANDIDATE_IMAGE
+  ? /rust-candidate\.spec\.ts/
+  : undefined;
 // Pin this run's certificate for Chromium service-worker fetches, which do not
 // inherit ignoreHTTPSErrors. Page/readiness handling stays in the test context.
 const chromiumLaunchOptions = {
@@ -12,13 +17,9 @@ const chromiumLaunchOptions = {
 
 export default defineConfig({
   testDir: './e2e/tests',
-  ...(process.env.E2E_RESPONSES_IMAGE
-    ? { testMatch: /responses-accumulation\.spec\.ts/ }
-    : process.env.E2E_CANDIDATE_IMAGE
-    ? { testMatch: /rust-candidate\.spec\.ts/ }
-    : { testIgnore: /(?:rust-candidate|responses-accumulation)\.spec\.ts/ }),
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
+  // Chat and compatibility tests consume the same test user's five active slots.
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   timeout: 45_000,
@@ -50,6 +51,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      ...(backendSpec
+        ? { testMatch: backendSpec }
+        : {
+            testIgnore:
+              /(?:rust-candidate|responses-accumulation|iphone-webapp)\.spec\.ts/,
+          }),
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: chromiumLaunchOptions,
@@ -58,7 +65,7 @@ export default defineConfig({
     {
       name: 'mobile-chromium',
       testMatch:
-        /(?:create-settings|ui-layout|hig-design|ux-review|image-download|create-rendering|iphone-webapp)\.spec\.ts/,
+        /(?:create-settings|ui-layout|hig-design|ux-review|image-download|create-rendering)\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: chromiumLaunchOptions,
@@ -95,5 +102,5 @@ export default defineConfig({
         isMobile: true,
       },
     },
-  ],
+  ].filter((project) => !backendSpec || project.name === 'chromium'),
 });
