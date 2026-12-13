@@ -223,7 +223,7 @@ def environment(
     fixture_files=None,
     redis_json=False,
     fixture_mounts=(),
-    profiles=True,
+    profiles=False,
     namespace_factory=None,
 ):
     peers = peers or MemoryPeers()
@@ -260,14 +260,18 @@ def environment(
                 "_type": "daedalus_rust_agent",
                 "llm_name": "main",
                 "tools": ["current_datetime_tool"],
-                "model_routes": {"high": "fixture/high", "max": "fixture/max"},
                 "max_history": 8,
                 "max_history_tokens": 2000,
                 "instructions": "Synthetic fixture instructions.",
             },
         }
-        if not profiles:
-            config["workflow"].pop("model_routes")
+        # The retained SDK rejects current route names at startup. Only checks
+        # that exercise profile selection need routes in their fixture.
+        if profiles:
+            config["workflow"]["model_routes"] = {
+                "high": "fixture/high",
+                "max": "fixture/max",
+            }
         config["llms"]["main"]["api_type"] = api_type
         if configure:
             configure(config, server.server_port, runtime_port)

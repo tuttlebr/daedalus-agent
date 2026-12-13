@@ -120,18 +120,25 @@ async fn resolve(host: &str) -> Result<Vec<SocketAddr>> {
         return Ok(vec![SocketAddr::new(address, 0)]);
     }
     let owned = host.to_owned();
+    let unresolved = || {
+        Failure::new(
+            "UnresolvableHostError",
+            format!("Could not resolve host '{host}'"),
+        )
+    };
     let addresses = tokio::task::spawn_blocking(move || {
         (owned.as_str(), 0)
             .to_socket_addrs()
             .map(|addresses| addresses.collect::<Vec<_>>())
     })
     .await
-    .map_err(|_| Failure::unsafe_url(format!("Could not resolve host '{host}'")))?
-    .map_err(|_| Failure::unsafe_url(format!("Could not resolve host '{host}'")))?;
+    .map_err(|_| unresolved())?
+    .map_err(|_| unresolved())?;
     if addresses.is_empty() {
-        return Err(Failure::unsafe_url(format!(
-            "Host '{host}' did not resolve to any address."
-        )));
+        return Err(Failure::new(
+            "UnresolvableHostError",
+            format!("Host '{host}' did not resolve to any address."),
+        ));
     }
     for address in &addresses {
         if !ip_is_public(&address.ip().to_string()) {

@@ -350,7 +350,8 @@ def check(workers, admin, environment, root, binary):
             if ttl is None:
                 require(
                     result == {"error": True} and not admin.exists(req["key"]),
-                    "Invalid TTL caused a write",
+                    f"{language} accepted invalid TTL {value!r} or wrote a receipt "
+                    f"(ttl={admin.ttl(req['key'])})",
                 )
             else:
                 require(

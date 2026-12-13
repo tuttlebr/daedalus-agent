@@ -502,6 +502,32 @@ def scenarios(endpoint, control, bad_endpoint):
     return cases
 
 
+def native_expected(retained):
+    """A native cookie jar is scoped to one execution, including discovery."""
+    if retained["name"] != "cookie-scope":
+        return retained
+    expected = copy.deepcopy(retained)
+    calls = expected["calls"]
+    both = "commands=synthetic; ready=synthetic"
+    # The retained Python client pools connections and cookies across calls.
+    # Neither executor may send sandbox cookies to the artifact publisher.
+    require(
+        [(call["path"], call["headers"]["cookie"]) for call in calls]
+        == [
+            ("/readyz", None),
+            ("/v1/commands", "ready=synthetic"),
+            ("/v1/execute", both),
+            ("/v1/execute", both),
+            ("/v1/execute", both),
+            (PUBLISH, None),
+        ],
+        "Retained cookie scope changed",
+    )
+    for call in calls[3:5]:
+        call["headers"]["cookie"] = None
+    return expected
+
+
 def verify_optional_collection_fields(observations):
     # Differential equality alone could preserve the same KeyError in both
     # implementations. These optional response fields have defined defaults.
@@ -620,7 +646,7 @@ def main(args):
                 mismatches = [
                     {"python": python, "rust": rust}
                     for python, rust in zip(expected, actual, strict=True)
-                    if python != rust
+                    if native_expected(python) != rust
                 ]
                 if mismatches:
                     args.report.parent.mkdir(parents=True, exist_ok=True)

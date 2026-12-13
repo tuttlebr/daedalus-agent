@@ -14,9 +14,26 @@ from collections_check import milvus_fixture
 from document_search_check import scenarios as document_scenarios
 from document_tool_ingestion_check import tool_milvus_calls
 from embeddings_check import Peers
-from image_check import run
+from image_check import require, run
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# The retained retriever times out. Native retrieval reserves the final
+# 250 ms for returning these two Milvus hits in their original vector order.
+VECTOR_FALLBACK = json.dumps(
+    {
+        "domain": "nvidia",
+        "ranking_status": "vector_only",
+        "retrieved_count": 2,
+        "results_truncated": False,
+        "results": [
+            {"content": "Synthetic content 雪🌲", "source": "a.txt", "distance": 0.125},
+            {"content": "Second document", "source": "b.pdf", "distance": 2.5},
+        ],
+    },
+    ensure_ascii=False,
+    separators=(",", ":"),
+)
 
 
 def scenarios(uri, embedding, reranking, peer):
@@ -314,14 +331,22 @@ def main(args):
                     expected_embedding=result["embedding"],
                     expected_reranking=result["reranking"],
                 )
-            path = root / "domain-search.json"
-            path.write_text(json.dumps(fixture))
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.with_suffix(".retained.json").write_text(
                 json.dumps({"status": "retained-capture", "cases": cases}, indent=2)
                 + "\n"
             )
             if not args.capture_only:
+                for case in cases:
+                    if case["name"] == "timeout-reranking":
+                        require(
+                            case["expected"] == [{"error": "TimeoutError"}],
+                            "Retained reranking timeout changed",
+                        )
+                        case["expected"] = [{"result": VECTOR_FALLBACK}]
+                        case["invocations"][0]["duration_range"] = [0.20, 1.0]
+                path = root / "domain-search.json"
+                path.write_text(json.dumps(fixture))
                 run(
                     "cargo",
                     "test",

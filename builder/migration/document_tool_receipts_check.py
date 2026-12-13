@@ -12,7 +12,7 @@ from document_runner_check import KEY
 from document_tool_ingestion_check import PREFIX, ROOT, cases, reservation_key
 from documents_check import DocumentPeers
 from image_check import environment, require, run
-from leaf_check import LeafPeers, measure
+from leaf_check import LeafPeers, automation_request, measure
 from profile_import_check import expand
 
 
@@ -96,10 +96,11 @@ def main(args):
                     results = []
                     receipts = []
                     nv_counts = []
-                    for failed in case["stream_errors"]:
+                    for invalid_text in case["stream_errors"]:
                         result = normalized(
                             measure(
                                 env,
+                                request_fields=automation_request("user_documents"),
                                 extra_headers={
                                     k: v
                                     for k, v in case["headers"].items()
@@ -109,31 +110,11 @@ def main(args):
                         )
                         require(result["done"], "Missing terminal SSE sentinel")
                         require(len(result["starts"]) == 1, "Wrong tool dispatch")
-                        if failed:
-                            require(
-                                not result["ends"], "Invalid UTF-8 leaked a completion"
-                            )
-                            require(
-                                result["terminal"] == "error", "Missing stream failure"
-                            )
-                            require(
-                                result["errors"]
-                                == [
-                                    {
-                                        "error": {
-                                            "message": "Agent execution failed; completed output has been preserved"
-                                        }
-                                    }
-                                ],
-                                "Changed caller-visible encoding failure",
-                            )
-                        else:
-                            require(
-                                len(result["ends"]) == 1,
-                                "Valid result did not complete",
-                            )
-                            require(not result["errors"], "Valid result failed")
-                            require(result["terminal"] == "stop", "Missing completion")
+                        # Tool errors reach the model and caller. They no longer
+                        # abort the chat or turn a committed write into a retry.
+                        require(len(result["ends"]) == 1, "Missing tool completion")
+                        require(not result["errors"], "Unexpected stream failure")
+                        require(result["terminal"] == "stop", "Missing completion")
                         results.append(result)
                         keys = list(env["redis"].scan_iter(PREFIX + "*"))
                         require(
@@ -155,7 +136,18 @@ def main(args):
                             == case["stream_errors"][-1],
                             "Receipt lost or introduced a surrogate",
                         )
-                        if not failed:
+                        if invalid_text:
+                            message = "Tool failed (decode). Check its arguments and service availability."
+                            require(
+                                result["ends"][0]["payload"] == message,
+                                f"Wrong encoding error: {case['name']}",
+                            )
+                            require(
+                                json.loads(peers.results[-1][0]["output"])
+                                == {"status": "error", "content": message},
+                                "The model did not receive the decode error",
+                            )
+                        else:
                             require(
                                 result["ends"][0]["payload"] == record["result"],
                                 "Tool completion differs from its durable receipt",

@@ -246,6 +246,7 @@ def startup_checks(args, profiles, root, skills):
                     args.redis_image,
                     minimal=minimal,
                     memory=False,
+                    profiles=True,
                     configure=configure,
                     fixture_mounts=[(root, root)],
                     extra_env=lambda _, p=preparation, a=authorization: {
@@ -487,6 +488,7 @@ def main(args):
                     args.redis_image,
                     minimal=minimal,
                     memory=False,
+                    profiles=True,
                     peers=peer,
                     configure=configure,
                     fixture_mounts=[(root, root)],

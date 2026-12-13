@@ -77,14 +77,25 @@ sends it afterwards with bounded retries, and neither completion nor the next
 turn waits for the memory service. Retention polling continues while all chat
 execution slots are occupied, with at most one retention poll in progress.
 
+**Import profile JSON** in Memory Center previews the file in the browser.
+Each item in `entries` needs a unique `label` and a `memory` string. The
+default `append` mode queues the entries and can update matching labels.
+With `mode` set to `replace`, the user must confirm removal of earlier
+profile imports. The runtime waits for retention before removing those
+imports. The authenticated session determines the account. After an
+unconfirmed response, check Memory before submitting the file again.
+
 The autonomous worker serves one configured account (`autonomousAgent.userId` in
 the chart). It schedules independent calendar, game lighting, cluster maintenance,
 and continual-improvement responsibilities in `autonomy:<user>:charter:*` Redis
 state. It never consumes the retired research queue, feed or workspace notes.
 A fenced transaction reserves each action before backend dispatch; unknown remote
 outcomes are recorded for reconciliation. Game activations are not replayed.
-The dashboard controls per-responsibility pause/interval settings and shows daily
-summaries plus action evidence. See [autonomous charter operations](autonomy.md).
+The dashboard shows current work and a short result per area or custom task.
+The client treats `autonomy_status` as a signal to refresh the authenticated view.
+Opening a result in chat saves a bounded snapshot for that account. The server
+disables tools on follow-ups using the stored discussion. See
+[autonomous charter operations](autonomy.md).
 
 Autonomous requests carry the authenticated user identity, a task capability
 boundary, a tool budget and `autonomy_output_schema`. The Rust runtime exposes
@@ -93,11 +104,16 @@ Completion must be submitted alone after the action's tools finish. For charter
 tasks, the runtime also calls the authenticated Python
 `/runtime/v1/autonomy/validate` endpoint before terminal publication. It uses the
 worker's `CharterOutput` model, including date, source, evidence and identity
-validators that JSON Schema cannot express. Rejected results enter the same
-bounded argument-correction path without replaying research or mutations.
-Validation service failures fail closed. Invalid prose cannot be published as a
-result. The worker validates the result again before
-committing observations, outcomes or future work. Existing user Google MCP grants
+validators that JSON Schema cannot express. The runtime supplies `task_kind`
+so the validator can reject observations outside that task during correction.
+Older callers still receive only the `problem` field. Older validators ignore
+the query parameter. The runtime accepts an optional `fallback_summary` only
+after correction ends for a verified read-only discovery. It checks the caller's
+schema again before publishing. Validation service failures fail closed.
+The worker checks the result against current state in a fenced transaction.
+A rejected batch leaves existing work intact. A fresh transaction records
+the failed or uncertain attempt without dispatching another tool.
+Existing user Google MCP grants
 can be refreshed noninteractively; unavailable grants do not open consent flows.
 
 Each authenticated user can submit up to five chats concurrently across tabs

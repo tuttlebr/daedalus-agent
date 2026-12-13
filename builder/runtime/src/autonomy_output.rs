@@ -24,6 +24,8 @@ impl std::error::Error for InvalidReport {}
 #[serde(deny_unknown_fields)]
 pub struct Validation {
     pub problem: String,
+    #[serde(default)]
+    pub fallback_summary: Option<String>,
 }
 pub const GUIDANCE: &str = "Finish this autonomous cycle by calling submit_autonomous_result alone, after other tools finish. Its arguments are the final result. Do not return the result as assistant text. Use completed evidence; do not repeat research or actions to format the result.";
 

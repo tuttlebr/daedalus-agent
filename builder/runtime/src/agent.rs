@@ -1241,11 +1241,14 @@ impl Agent {
                 }
             }
             let mut problems = catalog.check_batch(&calls, &tools)?;
+            let mut fallback_summary = None;
             // JSON Schema omits Pydantic's cross-field/date validators. Ask the
             // same model that owns worker publication before ending this run.
             // Errors join the existing bounded correction path; research and
             // mutations are not replayed to repair completion formatting.
-            if charter_task.is_some() && calls.len() == 1 {
+            if let Some(task) = &charter_task
+                && calls.len() == 1
+            {
                 let call = &calls[0];
                 if call.function.name.as_str() == crate::autonomy_output::TOOL
                     && problems[0].is_empty()
@@ -1253,6 +1256,7 @@ impl Agent {
                     let check = self
                         .http
                         .post(format!("{}/runtime/v1/autonomy/validate", self.tools_url))
+                        .query(&[("task_kind", task.kind.as_str())])
                         .headers(self.headers.clone())
                         .json(&call.function.arguments)
                         .timeout(Duration::from_secs(10))
@@ -1264,6 +1268,7 @@ impl Agent {
                     let validation: crate::autonomy_output::Validation =
                         response.error_for_status()?.json().await?;
                     problems[0] = validation.problem;
+                    fallback_summary = validation.fallback_summary;
                 }
             }
             // A premature completion with valid arguments is an ordering
@@ -1303,6 +1308,25 @@ impl Agent {
                 report_exhausted = report_problems.contains(&problems[0])
                     || report_problems.len() >= MAX_REPORT_CORRECTIONS;
                 report_problems.push(problems[0].clone());
+                // Keep a normal repair when possible. Only the worker's
+                // validated discovery note may replace an exhausted draft.
+                // Check the caller's schema too, without registering the ID twice.
+                if report_exhausted
+                    && !charter_mutated
+                    && let Some(summary) = fallback_summary
+                    && let Some(tool) = tools
+                        .iter()
+                        .find(|tool| tool.name == crate::autonomy_output::TOOL)
+                {
+                    let mut result = calls[0].function.arguments.clone();
+                    result["outcome"]["summary"] = json!(summary);
+                    if crate::tool_contracts::validator(&tool.parameters)?.is_valid(&result) {
+                        calls[0].function.arguments = result;
+                        problems[0].clear();
+                        report_exhausted = false;
+                        tracing::info!(event = "discovery_summary_recovered");
+                    }
+                }
             }
             let (counted_calls, counted_problems): (Vec<_>, Vec<_>) = calls
                 .iter()
@@ -2007,9 +2031,8 @@ impl Agent {
             };
             let (content, is_error, loaded_skills) = match result {
                 Ok((text, loaded)) => {
-                    // Receipt completion precedes this encoding boundary. An
-                    // unencodable result fails its stream, just as the executor
-                    // does, while its accepted write remains completed.
+                    // An accepted write is already recorded. Report invalid
+                    // text as a tool decode error without replaying the write.
                     let content = text.into_utf8()?;
                     let failed = content.starts_with("Error:")
                         || preparation.docs_tools.contains_key(name)

@@ -138,6 +138,8 @@ pub fn failure(error: &Error) -> Failure {
             "transport"
         };
         result.status = error.status().map(|status| status.as_u16());
+    } else if error.is::<crate::document_json::InvalidToolText>() {
+        result.kind = "decode";
     } else if error.downcast_ref::<serde_json::Error>().is_some() {
         result.kind = "json";
     }

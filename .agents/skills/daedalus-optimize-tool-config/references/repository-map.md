@@ -84,8 +84,13 @@ This tool is not a YAML function or an external action. Preserve the worker's
 completion instruction and strict publication validation; final formatting must
 not replay research. Charter completions additionally call the authenticated
 `/runtime/v1/autonomy/validate` endpoint in `builder/daedalus_runtime/service.py`,
-which uses the worker's Pydantic model for semantic validation before terminal
-publication. Errors enter the runtime's bounded argument-correction path;
+which calls `check_task` on the worker's `CharterOutput` model with the
+runtime's `task_kind` before terminal publication. After correction runs out,
+`discovery_summary` can replace a formatting-only failure with verified counts
+from a completed, read-only discovery. Check the entire result again, including
+identity and task ownership, and retain the runtime's write guard. The scheduler
+enforces the current queue limit and game identity during the fenced commit.
+Errors enter the runtime's bounded argument-correction path. The
 diagnostics from `builder/autonomous_agent/src/autonomous_agent/prompt.py` expose
 only safe schema locations and fixed guidance. The autonomous cases in `builder/runtime_http_check.py`
 exercise this path against the built image for both preparation modes.
@@ -103,6 +108,10 @@ legacy blocked report's first recommendation into its public note. No control
 expands a result into raw diagnostics. The briefing scheduler and publisher are
 removed; legacy briefing jobs cannot dispatch and old data remains inert.
 `frontend/components/autonomy/AutonomyJson.tsx` imports/exports supported settings.
+While visible, the dashboard reloads through the authenticated API on
+`autonomy_status`. In chat, `frontend/server/autonomy/discussion.ts` saves the
+bounded note and optional display fields. `frontend/server/chat/submission.ts`
+uses the stored run ID and note for follow-ups and keeps tools disabled.
 
 In `builder/autonomous_agent/src/autonomous_agent/prompt.py`, tasks know they run
 inside the human's Daedalus/Kubernetes environment with partial access. Blocked

@@ -12,6 +12,7 @@ from .charter import (
     EASTERN,
     CharterConfig,
     CharterOutput,
+    ObservationError,
     SummaryFormatError,
     task_note_key,
     task_settings,
@@ -262,6 +263,55 @@ observations from inferred preferences. Do not collect unrelated news nuggets.
 
 def output_schema() -> dict:
     return CharterOutput.model_json_schema()
+
+
+def discovery_summary(body: dict, kind: str | None, exc: ValidationError) -> str | None:
+    """Offer a factual note only for a complete discovery with a prose defect."""
+    if kind not in {"sports_discovery", "calendar_discovery"} or exc.error_count() != 1:
+        return None
+    error = exc.errors(include_input=False)[0]
+    if error["loc"] != ("outcome", "summary") or not isinstance(
+        error.get("ctx", {}).get("error"), SummaryFormatError
+    ):
+        return None
+
+    # Summarize observations, never promises of a calendar write or lighting
+    # activation. The scheduler still reconciles dates, filters and identities.
+    if kind == "sports_discovery":
+        games = body.get("games")
+        if not games:
+            return None
+        count = len(games)
+        scheduled = sum(game.get("status") == "scheduled" for game in games)
+        noun = "game" if count == 1 else "games"
+        note = f"The schedule check found {count} {noun} ({scheduled} scheduled)."
+    else:
+        events = body.get("calendarEvents")
+        if not events:
+            return None
+        count = len(events)
+        cancelled = sum(bool(event.get("cancelled")) for event in events)
+        noun = "event" if count == 1 else "events"
+        note = f"The calendar check found {count} {noun} ({cancelled} cancelled)."
+
+    # A field error prevents the model-level identity check from running.
+    # Validate the entire prospective result, including that check.
+    try:
+        output = CharterOutput.model_validate(
+            {**body, "outcome": {**body["outcome"], "summary": note}}
+        )
+        output.check_task(kind)
+    except (ValidationError, ObservationError):
+        return None
+    outcome = output.outcome
+    if (
+        outcome.status != "completed"
+        or outcome.mutationAttempted
+        or outcome.skipped
+        or outcome.recommendations
+    ):
+        return None
+    return note
 
 
 def validation_problem(exc: ValidationError) -> str:

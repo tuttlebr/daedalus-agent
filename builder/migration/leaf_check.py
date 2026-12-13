@@ -57,7 +57,6 @@ class LeafPeers(Peers):
         self.disconnected = 0
         self.results = []
         self.spans = []
-        self.live_critic = None
 
     def handler(self):
         peers = self
@@ -158,6 +157,9 @@ class LeafPeers(Peers):
                         }
                         for i, call in enumerate(peers.plan)
                     ]
+                self.stream_items(items)
+
+            def stream_items(self, items):
                 self.gateway = False
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -199,7 +201,7 @@ class LeafPeers(Peers):
                                 "output_index": i,
                                 "content_index": 0,
                                 "item_id": item["id"],
-                                "delta": "Fixture complete",
+                                "delta": item["content"][0]["text"],
                             }
                         )
                     self.event(
@@ -237,8 +239,7 @@ class LeafPeers(Peers):
                     peers.critic_calls += 1
                 peers.started.set()
                 try:
-                    if peers.live_critic:
-                        return self.reply(peers.live_critic(body))
+                    require(body.get("stream") is True, "Critic must request streaming")
                     text = json.dumps(body["input"])
                     if "/block/" in text:
                         if self.wait_for_disconnect(
@@ -265,34 +266,22 @@ class LeafPeers(Peers):
                         "reasoning": "The exact source measurement determines the verdict.",
                         "claim_issues": [],
                     }
-                    self.reply(
-                        {
-                            "id": "resp_critic",
-                            "object": "response",
-                            "created_at": 1,
-                            "model": "fixture",
-                            "status": "completed",
-                            "output": [
-                                {
-                                    "id": "msg_critic",
-                                    "type": "message",
-                                    "role": "assistant",
-                                    "status": "completed",
-                                    "content": [
-                                        {
-                                            "type": "output_text",
-                                            "text": json.dumps(verdict),
-                                            "annotations": [],
-                                        }
-                                    ],
-                                }
-                            ],
-                            "usage": {
-                                "input_tokens": 100,
-                                "output_tokens": 20,
-                                "total_tokens": 120,
-                            },
-                        }
+                    self.stream_items(
+                        [
+                            {
+                                "id": "msg_critic",
+                                "type": "message",
+                                "role": "assistant",
+                                "status": "completed",
+                                "content": [
+                                    {
+                                        "type": "output_text",
+                                        "text": json.dumps(verdict),
+                                        "annotations": [],
+                                    }
+                                ],
+                            }
+                        ]
                     )
                 finally:
                     with peers.lock:
@@ -367,6 +356,18 @@ def runtime_lines(response):
             yield line.removesuffix(b"\r").decode("utf-8")
     if pending:
         yield pending.removesuffix(b"\r").decode("utf-8")
+
+
+def automation_request(tool):
+    """Grant a single fixture tool to a background request on the current runtime."""
+    return {
+        "autonomy_task": {
+            "id": f"fixture:{tool}",
+            "kind": "automation",
+            "allowed_tools": [tool],
+            "max_tool_calls": 5,
+        }
+    }
 
 
 def measure(

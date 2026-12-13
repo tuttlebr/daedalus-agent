@@ -1,4 +1,4 @@
-"""Schema-level tests for the /v1/images/* FastAPI routes."""
+"""Route and request contracts for the /v1/images/* FastAPI routes."""
 
 import sys
 from io import BytesIO
@@ -19,7 +19,6 @@ from image_api import (  # noqa: E402
     ImageRef,
     _mask_validation_error,
     _normalize_edit_source,
-    _require_trusted_user,
 )
 from PIL import Image  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
@@ -30,17 +29,6 @@ class _FakeHTTPException(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
-
-
-def _raises_status(monkeypatch, *args):
-    """Call _require_trusted_user with fastapi.HTTPException swapped for a real
-    exception class (it is a MagicMock under conftest), returning the status.
-    The auth helpers now live in nat_helpers.internal_auth (F-019), so patch
-    HTTPException there."""
-    monkeypatch.setattr(internal_auth, "HTTPException", _FakeHTTPException)
-    with pytest.raises(_FakeHTTPException) as exc_info:
-        _require_trusted_user(*args)
-    return exc_info.value.status_code
 
 
 class _ProviderError(Exception):
@@ -93,7 +81,8 @@ def routes(monkeypatch):
     spec.loader.exec_module(module)
 
     monkeypatch.setattr(module, "OpenAIError", _ProviderError)
-    monkeypatch.setattr(module, "_require_trusted_user", lambda user, token: "alice")
+    monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "token")
+    monkeypatch.setattr(internal_auth, "HTTPException", _FakeHTTPException)
     monkeypatch.setattr(module, "_get_client", lambda key, url: ("client", key, url))
     monkeypatch.setattr(module, "_get_redis", lambda: "redis")
     monkeypatch.setenv("IMAGE_GENERATION_MODEL", "gpt-image-1")
@@ -110,6 +99,22 @@ def _png_bytes(size, color):
 
 
 class TestRouteHandlers:
+    @pytest.mark.parametrize("mode", ["generate", "edit"])
+    def test_missing_token_stops_before_provider_setup(self, routes, monkeypatch, mode):
+        import asyncio
+
+        monkeypatch.setattr(
+            routes, "_get_client", lambda *_: pytest.fail("provider setup")
+        )
+        request = (
+            routes.GenerateRequest(prompt="a cat")
+            if mode == "generate"
+            else routes.EditRequest(prompt="a cat", imageRefs=[{"imageId": "source"}])
+        )
+        with pytest.raises(_FakeHTTPException) as raised:
+            asyncio.run(routes.router.handlers[f"/{mode}"](request, x_user_id="alice"))
+        assert raised.value.status_code == 401
+
     @pytest.mark.parametrize("assisted", [False, True])
     @pytest.mark.parametrize("mode", ["generate", "edit"])
     def test_gif_request_returns_signed_storage_path_without_streaming(
@@ -171,7 +176,7 @@ class TestRouteHandlers:
             ),
         )
         response = asyncio.run(
-            routes.router.handlers[f"/{mode}"](request, "alice-header", None, "token")
+            routes.router.handlers[f"/{mode}"](request, " alice ", None, "token")
         )
         assert response.imageIds == ["stored-animation"]
         assert response.imageContext.params["output_format"] == "gif"
@@ -260,7 +265,7 @@ class TestRouteHandlers:
         )
 
         response = asyncio.run(
-            routes.router.handlers["/edit"](request, "alice-header", None, "token")
+            routes.router.handlers["/edit"](request, " alice ", None, "token")
         )
 
         assert response.imageIds == ["stored-image"]
@@ -312,7 +317,9 @@ class TestRouteHandlers:
         )
 
         with pytest.raises(_FakeHTTPException) as raised:
-            asyncio.run(routes.router.handlers["/edit"](request, "alice", None, "t"))
+            asyncio.run(
+                routes.router.handlers["/edit"](request, "alice", None, "token")
+            )
 
         assert raised.value.status_code == 400
         assert "same dimensions" in raised.value.detail
@@ -336,7 +343,7 @@ class TestRouteHandlers:
                     routes.GenerateRequest(prompt="a cat", guidance="exact"),
                     "alice",
                     None,
-                    "t",
+                    "token",
                 )
             )
 
@@ -439,37 +446,6 @@ def test_complexity_request_validation(mode):
         )
     with pytest.raises(ValidationError, match="complexity"):
         request_type(prompt="fixture", complexity="auto", **extra)
-
-
-class TestInternalAuth:
-    def test_fails_closed_when_token_unconfigured(self, monkeypatch):
-        # F-003 regression: no internal token + no explicit opt-out must REFUSE
-        # (503), never fall through to trusting the caller-supplied x-user-id.
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.delenv("ALLOW_INSECURE_INTERNAL", raising=False)
-        assert _raises_status(monkeypatch, "alice", None) == 503
-
-    def test_insecure_optout_allows_when_unconfigured(self, monkeypatch):
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
-        assert _require_trusted_user(" alice ") == "alice"
-
-    def test_rejects_missing_user_under_optout(self, monkeypatch):
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
-        assert _raises_status(monkeypatch, None) == 401
-
-    def test_requires_internal_token_when_configured(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _raises_status(monkeypatch, "alice", None) == 401
-
-    def test_accepts_matching_internal_token(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _require_trusted_user(" alice ", "secret-token") == "alice"
-
-    def test_rejects_missing_user_with_token(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _raises_status(monkeypatch, None, "secret-token") == 401
 
 
 class TestGenerateRequest:

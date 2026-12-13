@@ -46,7 +46,8 @@ KUBERNETES_SEQUENCES = {
 
 
 class Peers:
-    def __init__(self):
+    def __init__(self, *, encode_edition=True):
+        self.encode_edition = encode_edition
         self.requests = []
         self.routing_sessions = []
         self.calls = []
@@ -360,6 +361,11 @@ class Peers:
                     pass
 
             def model_response(self, body):
+                # Another conversation may reach the peer between two turns.
+                round_number = sum(
+                    request.get("user") == body.get("user")
+                    for request in peers.requests
+                )
                 if self.gateway:
                     self.event(
                         {
@@ -822,8 +828,10 @@ class Peers:
                             scenario == "RENDERER_FALLBACK"
                             and name == "briefing_renderer_tool"
                         ):
+                            # Both executors must reject the same incomplete object.
+                            # Only native preparation decodes JSON inside edition.
                             arguments = json.dumps(
-                                {"edition": '{"private":"PRIVATE_INVALID_EDITION"}'}
+                                {"edition": {"private": "PRIVATE_INVALID_EDITION"}}
                             )
                         if name == "briefing_renderer_tool" and scenario in (
                             "RENDERER_SUCCESS",
@@ -854,6 +862,7 @@ class Peers:
                                 {
                                     "edition": json.dumps(edition)
                                     if scenario == "RENDERER_ENCODED"
+                                    and peers.encode_edition
                                     else edition
                                 }
                             )
@@ -880,7 +889,7 @@ class Peers:
                             if scenario == "CONTRACT_DUPLICATE"
                             else "reused"
                             if scenario == "CONTRACT_REUSED"
-                            else f"call_{len(peers.requests)}_{index}",
+                            else f"call_{round_number}_{index}",
                             "name": name,
                             "arguments": "",
                             "status": "in_progress",
@@ -1277,11 +1286,13 @@ def write_report(report, captured_requests, status):
                 and item.get("call_id") in clock_calls
             ):
                 value = item.get("output", "")
-                if re.fullmatch(
-                    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d",
+                # A repair instruction may follow the instant in the same
+                # receipt. Keep that instruction in the comparison verbatim.
+                item["output"] = re.sub(
+                    r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d(?=\n\n|\Z)",
+                    "<clock-instant>",
                     value,
-                ):
-                    item["output"] = "<clock-instant>"
+                )
     Path(report).write_text(
         json.dumps({"version": 1, "status": status, "requests": requests}, indent=2)
         + "\n"
@@ -1301,7 +1312,7 @@ def check(
     docker = shutil.which("docker")
     if (image or redis_image) and not docker:
         raise RuntimeError("Docker is required for image contract checks")
-    peers = Peers()
+    peers = Peers(encode_edition=preparation == "rust")
     peer_server = ThreadingHTTPServer(("127.0.0.1", 0), peers.handler())
     peer_server.daemon_threads = True
     threading.Thread(target=peer_server.serve_forever, daemon=True).start()
@@ -2243,17 +2254,18 @@ def check(
                     "briefing_renderer_tool"
                 ]
                 assert "UNFINISHED_FIXTURE" not in json.dumps(correction) + repaired
-                if preparation == "rust":
-                    before = len(peers.requests)
-                    encoded = chat(
-                        "Run my daily briefing. RENDERER_ENCODED", "renderer-encoded"
-                    )
-                    assert '"finish_reason":"stop"' in encoded, encoded
-                    assert "```html" in encoded and "<!doctype html>" in encoded.lower()
-                    assert encoded.count("Function Start: briefing_renderer_tool") == 1
-                    assert "Function Complete: briefing_renderer_tool" in encoded
-                    assert "Sourced briefing from retained evidence" not in encoded
-                    assert len(peers.requests) == before + 1
+                # Compare native decoding with the same edition supplied as
+                # an object to the Python control. Neither needs a repair turn.
+                before = len(peers.requests)
+                encoded = chat(
+                    "Run my daily briefing. RENDERER_ENCODED", "renderer-encoded"
+                )
+                assert '"finish_reason":"stop"' in encoded, encoded
+                assert "```html" in encoded and "<!doctype html>" in encoded.lower()
+                assert encoded.count("Function Start: briefing_renderer_tool") == 1
+                assert "Function Complete: briefing_renderer_tool" in encoded
+                assert "Sourced briefing from retained evidence" not in encoded
+                assert len(peers.requests) == before + 1
                 before = len(peers.requests)
                 fallback = chat(
                     "Run my daily briefing. RENDERER_FALLBACK", "renderer-fallback"

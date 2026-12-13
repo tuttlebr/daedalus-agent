@@ -1,4 +1,4 @@
-"""Schema-level tests for the /v1/documents/* FastAPI routes."""
+"""Route and request contracts for the /v1/documents/* FastAPI routes."""
 
 import asyncio
 import json
@@ -22,7 +22,6 @@ from document_ingest_api import (  # noqa: E402
     _default_config,
     _markdown_filename,
     _redis_url,
-    _require_trusted_user,
     _resolve_request,
 )
 from pydantic import ValidationError  # noqa: E402
@@ -33,17 +32,6 @@ class _FakeHTTPException(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
-
-
-def _raises_status(monkeypatch, *args):
-    """Call _require_trusted_user with fastapi.HTTPException swapped for a real
-    exception class (it is a MagicMock under conftest), returning the status.
-    The auth helpers now live in nat_helpers.internal_auth (F-019), so patch
-    HTTPException there."""
-    monkeypatch.setattr(internal_auth, "HTTPException", _FakeHTTPException)
-    with pytest.raises(_FakeHTTPException) as exc_info:
-        _require_trusted_user(*args)
-    return exc_info.value.status_code
 
 
 class _RecordingRouter:
@@ -198,37 +186,6 @@ class TestRouter:
             terminal,
         ]
 
-
-class TestInternalAuth:
-    def test_fails_closed_when_token_unconfigured(self, monkeypatch):
-        # F-003 regression: no internal token + no explicit opt-out must REFUSE
-        # (503), never fall through to trusting the caller-supplied x-user-id.
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.delenv("ALLOW_INSECURE_INTERNAL", raising=False)
-        assert _raises_status(monkeypatch, "alice", None) == 503
-
-    def test_insecure_optout_allows_when_unconfigured(self, monkeypatch):
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
-        assert _require_trusted_user(" alice ") == "alice"
-
-    def test_rejects_missing_user_under_optout(self, monkeypatch):
-        monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
-        monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
-        assert _raises_status(monkeypatch, None) == 401
-
-    def test_requires_internal_token_when_configured(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _raises_status(monkeypatch, "alice", None) == 401
-
-    def test_accepts_matching_internal_token(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _require_trusted_user(" alice ", "secret-token") == "alice"
-
-    def test_rejects_missing_user_with_token(self, monkeypatch):
-        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "secret-token")
-        assert _raises_status(monkeypatch, None, "secret-token") == 401
-
     def test_sse_serializes_structured_progress_events(self):
         chunk = document_ingest_api._sse(
             "progress",
@@ -251,6 +208,16 @@ class TestInternalAuth:
 
 
 class TestIngestRequest:
+    def test_invalid_token_cannot_select_a_private_collection(self, monkeypatch):
+        monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "token")
+        monkeypatch.setattr(internal_auth, "HTTPException", _FakeHTTPException)
+        req = IngestRequest(
+            documentRef=DocumentRef(documentId="doc-a", sessionId="sess-1")
+        )
+        with pytest.raises(_FakeHTTPException) as raised:
+            _resolve_request(req, "alice", "wrong")
+        assert raised.value.status_code == 401
+
     def test_accepts_multi_document_refs(self):
         req = IngestRequest(
             documentRefs=[
@@ -274,8 +241,6 @@ class TestIngestRequest:
         assert req.username == "alice"
 
     def test_resolve_request_rejects_collection_scope_mismatch(self, monkeypatch):
-        # Auth is covered separately (TestInternalAuth); opt out here so the test
-        # reaches the collection-scope validation it actually exercises.
         monkeypatch.delenv("DAEDALUS_INTERNAL_API_TOKEN", raising=False)
         monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
         monkeypatch.setattr(document_ingest_api, "HTTPException", _FakeHTTPException)

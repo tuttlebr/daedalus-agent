@@ -55,6 +55,19 @@ def test_execution_route_fails_closed_when_internal_auth_is_unconfigured(monkeyp
     assert json.loads(messages[1]["body"])["detail"].startswith("Internal API")
 
 
+@pytest.mark.parametrize(
+    "token", ["", "trusted-secret"], ids=["local-opt-out", "configured"]
+)
+def test_even_a_trusted_frontend_must_supply_a_user(monkeypatch, token):
+    monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", token)
+    monkeypatch.setenv("ALLOW_INSECURE_INTERNAL", "1")
+    headers = [(b"x-daedalus-internal-token", token.encode())] if token else []
+    app_calls, messages = _run_request("/v1/documents/ingest", headers)
+    assert app_calls == []
+    assert messages[0]["status"] == 401
+    assert json.loads(messages[1]["body"])["detail"] == "Authenticated user is required"
+
+
 def test_execution_route_requires_matching_token_and_user(monkeypatch):
     monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "trusted-secret")
     monkeypatch.delenv("ALLOW_INSECURE_INTERNAL", raising=False)

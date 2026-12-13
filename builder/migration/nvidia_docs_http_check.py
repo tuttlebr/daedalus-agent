@@ -13,7 +13,13 @@ from pathlib import Path
 from document_tool_receipts_check import normalized as chat_result
 from image_check import environment, require, run
 from leaf_check import LeafPeers, measure
-from nvidia_docs_check import DocsPeer, normalized, scenarios, secure_peer
+from nvidia_docs_check import (
+    DocsPeer,
+    native_expected,
+    normalized,
+    scenarios,
+    secure_peer,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -151,7 +157,7 @@ def main(args):
                     observed.append(item)
                     if baseline is not None:
                         require(
-                            item == baseline[index],
+                            item == native_expected(baseline[index]),
                             f"Docs HTTP mismatch: {label}/{case['name']}\n{item}\n{baseline[index]}",
                         )
                     require(

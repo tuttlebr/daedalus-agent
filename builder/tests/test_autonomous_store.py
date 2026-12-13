@@ -248,6 +248,97 @@ def test_worker_saves_report_failure_and_never_replays_action(
     assert store.claim(user, item["id"]) is None
 
 
+@pytest.mark.parametrize(
+    ("attempted", "status"), [(False, "failed"), (True, "uncertain")]
+)
+def test_rejected_commit_closes_only_this_attempt_without_replay(
+    store_user, attempted, status
+):
+    store, user = store_user
+    item = seed(store, user)
+    calls = []
+
+    class Backend:
+        def call(self, *_args, **_kwargs):
+            calls.append(True)
+            report = completed().model_dump()
+            report["outcome"]["mutationAttempted"] = attempted
+            report["games"] = [
+                {
+                    "sourceKey": "private",
+                    "opponent": "Fixture",
+                    "sport": "football",
+                    "sourceUrl": "https://example.org/game",
+                    "status": "scheduled",
+                    "start": "2099-11-09T12:00:00-05:00",
+                }
+            ]
+            return json.dumps(report)
+
+    result = run_once(store=store, user_id=user, task_id=item["id"], backend=Backend())
+    state = store.get_state(user)
+    assert calls == [True]
+    assert list(state["actions"]) == [item["id"]]
+    assert "private" not in json.dumps(state)
+    assert (
+        state["actions"][item["id"]]["status"] == state["runs"][0]["status"] == status
+    )
+    assert state["runs"][0]["completedAt"]
+    assert result["outcome"] == state["runs"][0]["outcome"]
+    assert result["outcome"]["mutationAttempted"] is attempted
+    assert store.claim(user, item["id"]) is None
+
+
+def test_queue_shrink_during_discovery_preserves_pending_calendar_work(store_user):
+    store, user = store_user
+    discovery = seed(store, user, "calendar_discovery")
+    event = {
+        "sourceKey": "existing",
+        "sourceUrl": "https://example.org/event",
+        "title": "Meeting",
+        "applicability": "Local",
+        "allDay": True,
+        "start": "2099-11-09",
+        "end": "2099-11-10",
+    }
+    timestamp = now_ms()
+    queued = [
+        action(
+            "calendar_event",
+            str(i),
+            timestamp,
+            due_at=timestamp + 60000,
+            payload={**event, "sourceKey": str(i)},
+        )
+        for i in range(7)
+    ]
+    pending = {item["id"]: item for item in queued}
+    store.update(user, lambda state, _config: state["actions"].update(pending))
+
+    class Backend:
+        def call(self, *_args, **_kwargs):
+            # Only six event slots remain. The new revision would supersede
+            # the first pending action before the scheduler checks capacity.
+            store.redis.set(
+                key(user, "config"),
+                CharterConfig(maxPendingActions=10).model_dump_json(),
+            )
+            report = completed().model_dump()
+            report["calendarEvents"] = [{**event, "sourceKey": "0", "title": "Moved"}]
+            report["notes"] = "Uncommitted revision"
+            return json.dumps(report)
+
+    result = run_once(
+        store=store, user_id=user, task_id=discovery["id"], backend=Backend()
+    )
+    state = store.get_state(user)
+    assert result["outcome"]["status"] == "failed"
+    assert state["runs"][0]["status"] == "failed"
+    assert state["actions"].pop(discovery["id"])["status"] == "failed"
+    assert state["actions"] == pending
+    assert not state["notes"]
+
+
 def test_invalid_output_never_leaks_model_text_or_publishes_success(store_user):
     store, user = store_user
     item = seed(store, user)

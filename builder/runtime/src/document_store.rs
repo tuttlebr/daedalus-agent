@@ -114,12 +114,11 @@ pub(super) fn integer(text: &str) -> Option<String> {
 /// Unicode digits) is accepted everywhere, and values under an hour are
 /// raised to one hour as the ledger does.
 pub(super) fn idempotency_ttl_seconds(config: &Config) -> anyhow::Result<u64> {
-    let configured = integer(&variable(
-        config,
-        "AUTONOMY_IDEMPOTENCY_TTL_SECONDS",
-        "604800",
-    ))
-    .ok_or_else(|| anyhow!("Invalid AUTONOMY_IDEMPOTENCY_TTL_SECONDS"))?;
+    // An explicitly empty setting is invalid, just like int(os.getenv(...))
+    // in the Python ledger. Only a missing setting gets the default.
+    let value = config.variable("AUTONOMY_IDEMPOTENCY_TTL_SECONDS", "604800");
+    let configured =
+        integer(trim(&value)).ok_or_else(|| anyhow!("Invalid AUTONOMY_IDEMPOTENCY_TTL_SECONDS"))?;
     Ok(if configured.starts_with('-') {
         3600
     } else {
@@ -589,6 +588,18 @@ mod tests {
             python_tools: false,
         }
     }
+    #[test]
+    fn receipt_ttl_defaults_only_when_absent() {
+        assert_eq!(
+            idempotency_ttl_seconds(&config(&json!({}))).unwrap(),
+            604800
+        );
+        for invalid in ["", "  ", "1.0"] {
+            let cfg = config(&json!({"AUTONOMY_IDEMPOTENCY_TTL_SECONDS": invalid}));
+            assert!(idempotency_ttl_seconds(&cfg).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn legacy_padding_cannot_bypass_document_size_cap() {
         for raw in [b"ABC".as_slice(), b"ABCDEF".as_slice()] {

@@ -15,6 +15,7 @@ from .charter import (
     CalendarEvent,
     CharterConfig,
     CharterOutput,
+    ObservationError,
     in_window,
     instant,
     revision,
@@ -311,12 +312,11 @@ def accept_observations(
     timestamp: int,
 ) -> None:
     """Validate ownership, then commit observations and their durable intents."""
-    if output.calendarEvents and task["kind"] != "calendar_discovery":
-        raise ValueError("Only calendar discovery may schedule calendar events")
+    output.check_task(task["kind"])
+    # finish() reconciles a moved start against the existing game. Only
+    # discovery may create a new activation here.
     if output.games and task["kind"] != "sports_discovery":
-        raise ValueError("Only sports discovery may schedule game lighting")
-    if output.proposals and task["kind"] != "evolution":
-        raise ValueError("Only evolution may publish responsibility proposals")
+        raise ObservationError("Only sports discovery may schedule game lighting")
     pending = sum(
         item["kind"] in EVENT_KINDS and item["status"] in {"pending", "running"}
         for item in state["actions"].values()
@@ -406,12 +406,12 @@ def accept_observations(
         if prior and prior["status"] == "pending":
             pending -= 1
         candidates.append(item)
-    if pending + sum(
+    if (output.games or output.calendarEvents) and pending + sum(
         item["status"] == "pending" for item in candidates
     ) > config.maxPendingActions - len(PERIODIC) - len(
         config.responsibilities.lighting.rules
     ) - len(config.responsibilities.automations.rules):
-        raise ValueError(
+        raise ObservationError(
             "Pending action capacity exceeded; observations were not committed"
         )
     for item in candidates:
@@ -441,29 +441,19 @@ def finish(
     if task["kind"] == "game_lighting" and output.games:
         # A last-minute official schedule check may move this same game. Never
         # admit unrelated games or turn an attempted activation into a retry.
-        if (
-            len(output.games) != 1
-            or output.outcome.status != "deferred"
-            or output.outcome.mutationAttempted
-        ):
-            raise ValueError(
-                "A game schedule correction requires one unattempted deferred activation"
-            )
+        output.check_task(task["kind"])
         game = output.games[0]
         if (game.sourceKey, game.sport) != (
             task["payload"]["sourceKey"],
             task["payload"]["sport"],
         ):
-            raise ValueError("An activation may only reconcile its own game")
+            raise ObservationError("An activation may only reconcile its own game")
         rescheduled_game = game
         output = output.model_copy(update={"games": []})
     if output.outcome.status == "deferred" and output.outcome.mutationAttempted:
-        raise ValueError("Attempted mutations cannot be deferred for automatic retry")
-    if task["kind"] == "calendar_event" and output.outcome.status == "completed":
-        if not output.outcome.externalId or not output.outcome.observedState:
-            raise ValueError(
-                "Calendar completion requires the verified remote ID and state"
-            )
+        raise ObservationError(
+            "Attempted mutations cannot be deferred for automatic retry"
+        )
     accept_observations(state, task, output, config, timestamp)
     task["outcome"] = output.outcome.model_dump()
     task["status"] = output.outcome.status

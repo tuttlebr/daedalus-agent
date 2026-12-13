@@ -383,12 +383,45 @@ class Proposal(Contract):
         return value
 
 
+class ObservationError(ValueError):
+    """A task cannot commit this result. Messages must omit model and service data."""
+
+
 class CharterOutput(Contract):
     outcome: ActionOutcome
     calendarEvents: list[CalendarEvent] = Field(default_factory=list, max_length=50)
     games: list[Game] = Field(default_factory=list, max_length=100)
     proposals: list[Proposal] = Field(default_factory=list, max_length=5)
     notes: str = Field(default="", max_length=4000)
+
+    def check_task(self, kind: str) -> None:
+        """Check what the publisher and scheduler can verify without stored state."""
+        if self.calendarEvents and kind != "calendar_discovery":
+            raise ObservationError(
+                "Only calendar discovery may schedule calendar events"
+            )
+        if self.proposals and kind != "evolution":
+            raise ObservationError(
+                "Only evolution may publish responsibility proposals"
+            )
+        if self.games and kind != "sports_discovery":
+            if kind != "game_lighting":
+                raise ObservationError(
+                    "Only sports discovery may schedule game lighting"
+                )
+            if (
+                len(self.games) != 1
+                or self.outcome.status != "deferred"
+                or self.outcome.mutationAttempted
+            ):
+                raise ObservationError(
+                    "A game schedule correction requires one unattempted deferred activation"
+                )
+        if kind == "calendar_event" and self.outcome.status == "completed":
+            if not self.outcome.externalId or not self.outcome.observedState:
+                raise ObservationError(
+                    "Calendar completion requires the verified externalId and observedState"
+                )
 
     @model_validator(mode="after")
     def unique_observations(self) -> CharterOutput:

@@ -22,7 +22,7 @@ from autonomous_agent.prompt import (
     output_schema,
     parse_structured_output,
 )
-from autonomous_agent.scheduling import action, empty_state
+from autonomous_agent.scheduling import action, empty_state, finish
 from image_check import environment, require
 from leaf_check import measure
 from runtime_http_check import Peers
@@ -451,7 +451,16 @@ def main(image, redis_image, preparation):
                 result["done"] and not result["errors"],
                 f"Charter request failed: {result}",
             )
-            parse_structured_output(result["answer"])
+            # An HTTP success is useful only if the worker can commit it.
+            state = empty_state()
+            state["actions"][task["id"]] = task
+            finish(
+                state,
+                task["id"],
+                parse_structured_output(result["answer"]),
+                config,
+                timestamp,
+            )
             return json.loads(result["answer"])
 
         if preparation == "rust":
@@ -609,6 +618,45 @@ def main(image, redis_image, preparation):
             [sentences, still_too_many],
             expected_report_failure=False,
         )
+        result = execute(
+            "sports_discovery",
+            [call("current_datetime_tool"), sentences, sentences],
+        )
+        require(
+            result["games"] == [game]
+            and result["outcome"]["evidence"]
+            == valid["arguments"]["outcome"]["evidence"]
+            and result["outcome"]["summary"]
+            == "The schedule check found 1 game (1 scheduled)."
+            and len(peers.requests) == 3,
+            "Exhausted prose repair lost a verified discovery or retried research",
+        )
+        duplicate = copy.deepcopy(sentences)
+        duplicate["arguments"]["games"].append(game)
+        execute(
+            "sports_discovery", [duplicate, duplicate], expected_report_failure=False
+        )
+        # A valid observation in the wrong task would otherwise be rejected
+        # only by the scheduler, after the model lost the chance to repair it.
+        calendar = completion()
+        calendar["arguments"]["calendarEvents"] = [
+            {
+                "sourceKey": "fixture-event",
+                "sourceUrl": "https://example.org/event",
+                "title": "Fixture",
+                "applicability": "Synthetic",
+                "allDay": True,
+                "start": "2099-11-09",
+                "end": "2099-11-10",
+            }
+        ]
+        result = execute("calendar_discovery", [valid, calendar])
+        require(
+            result.get("calendarEvents") == calendar["arguments"]["calendarEvents"]
+            and "Only sports discovery" in json.dumps(peers.outputs)
+            and len(peers.requests) == 2,
+            "Cross-task observations escaped publication checks",
+        )
 
         # At the tool budget, keep only the publisher available. The first
         # rejection exposes both fields. Fixing just the summary leaves a
@@ -621,11 +669,12 @@ def main(image, redis_image, preparation):
         ]
         result = execute(
             "calendar_discovery",
-            [*reads, invalid_summary, missing_evidence, valid],
+            [*reads, invalid_summary, missing_evidence, calendar],
             budget=5,
         )
         require(
-            result["outcome"]["status"] == "completed" and result["games"] == [game],
+            result["outcome"]["status"] == "completed"
+            and result["calendarEvents"] == calendar["arguments"]["calendarEvents"],
             "Corrected report lost its findings",
         )
         require(

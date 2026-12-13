@@ -19,6 +19,7 @@ from .charter import (
     ActionOutcome,
     CharterConfig,
     CharterOutput,
+    ObservationError,
     task_enabled,
     task_settings,
 )
@@ -161,7 +162,26 @@ def run_once(
     finally:
         stopped.set()
         thread.join(timeout=2)
-    store.finish(user_id, task_id, run["id"], output)
+    try:
+        store.finish(user_id, task_id, run["id"], output)
+    except ObservationError as exc:
+        # The rejected transaction may have staged changes. Start from the
+        # watched state again and close only this attempt, without redispatch.
+        attempted = output.outcome.mutationAttempted
+        uncertain = attempted or output.outcome.status == "uncertain"
+        log(f"observations rejected: kind={task['kind']} reason={exc}")
+        output = CharterOutput(
+            outcome=ActionOutcome(
+                status="uncertain" if uncertain else "failed",
+                mutationAttempted=attempted,
+                summary=(
+                    "The run could not save its findings. Check the affected service for changes before running it again."
+                    if uncertain
+                    else "The run could not save its findings. No new actions were scheduled."
+                ),
+            )
+        )
+        store.finish(user_id, task_id, run["id"], output)
     return output.model_dump()
 
 

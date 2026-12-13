@@ -14,7 +14,7 @@ from pathlib import Path
 
 from authorization_check import second_runtime
 from image_check import environment, require, run
-from leaf_check import LeafPeers, measure, verify
+from leaf_check import LeafPeers, automation_request, measure, verify
 from runtime_http_check import free_port
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -216,6 +216,11 @@ def exercise(
                     "x-daedalus-execution-scope": scope,
                     "x-daedalus-execution-id": execution,
                 },
+                request_fields=(
+                    automation_request(name)
+                    if scope == "autonomy" and not legacy
+                    else None
+                ),
                 request_id=request
                 or f"memory-http-{len(records)}-{uuid.uuid4().hex[:8]}",
                 message="hello",
@@ -407,13 +412,13 @@ def exercise(
             "Successor reservation replayed",
         )
 
-        # A confirmed upstream write whose receipt cannot be saved stays
-        # ambiguous. Restoring Redis must not cause a second side effect.
+        # Current executors acknowledge the confirmed write even if the receipt
+        # fails. A later attempt sees the unfinished reservation on every image.
         before = len(peers.memory_calls)
         peers.before_reply = lambda: env["redis"].execute_command(
             "ACL", "SETUSER", "backend", "-set"
         )
-        failed = call(
+        confirmed = call(
             "add_memory",
             {"memory": memory},
             execution="completion-failure",
@@ -421,7 +426,10 @@ def exercise(
         )
         peers.before_reply = None
         env["redis"].execute_command("ACL", "SETUSER", "backend", "+set")
-        require(failed.startswith("Tool failed ("), "Receipt failure reported success")
+        require(
+            confirmed.startswith("Tool failed (") if legacy else confirmed == ADDED,
+            "Unexpected outcome after a confirmed write lost its receipt",
+        )
         require(
             call("add_memory", {"memory": memory}, execution="completion-failure")
             == AMBIGUOUS
@@ -486,6 +494,7 @@ def exercise(
                         "x-daedalus-execution-scope": "autonomy",
                         "x-daedalus-execution-id": request_id,
                     },
+                    request_fields=None if legacy else automation_request(name),
                     request_id=request_id,
                     message="hello",
                 )

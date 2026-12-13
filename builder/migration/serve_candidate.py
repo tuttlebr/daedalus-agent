@@ -344,6 +344,7 @@ def main():
         args.image,
         args.redis_image,
         memory=True,
+        profiles=True,
         port=args.port,
         token="e2e-internal-token",
         peers=peers,

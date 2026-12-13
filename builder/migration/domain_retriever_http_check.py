@@ -15,12 +15,32 @@ from collections_check import milvus_fixture
 from document_tool_ingestion_check import tool_milvus_calls
 from document_tool_receipts_check import normalized
 from document_tools_http_check import cancel_search
-from domain_retriever_check import scenarios
+from domain_retriever_check import VECTOR_FALLBACK, scenarios
 from embeddings_check import Peers
 from image_check import environment, require, run
 from leaf_check import LeafPeers, measure
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def native_expected(retained):
+    """Only the result changes when native retrieval beats the reranking deadline."""
+    if retained["name"] != "timeout-reranking":
+        return retained
+    expected = copy.deepcopy(retained)
+    (result,) = expected["results"]
+    (end,) = result["ends"]
+    ((output,),) = result["model_outputs"]
+    message = (
+        "Tool failed (TimeoutError). Check its arguments and service availability."
+    )
+    require(
+        end["payload"] == message
+        and json.loads(output["output"]) == {"status": "error", "content": message},
+        "Retained reranking timeout changed",
+    )
+    end["payload"] = output["output"] = VECTOR_FALLBACK
+    return expected
 
 
 def configuration_checks(image):
@@ -237,7 +257,7 @@ def main(args):
                         observed.append(item)
                         if baseline is not None:
                             require(
-                                item == baseline[index],
+                                item == native_expected(baseline[index]),
                                 f"Domain API mismatch: {label}/{case['name']}\n{item}\n{baseline[index]}",
                             )
                         print(f"Domain HTTP: {label}/{case['name']}", flush=True)

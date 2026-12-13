@@ -14,7 +14,7 @@ from pathlib import Path
 from document_tool_receipts_check import normalized as chat_result
 from image_check import environment, require, run
 from leaf_check import LeafPeers, measure
-from llm_sandbox_check import SandboxPeer, scenarios
+from llm_sandbox_check import SandboxPeer, native_expected, scenarios
 from nvidia_docs_check import secure_peer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,14 +151,15 @@ def main(args):
                         "disconnected": peer.disconnected,
                     }
                     if baseline is not None:
-                        if item != baseline[index]:
+                        expected = native_expected(baseline[index])
+                        if item != expected:
                             args.report.parent.mkdir(parents=True, exist_ok=True)
                             args.report.with_suffix(".failed.json").write_text(
                                 json.dumps(
                                     {
                                         "profile": label,
                                         "actual": item,
-                                        "expected": baseline[index],
+                                        "expected": expected,
                                     },
                                     indent=2,
                                 )

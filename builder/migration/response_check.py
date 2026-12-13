@@ -40,7 +40,12 @@ def send_item(handler, item, index, *, pause=None):
         {
             "type": "response.output_item.added",
             "output_index": index,
-            "item": {**item, "status": "in_progress"},
+            # The initial message is empty. Its text arrives through deltas.
+            "item": {
+                **item,
+                "status": "in_progress",
+                **({"content": []} if item["type"] == "message" else {}),
+            },
         }
     )
     if item["type"] == "message":

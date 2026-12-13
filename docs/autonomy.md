@@ -17,8 +17,10 @@ the first recommended step when available. Stored records remain unchanged.
 
 Refresh, checks, pause/resume, cancellation, import and feedback actions show
 progress and completion or failure. A queued check stays distinct from running
-work and verified completion. The dashboard polls while visible, retains the last
-successful view on errors, and rejects refresh results that predate a mutation.
+work and verified completion. When you return to Autonomy, the dashboard reads
+the current settings and work. While visible, it refreshes on status updates and
+polls every 15 seconds in case the connection drops. A failed refresh keeps the
+last successful view. Reads started before a settings change cannot undo it.
 
 Open **Add automation**, then use **Describe an automation** to write a request in plain language. **Preview
 automation** translates it into supported settings without running tools or
@@ -112,7 +114,23 @@ verification evidence and observed-state errors identify their individual fields
 Summary feedback names each violated limit. If a correction fixes the line breaks
 and still exceeds three sentences, the remaining correction can address sentence count.
 
-When report validation exhausts its allowance, the backend sends an error event
+The validator also checks which observations belong to the task. For example,
+calendar discovery can correct a report containing games before publication.
+The scheduler checks the current game identity and available space when it saves
+the result. If it rejects the observations, the worker discards the entire batch
+and closes that attempt under the same lease. It never repeats the action to
+repair a report.
+
+If every correction fails, a completed, read-only calendar or sports discovery
+can still keep its findings. The only remaining error must be the summary's
+line, word or sentence limit. The worker's validator counts the observations,
+substitutes a short note and rechecks the whole result. The runtime checks the
+submission schema again. Counts describe what the check found. A calendar
+write or a lighting change needs its own verification. Empty batches, missing
+evidence, skipped work, recommendations and attempted changes rule out this
+recovery.
+
+For other exhausted reports, the backend sends an error event
 with code `invalid_autonomy_report` and a boolean `mutation_attempted`. The
 worker saves a failed outcome if the runtime recorded no attempted mutation.
 After an attempted mutation it saves an uncertain outcome and asks the owner to
@@ -178,9 +196,11 @@ Reopening the same result returns the same chat. While a retry is running, the
 button still opens the completed attempt shown in the dashboard. A result whose
 run record has expired has no discussion button.
 
-Follow-up questions use the saved snapshot. The stream worker sends
-`tool_choice: "none"` on every turn of that discussion. To request a fresh
-calendar check or device action, use the automation’s existing controls.
+The chat shows when the check finished in Eastern time. **Copy result** copies
+the original note. Older discussions still show their plain note. Follow-up
+questions use the saved snapshot. The stream worker sends `tool_choice: "none"`
+on every turn. **Open Autonomy** returns to the controls for that area without
+starting a check. For older notes without an area, it opens the last area viewed.
 
 ## Configuration and identity
 
@@ -337,8 +357,10 @@ path. It verifies per-user Google grants, read/write task separation, partial
 lighting, bounded calls, and upgrade/duplicate-mutation rejection. Completion
 checks use the actual worker schema and Pydantic validators, including safe
 correction of invalid fields, timestamps, source URLs, duplicate identities,
-missing evidence, event ordering and oversized observed state. Correction reuses
-completed research within the same run. The Docker / Compose Smoke CI job runs
+missing evidence, event ordering and oversized observed state. Successful
+reports also pass through the scheduler. The check covers task ownership and
+recovery of a completed discovery after repeated formatting errors. Correction
+reuses completed research within the same run. The Docker / Compose Smoke CI job runs
 this check on the built backend with both preparation modes before release. It
 holds an interactive chat open across a failed automation and verifies the chat
 still delivers its answer.

@@ -238,6 +238,10 @@ class DocsPeer:
                     peer.reset(body)
                     return self.reply({"ok": True})
                 self.record(body)
+                # A redirect loop raced the SDK request timeout. End the
+                # redirect after one hop so each client's policy is visible.
+                if self.path == "/redirected":
+                    return self.reply({}, 503)
                 method = body["method"]
                 settings = copy.deepcopy(peer.settings)
                 if settings.get("hold_method") == method:
@@ -405,6 +409,28 @@ def normalized(observation):
     return result
 
 
+def native_expected(retained):
+    """Native MCP requests must stop at a redirect, including tools/call."""
+    if retained["name"] not in {"initialize-307", "tools/list-307", "tools/call-307"}:
+        return retained
+    # The retained SDK follows the redirect once. Verify the replay before
+    # comparing the native refusal, including the original request.
+    method = retained["name"].removesuffix("-307")
+    calls = retained["calls"]
+    original = next(
+        call for call in calls if (call["body"] or {}).get("method") == method
+    )
+    redirected = [call for call in calls if call["path"] == "/redirected"]
+    require(
+        redirected == [{**original, "path": "/redirected"}],
+        f"Retained MCP redirect behavior changed for {method}",
+    )
+    return {
+        **retained,
+        "calls": [call for call in calls if call["path"] != "/redirected"],
+    }
+
+
 def main(args):
     peer = DocsPeer()
     server = ThreadingHTTPServer(("127.0.0.1", 0), peer.handler())
@@ -535,7 +561,7 @@ def main(args):
                 )
                 for python, rust in zip(expected, actual, strict=True):
                     require(
-                        normalized(python) == normalized(rust),
+                        native_expected(normalized(python)) == normalized(rust),
                         f"NVIDIA docs mismatch: {python['name']}\n{python}\n{rust}",
                     )
                 report["status"] = "passed-nvidia-docs-services"

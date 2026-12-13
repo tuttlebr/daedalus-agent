@@ -500,17 +500,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return {"status": "authorization_received"}
 
     @app.post("/runtime/v1/autonomy/validate")
-    async def validate_autonomy(body: dict):
+    async def validate_autonomy(body: dict, task_kind: str | None = None):
         # Internal authentication middleware protects this endpoint. Use the
         # worker's authoritative model before Rust publishes a terminal result.
-        from autonomous_agent.charter import CharterOutput
-        from autonomous_agent.prompt import validation_problem
+        from autonomous_agent.charter import CharterOutput, ObservationError
+        from autonomous_agent.prompt import discovery_summary, validation_problem
 
         authenticated_user_id_from_context()
         try:
-            CharterOutput.model_validate(body)
+            output = CharterOutput.model_validate(body)
+            if task_kind is not None:
+                output.check_task(task_kind)
         except ValidationError as exc:
-            return {"problem": validation_problem(exc)}
+            result = {"problem": validation_problem(exc)}
+            if note := discovery_summary(body, task_kind, exc):
+                result["fallback_summary"] = note
+            return result
+        except ObservationError as exc:
+            return {"problem": str(exc)}
         return {"problem": ""}
 
     @app.post("/runtime/prepare")

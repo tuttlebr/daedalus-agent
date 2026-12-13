@@ -8,6 +8,16 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Surrogates = BTreeMap<char, u32>;
 pub type Decoder = fn(&[u8]) -> Option<(Value, Surrogates)>;
 
+#[derive(Debug)]
+pub struct InvalidToolText;
+
+impl std::fmt::Display for InvalidToolText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Tool result cannot be UTF-8 encoded")
+    }
+}
+impl std::error::Error for InvalidToolText {}
+
 /// A Python tool result may contain code units that can be stored in ASCII JSON
 /// but cannot cross a UTF-8 stream. Keep that distinction until after receipt
 /// completion; an encoding failure must not leave an accepted write pending.
@@ -28,7 +38,7 @@ impl Text {
 
     pub fn into_utf8(self) -> anyhow::Result<String> {
         if !self.surrogates.is_empty() {
-            anyhow::bail!("Document result cannot be UTF-8 encoded");
+            anyhow::bail!(InvalidToolText);
         }
         Ok(self.value)
     }
@@ -378,6 +388,8 @@ mod tests {
             "🌲\u{f0000}\\ud800"
         );
         assert!(markers.keys().all(|c| *c != '\u{f0000}'));
+        let invalid = Text::new(text.to_owned(), markers).into_utf8().unwrap_err();
+        assert_eq!(crate::logging::failure(&invalid).kind, "decode");
         assert!(decode(br#"{"bad":"\ud800",}"#).is_none());
     }
 

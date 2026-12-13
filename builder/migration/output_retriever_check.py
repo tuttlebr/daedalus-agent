@@ -296,22 +296,35 @@ if __name__ == "__main__":
     )
     for old, current in zip(baseline["results"], expected["results"], strict=True):
         require(
-            old["payload"] == current["payload"], "Baseline retrieval payload changed"
-        )
-        require(
             old["model_output"] == old["payload"], "Unexpected retained model envelope"
         )
         payload = json.loads(old["payload"])
+        expected_payload = old["payload"]
+        if (
+            isinstance(payload, dict)
+            and payload.get("error") == "tool_output_not_found"
+        ):
+            # A missing reference no longer authorizes replay of the source tool.
+            previous = "Repeat the source tool call if the data is still needed."
+            require(
+                payload["message"].endswith(previous), "Unexpected SDK recovery hint"
+            )
+            expected_payload = expected_payload.replace(
+                previous,
+                "Report the missing evidence. A new execution requires a separate decision.",
+                1,
+            )
+        require(
+            current["payload"] == expected_payload, "Baseline retrieval payload changed"
+        )
         failed = (isinstance(payload, dict) and bool(payload.get("error"))) or (
             isinstance(payload, list) and payload[0].get("type") == "int_parsing_size"
         )
-        # The current agent's error wrapper predates this port. Preserve it
-        # against the current Python executor while still checking every raw
-        # payload byte against the immutable pre-migration image.
+        # The current agent wraps failures for the model, preserving the tool result.
         if failed:
             require(
                 json.loads(current["model_output"])
-                == {"status": "error", "content": old["payload"]},
+                == {"status": "error", "content": expected_payload},
                 "Current model error envelope changed",
             )
         else:

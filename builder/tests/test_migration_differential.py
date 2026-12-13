@@ -105,6 +105,73 @@ def test_conversation_comparison_ignores_only_parallel_output_order(differential
     assert report == original
 
 
+def test_clock_capture_preserves_repair_instructions_and_unrelated_outputs(
+    differential, tmp_path
+):
+    write_report = importlib.import_module("runtime_http_check").write_report
+    timestamp = "2026-11-01T12:34:56.900000-05:00"
+    guidance = "\n\nRepair the final answer using the previous result."
+    inputs = [
+        {"type": "function_call", "name": "current_datetime_tool", "call_id": "a"},
+        {
+            "type": "function_call_output",
+            "call_id": "a",
+            "output": timestamp + guidance,
+        },
+        {"type": "function_call_output", "call_id": "b", "output": timestamp},
+    ]
+    report = tmp_path / "capture.json"
+    write_report(report, [{"input": inputs}], "passed")
+    captured = json.loads(report.read_text())["requests"][0]["input"]
+    assert captured[1]["output"] == "<clock-instant>" + guidance
+    assert captured[2] == inputs[2]
+    assert inputs[1]["output"] == timestamp + guidance
+
+
+def test_deferred_discovery_preserves_schemas_and_group_order(differential):
+    connect = {"name": "k8s_mcp_server__connect"}
+    slow = {"name": "fixture_deferred__slow_read"}
+    read = {"name": "fixture_deferred__next_read", "parameters": {"type": "object"}}
+
+    def compare(tools, forced=read):
+        call = {"type": "function_call", "name": forced["name"], "call_id": "a"}
+        request = {"user": "fixture", "input": [call], "tools": tools}
+        return differential.requests_by_conversation({"requests": [request]})
+
+    expected = compare([slow, read, connect])
+    assert compare([connect, slow, read]) == expected
+    assert compare([connect, read, slow]) != expected
+    assert compare([connect, slow, {**read, "parameters": {}}]) != expected
+    assert compare([connect, slow, read], slow) != compare([slow, read, connect], slow)
+
+
+def test_mcp_comparison_retains_error_details(differential):
+    def compare(content):
+        request = {
+            "user": "fixture",
+            "input": [
+                {
+                    "type": "function_call",
+                    "name": "k8s_mcp_server__getEvents",
+                    "call_id": "a",
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "a",
+                    "output": json.dumps({"status": "error", "content": content}),
+                },
+            ],
+        }
+        return differential.requests_by_conversation({"requests": [request]})
+
+    error = {"error": {"type": "mcp_rpc_error", "code": -32602}}
+    expected = compare(json.dumps(error))
+    assert compare(json.dumps(error, separators=(",", ":"))) == expected
+    error["error"]["code"] = -32603
+    assert compare(json.dumps(error)) != expected
+    assert compare("unstructured failure") != expected
+
+
 def test_legacy_comparison_rejects_unexplained_model_and_schema_changes(differential):
     baseline = {
         "version": 1,

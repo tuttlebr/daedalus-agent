@@ -1,4 +1,4 @@
-"""Behavioral contracts for calendar dates, durable scheduling and daily reporting."""
+"""Behavioral contracts for discovery, durable scheduling and action outcomes."""
 
 import json
 from copy import deepcopy
@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 from autonomous_agent.charter import CalendarEvent, CharterConfig, CharterOutput
-from autonomous_agent.prompt import parse_structured_output
+from autonomous_agent.prompt import discovery_summary, parse_structured_output
 from autonomous_agent.scheduling import (
     accept_observations,
     action,
@@ -346,6 +346,60 @@ def test_last_minute_game_change_reschedules_the_same_activation_before_any_writ
 def test_observation_batch_rejects_conflicting_identities():
     with pytest.raises(ValidationError, match="once per result"):
         output(calendarEvents=[event(), event(start="2026-11-10")])
+
+
+@pytest.mark.parametrize(
+    "kind,observations,overrides,expected",
+    [
+        (
+            "calendar_discovery",
+            {"calendarEvents": [event(cancelled=True)]},
+            {},
+            "The calendar check found 1 event (1 cancelled).",
+        ),
+        (
+            "sports_discovery",
+            {"games": [game(), game(sourceKey="other", status="postponed")]},
+            {},
+            "The schedule check found 2 games (1 scheduled).",
+        ),
+        ("calendar_discovery", {"games": [game()]}, {}, None),
+        ("sports_discovery", {"games": [game(), game()]}, {}, None),
+        ("sports_discovery", {"games": [game()]}, {"evidence": []}, None),
+        ("sports_discovery", {"games": [game()]}, {"status": "partial"}, None),
+        ("sports_discovery", {"games": [game()]}, {"mutationAttempted": True}, None),
+        ("sports_discovery", {"games": [game()]}, {"skipped": ["one"]}, None),
+        ("sports_discovery", {"games": [game()]}, {"recommendations": ["one"]}, None),
+        ("sports_discovery", {"games": [game()]}, {"summary": ""}, None),
+        (None, {"games": [game()]}, {}, None),
+    ],
+)
+def test_discovery_note_requires_a_complete_task_and_only_a_format_error(
+    kind, observations, overrides, expected
+):
+    body = {
+        "outcome": {
+            "status": "completed",
+            "evidence": [{"description": "Checked"}],
+            "summary": "One. Two. Three. Four.",
+            **overrides,
+        },
+        **observations,
+    }
+    original = deepcopy(body)
+    with pytest.raises(ValidationError) as exc:
+        CharterOutput.model_validate(body)
+    assert discovery_summary(body, kind, exc.value) == expected
+    assert body == original
+
+
+def test_calendar_completion_needs_both_fields_before_publication():
+    result = output()
+    result.outcome.externalId = "id"
+    with pytest.raises(ValueError, match="observedState"):
+        result.check_task("calendar_event")
+    result.outcome.observedState = {"id": "id"}
+    result.check_task("calendar_event")
 
 
 def test_cancelled_uncertain_calendar_intent_is_not_requeued():

@@ -20,7 +20,7 @@ from document_tool_ingestion_check import tool_milvus_calls
 from document_tool_receipts_check import ReceiptPeers, normalized
 from embeddings_check import Peers
 from image_check import environment, require, run
-from leaf_check import measure
+from leaf_check import automation_request, measure
 from profile_import_check import expand
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +79,7 @@ def document_io(env, milvus, peers, search_case):
                     "x-daedalus-execution-scope": "autonomy",
                     "x-daedalus-execution-id": "synthetic-native-document-io",
                 },
+                request_fields=automation_request("documents_io"),
             )
         )
         require(
