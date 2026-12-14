@@ -86,7 +86,10 @@ the `known_url_scrape` source registry and the built catalog fixture together.
 It uses the current authenticated chat for tab scope and the visual media
 comprehension model for screenshots. Keep it out of daily summaries and
 unattended actions. Test navigation, a click with a fresh reference and a
-visual observation alongside a plain text scrape.
+visual observation alongside a plain text scrape. Include a delayed search
+inside a visible iframe. A link that would open another tab can supply
+`navigateUrl` for an explicit `navigate` in the current tab. Check that the
+model can distinguish a pending search from a confirmed empty result.
 
 For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. For a requested standalone page, `sandbox_html_response_tool` reads the final file from that conversation and sends it directly to the chat preview. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
 
