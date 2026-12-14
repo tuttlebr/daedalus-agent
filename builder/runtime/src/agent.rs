@@ -79,7 +79,17 @@ const BRIEFING_RENDERER: &str = "briefing_renderer_tool";
 enum BriefingRecovery {
     None,
     RetryRenderer,
+    CorrectRenderer,
     SourcedText,
+}
+
+fn correctable_edition(content: &str) -> bool {
+    serde_json::from_str::<Value>(content).is_ok_and(|report| {
+        report["passed"] == false
+            && report["failure_type"] == "validation"
+            && report["attempts_remaining"] == 1
+            && report["terminal"] == false
+    })
 }
 
 fn error_limit() -> usize {
@@ -593,7 +603,14 @@ impl Agent {
             }
             iterations += 1;
             let briefing_text_fallback = briefing_recovery == BriefingRecovery::SourcedText;
-            let retry_renderer = briefing_recovery == BriefingRecovery::RetryRenderer;
+            let retry_renderer = matches!(
+                briefing_recovery,
+                BriefingRecovery::RetryRenderer | BriefingRecovery::CorrectRenderer
+            );
+            // A broken wire response has no usable proposal. Give the first
+            // readable edition one correction within the existing run budget.
+            let can_correct = briefing_recovery == BriefingRecovery::RetryRenderer
+                && iterations < prepared.max_iterations;
             let final_synthesis = briefing_recovery != BriefingRecovery::None
                 || (prepared.daily_summary
                     && started.elapsed().as_secs_f64() >= prepared.research_budget_seconds);
@@ -649,13 +666,13 @@ impl Agent {
             }
             if briefing_text_fallback {
                 guidance.push(
-                    "The HTML edition could not be validated. Return a concise plain-text briefing using the completed evidence in this conversation. Include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
+                    "State that the HTML edition could not be validated. Give a concise plain-text briefing from the completed evidence. Cover each development once, include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
                 );
-            } else if retry_renderer {
+            } else if briefing_recovery == BriefingRecovery::RetryRenderer {
                 guidance.push(
-                    "The previous model response contained unreadable tool arguments. None of its calls ran. Use the evidence already collected to submit one compact, complete edition to the briefing renderer. Keep the source links, summarize long passages, and use a fresh call ID.",
+                    "The last response had unreadable tool arguments. None of its calls ran. Use the collected evidence to submit one complete edition object with a fresh call ID. Set edition.format to the schema's exact value and use only the listed fields. Cover each development once and keep its source link.",
                 );
-            } else if final_synthesis {
+            } else if final_synthesis && !retry_renderer {
                 guidance.push(
                     "Finish using the evidence already collected. Render the briefing or return the sourced findings and any explicit gaps.",
                 );
@@ -1119,18 +1136,16 @@ impl Agent {
                 output_tokens = completed.usage.output_tokens
             );
             self.drain().await?;
-            if retry_renderer {
-                // A validated edition terminates in the renderer. Any other
-                // outcome gets one text synthesis from the retained receipts.
+            if retry_renderer
+                && (calls.len() != 1 || calls[0].function.name.as_str() != BRIEFING_RENDERER)
+            {
                 briefing_recovery = BriefingRecovery::SourcedText;
-                if calls.len() != 1 || calls[0].function.name.as_str() != BRIEFING_RENDERER {
-                    tracing::warn!(
-                        event = "briefing_text_fallback",
-                        model_call,
-                        reason = "renderer_not_returned"
-                    );
-                    continue;
-                }
+                tracing::warn!(
+                    event = "briefing_text_fallback",
+                    model_call,
+                    reason = "renderer_not_returned"
+                );
+                continue;
             }
             if calls.is_empty() && review_tool_omission && self.pending.is_empty() {
                 tracing::info!(event = "tool_omission_review");
@@ -1371,7 +1386,25 @@ impl Agent {
                     .zip(&problems)
                     .filter(|(_, problem)| !problem.is_empty())
                     .all(|(call, _)| call.function.name.as_str() == BRIEFING_RENDERER);
-                let guidance = if repairing_report {
+                let guidance = if retry_renderer {
+                    if can_correct && !recovery_exhausted {
+                        briefing_recovery = BriefingRecovery::CorrectRenderer;
+                        tracing::info!(
+                            event = "briefing_renderer_retry",
+                            model_call,
+                            reason = "renderer_arguments"
+                        );
+                        "Correct all reported fields in the complete edition object. Use only the advertised fields, keep each development once with its source and submit the renderer alone with a fresh call ID."
+                    } else {
+                        briefing_recovery = BriefingRecovery::SourcedText;
+                        tracing::info!(
+                            event = "briefing_text_fallback",
+                            model_call,
+                            reason = "renderer_arguments"
+                        );
+                        "The edition did not run. Use the collected evidence for the sourced text briefing."
+                    }
+                } else if repairing_report {
                     "Correct the reported fields and submit the full result alone with a fresh call ID. Use the existing tool results as evidence."
                 } else if recovery_exhausted {
                     if prepared.daily_summary && renderer_only_errors && !requirement.pending() {
@@ -1833,6 +1866,27 @@ impl Agent {
                         reason = "repeated_identical_failure",
                         failures = repeated_errors
                     );
+                }
+                if retry_renderer && !outcome.terminal {
+                    if can_correct
+                        && !disable
+                        && outcome.is_error
+                        && correctable_edition(&outcome.content)
+                    {
+                        briefing_recovery = BriefingRecovery::CorrectRenderer;
+                        tracing::info!(
+                            event = "briefing_renderer_retry",
+                            model_call,
+                            reason = "renderer_validation"
+                        );
+                    } else {
+                        briefing_recovery = BriefingRecovery::SourcedText;
+                        tracing::info!(
+                            event = "briefing_text_fallback",
+                            model_call,
+                            reason = "renderer_result"
+                        );
+                    }
                 }
                 if !outcome.is_error && !outcome.terminal && outcome.loaded_skills.is_empty() {
                     successful_receipts.insert(history.len(), outcome.content.len());
@@ -3919,7 +3973,6 @@ mod tests {
                 "lookup_tool",
                 r#"{"query":"repeat"}"#,
             )]),
-            completed(vec![call("bad_schema", BRIEFING_RENDERER, "{}")]),
         ] {
             let outcome = run(
                 functions.clone(),
@@ -3969,6 +4022,72 @@ mod tests {
                 assert!(!request.to_string().contains("PRIVATE_FRAGMENT"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn briefing_schema_correction_is_bounded_by_rounds_and_rejections() {
+        for max_iterations in [3, 8] {
+            let mut scripts = vec![
+                completed(vec![call("evidence", "clock", "{}")]),
+                completed(vec![call("broken", BRIEFING_RENDERER, "{")]),
+                completed(vec![
+                    text("PRIVATE_PREAMBLE"),
+                    call("schema", BRIEFING_RENDERER, "{}"),
+                ]),
+            ];
+            let can_correct = max_iterations > 3;
+            if can_correct {
+                scripts.push(completed(vec![call("again", BRIEFING_RENDERER, "{}")]));
+            }
+            scripts.push(completed(vec![text("Sourced briefing.")]));
+            let expected_requests = scripts.len();
+            let outcome = run(
+                json!({"clock":{"_type":"current_datetime"},
+                    "briefing_renderer_tool":{"_type":"briefing_renderer"}}),
+                json!({"tools":["clock", BRIEFING_RENDERER], "max_iterations":max_iterations,
+                    "daily_summary_final_tools":[BRIEFING_RENDERER]}),
+                "Prepare my daily briefing",
+                scripts,
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), expected_requests);
+            if can_correct {
+                let correction = &outcome.requests[3];
+                assert_eq!(tool_names(correction), vec![BRIEFING_RENDERER]);
+                assert_eq!(correction["tool_choice"]["name"], BRIEFING_RENDERER);
+                assert!(
+                    correction["input"]
+                        .to_string()
+                        .contains("invalid_tool_batch")
+                );
+            }
+            let fallback = outcome.requests.last().unwrap();
+            assert_eq!(fallback["tool_choice"], "none");
+            assert!(fallback["tools"].as_array().is_none_or(Vec::is_empty));
+            assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+            assert!(outcome.tool_calls.is_empty());
+            assert!(outcome.stream.contains("Sourced briefing."));
+            assert!(!outcome.stream.contains("PRIVATE_PREAMBLE"));
+        }
+    }
+
+    #[test]
+    fn only_an_actionable_renderer_rejection_allows_a_correction() {
+        let feedback = json!({"passed":false, "terminal":false,
+            "attempts_remaining":1, "failure_type":"validation"});
+        assert!(correctable_edition(&feedback.to_string()));
+        for (key, value) in [
+            ("attempts_remaining", json!(0)),
+            ("terminal", json!(true)),
+            ("passed", json!(true)),
+            ("failure_type", json!("resource")),
+        ] {
+            let mut other = feedback.clone();
+            other[key] = value;
+            assert!(!correctable_edition(&other.to_string()));
+        }
+        assert!(!correctable_edition("Tool transport failed"));
     }
 
     #[tokio::test]

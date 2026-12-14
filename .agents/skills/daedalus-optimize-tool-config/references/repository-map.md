@@ -43,6 +43,13 @@ when aligning a tool; `builder/tests/test_tool_skill_alignment.py` checks severa
 cross-surface contracts. A source-planning result does not prove its tools are
 reachable, and a read-only label does not override the execution gate.
 
+For daily summaries, `daily_summary_final_tools` keeps the renderer available
+after research. `builder/runtime/src/agent.rs` controls recovery after unreadable
+arguments. Check the next tool menu as well as the error message. The
+`RENDERER_WIRE_CASES` in `builder/runtime_http_check.py` exercise a fresh
+edition, a schema correction and a duplicate-story correction. Each path must
+deliver validated HTML without repeating a completed lookup.
+
 Google Docs waits for discovery, so document tasks connect first. Gmail and
 Calendar send their schemas on every request. The shared tool policy tells the
 model to answer a described scenario from its supplied facts. In interactive

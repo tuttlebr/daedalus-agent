@@ -154,14 +154,19 @@ and a valid decoded edition executes once with the same call ID.
 During a daily briefing, the model can finish a Responses turn with unreadable
 function arguments after research has succeeded. The Agent discards every
 proposal in that turn. If the renderer is available and a model round remains,
-the Agent requests one fresh edition using the collected evidence. Only the
-renderer is available for this correction. Its usual sourcing and HTML checks
-apply before it delivers the edition.
+the Agent requests a fresh edition using the collected evidence. Only the
+renderer is available during recovery.
 
-If that correction produces unusable arguments or the renderer rejects the
-edition, the Agent uses the completed evidence for one sourced text briefing.
-The same fallback handles repeated renderer schema errors and briefings with
-no renderer round left. This last request has tools disabled and is capped by
+The first readable edition can get one correction if a model round remains.
+A schema rejection reports the invalid fields before the renderer runs. A
+renderer validation error, such as a repeated story, permits a correction when
+the renderer reports one attempt left. Both paths keep the original evidence
+and require the corrected edition to pass the sourcing and HTML checks.
+
+If the next response is unreadable again, requests a different tool, or runs
+out of corrections, the Agent asks for a sourced text briefing. This also
+covers an unavailable renderer or an exhausted iteration budget. The final
+request has tools disabled and is capped by
 `workflow.daily_summary_synthesis_retry_timeout_seconds` (75 seconds as shipped).
 
 The chat API accepts `tool_choice: "auto"`, `"none"`, `"required"`, or a named

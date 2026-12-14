@@ -31,6 +31,12 @@ from pathlib import Path
 import httpx
 import yaml
 
+RENDERER_WIRE_CASES = (
+    "RENDERER_WIRE_REPAIR",
+    "RENDERER_WIRE_SCHEMA",
+    "RENDERER_WIRE_DUPLICATE",
+)
+
 KUBERNETES_SEQUENCES = {
     "K8S_REPAIR": [
         "connect",
@@ -411,7 +417,7 @@ class Peers:
                             "POLICY_CONFLICT",
                             "RENDERER_FALLBACK",
                             "RENDERER_MISSING_FIELDS",
-                            "RENDERER_WIRE_REPAIR",
+                            *RENDERER_WIRE_CASES,
                             "RENDERER_SUCCESS",
                             "RENDERER_ENCODED",
                             "SKILL_ROUTE",
@@ -558,7 +564,7 @@ class Peers:
                     assert "function_call_output" in serialized
                     text = "The HTML edition could not be validated. Sourced briefing from retained evidence."
                 elif (
-                    scenario == "RENDERER_WIRE_REPAIR"
+                    scenario in RENDERER_WIRE_CASES
                     and body.get("tool_choice") == "none"
                 ):
                     text = "Unexpected fallback in the corrected-edition fixture."
@@ -597,7 +603,8 @@ class Peers:
                         and result_count < 3
                     )
                     or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
-                    or scenario in ("RENDERER_FALLBACK", "RENDERER_WIRE_REPAIR")
+                    or scenario == "RENDERER_FALLBACK"
+                    or scenario in RENDERER_WIRE_CASES
                     or (scenario == "RENDERER_MISSING_FIELDS" and result_count == 1)
                     or (
                         scenario
@@ -704,7 +711,7 @@ class Peers:
                         and result_count >= 3
                     ):
                         names = ["briefing_renderer_tool"]
-                    if scenario == "RENDERER_WIRE_REPAIR" and has_result:
+                    if scenario in RENDERER_WIRE_CASES and has_result:
                         names = ["briefing_renderer_tool"]
                     if scenario == "AUTONOMY_OUTPUT" and has_result:
                         names = ["submit_autonomous_result"]
@@ -837,7 +844,7 @@ class Peers:
                             "RENDERER_SUCCESS",
                             "RENDERER_ENCODED",
                             "RENDERER_MISSING_FIELDS",
-                            "RENDERER_WIRE_REPAIR",
+                            *RENDERER_WIRE_CASES,
                         ):
                             renderer = next(
                                 tool for tool in body["tools"] if tool["name"] == name
@@ -858,6 +865,26 @@ class Peers:
                                     edition["operations_details"],
                                 )
                                 edition["coverage"] = []
+                            if result_count == 1 and isinstance(
+                                body.get("tool_choice"), dict
+                            ):
+                                if scenario == "RENDERER_WIRE_SCHEMA":
+                                    edition["version"] = edition.pop("format")
+                                elif scenario == "RENDERER_WIRE_DUPLICATE":
+                                    lead = edition["lead"]
+                                    edition["departments"][0]["stories"].insert(
+                                        0,
+                                        {
+                                            "headline": lead["headline"],
+                                            "blocks": [
+                                                {
+                                                    "type": "paragraph",
+                                                    "text": "A recap of the same development.",
+                                                }
+                                            ],
+                                            "source": lead["source"],
+                                        },
+                                    )
                             arguments = json.dumps(
                                 {
                                     "edition": json.dumps(edition)
@@ -866,7 +893,7 @@ class Peers:
                                     else edition
                                 }
                             )
-                            if scenario == "RENDERER_WIRE_REPAIR" and not isinstance(
+                            if scenario in RENDERER_WIRE_CASES and not isinstance(
                                 body.get("tool_choice"), dict
                             ):
                                 arguments = '{"edition":{"lead":"UNFINISHED_FIXTURE'
@@ -2237,23 +2264,58 @@ def check(
                 assert detail.count("/edition/required") == 1
                 assert 'missing ["policy_version","operations_details"]' in detail
                 assert "minItems" in detail
-                before = len(peers.requests)
-                repaired = chat(
-                    "Run my daily briefing. RENDERER_WIRE_REPAIR",
-                    "renderer-wire-repair",
-                )
-                assert (
-                    '"finish_reason":"stop"' in repaired
-                    and "<!doctype html>" in repaired.lower()
-                )
-                assert repaired.count("Function Complete: current_datetime_tool") == 1
-                assert repaired.count("Function Start: briefing_renderer_tool") == 1
-                assert len(peers.requests) == before + 3
-                correction = peers.requests[-1]
-                assert [tool["name"] for tool in correction["tools"]] == [
-                    "briefing_renderer_tool"
-                ]
-                assert "UNFINISHED_FIXTURE" not in json.dumps(correction) + repaired
+                for scenario in RENDERER_WIRE_CASES:
+                    before = len(peers.requests)
+                    repaired = chat(
+                        f"Run my daily briefing. {scenario}", scenario.lower()
+                    )
+                    assert '"finish_reason":"stop"' in repaired
+                    assert (
+                        "```html" in repaired and "<!doctype html>" in repaired.lower()
+                    ), scenario
+                    assert (
+                        repaired.count("Function Complete: current_datetime_tool") == 1
+                    )
+                    executions = 2 if scenario == "RENDERER_WIRE_DUPLICATE" else 1
+                    assert (
+                        repaired.count("Function Start: briefing_renderer_tool")
+                        == executions
+                    )
+                    repairs = peers.requests[before + 2 :]
+                    assert len(repairs) == (
+                        1 if scenario == "RENDERER_WIRE_REPAIR" else 2
+                    )
+                    assert "UNFINISHED_FIXTURE" not in json.dumps(repairs) + repaired
+                    for repair in repairs:
+                        assert [tool["name"] for tool in repair["tools"]] == [
+                            "briefing_renderer_tool"
+                        ]
+                        assert repair["tool_choice"]["name"] == "briefing_renderer_tool"
+                    if len(repairs) == 2:
+                        continuation = repairs[-1]["input"]
+                        renderer_id = next(
+                            item["call_id"]
+                            for item in continuation
+                            if item.get("type") == "function_call"
+                            and item["name"] == "briefing_renderer_tool"
+                        )
+                        rejection = next(
+                            json.loads(item["output"])
+                            for item in continuation
+                            if item.get("type") == "function_call_output"
+                            and item["call_id"] == renderer_id
+                        )
+                        if scenario == "RENDERER_WIRE_SCHEMA":
+                            assert rejection["executed"] is False
+                            assert 'missing ["format"]' in rejection["detail"]
+                            assert "additionalProperties" in rejection["detail"]
+                        else:
+                            feedback = json.loads(rejection["content"])
+                            assert feedback["attempts_remaining"] == 1
+                            assert any(
+                                "duplicates edition.lead" in error
+                                for error in feedback["errors"]
+                            )
                 # Compare native decoding with the same edition supplied as
                 # an object to the Python control. Neither needs a repair turn.
                 before = len(peers.requests)
