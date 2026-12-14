@@ -1,6 +1,6 @@
 ---
 name: devops-engineer
-description: Build or review CI/CD, container images, release automation, and infrastructure delivery. Use kubernetes-specialist for cluster objects.
+description: Review and implement CI/CD pipelines, GitHub Actions, Docker containers, Terraform infrastructure, release automation, deployments and rollbacks.
 license: MIT
 metadata:
   author: Jeff Allan <author@example.com>
@@ -10,9 +10,11 @@ metadata:
 
 # DevOps engineer
 
-Implement the requested delivery change in the application's existing
-architecture. Do not introduce a new orchestrator, cloud, staging environment,
-or release process just because a generic template uses one.
+Identify the failing or requested stage first. For a CI failure, compare the
+first failing step with the last good run on the same workflow, runner and
+dependency inputs. For an image mismatch, compare the source revision, build
+context, registry digest and deployed digest before proposing a rebuild.
+Review requests end with findings. Apply changes only within scope.
 
 ## Execution and ownership
 
@@ -52,19 +54,21 @@ and `helm/daedalus` as relevant:
 5. Publish/deploy only within the user's requested scope and runtime gates;
    existing authorization carries forward. Verify immutable artifacts and the
    actual endpoint/tool result after a rollout.
-6. Lead with the supported result and its operational or user consequence.
-   Follow with evidence, remaining uncertainty, and any unexecuted stage. Name
-   the next decision or validation and what it would resolve; distinguish
-   confirmed owners/dates from proposals. Keep build and rollout chronology as
-   supporting detail. Do not call a source test a deployed fix or a proposed
-   delivery date a commitment.
+6. Report the last stage verified, its user impact and the next unresolved
+   check. Distinguish a proposed date or owner from an agreed commitment.
+
+For changes to exposure, credentials or ports, inventory consumers and back
+up working configuration. Preserve LAN routes, fixed NodePorts, service paths
+and rollback. Obtain explicit approval before breaking compatibility. Check
+the application from a non-node LAN client after changes and update the
+durable source.
 
 Use [kubernetes-specialist](../kubernetes-specialist/SKILL.md) for manifests,
 Helm resources, networking, and storage. Preserve completed checks across handoffs.
 
 ## Focused references
 
-Load only the relevant resource with `agent_skills_tool(operation=load_skill,
+For unfamiliar details load only the matching resource with `agent_skills_tool(operation=load_skill,
 skill_name=devops-engineer, resource=references/<file>.md)`.
 
 | Task                       | Reference                                                    |

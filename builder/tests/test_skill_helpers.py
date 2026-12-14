@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,38 @@ def test_hue_reader_lists_every_bundled_operation_once():
         for operation in reference["operations"]
     ]
     assert len(rows) == len({row[0] for row in rows})
+
+
+def test_standalone_hue_method_map_matches_export():
+    # The operator can copy SKILL.md alone. Reconstruct its route matrix
+    # independently of the helper's list command, including the batch PUT.
+    reference = json.loads((HUE / "references/api-reference.json").read_text())
+    routes = {("GET", "/resource")}
+    seen = set()
+    for row in (HUE / "SKILL.md").read_text().splitlines():
+        if not row.startswith("|"):
+            continue
+        columns = [cell.strip() for cell in row.strip("|").split("|")]
+        if len(columns) != 2 or not columns[0].startswith(
+            ("PUT", "POST", "DELETE", "Read only")
+        ):
+            continue
+        methods, resources = columns
+        for name in re.findall(r"`(\w+)`", resources):
+            assert name not in seen
+            seen.add(name)
+            collection = f"/resource/{name}"
+            item = collection + "/{id}"
+            routes.update([("GET", collection), ("GET", item)])
+            if "POST" in methods:
+                routes.add(("POST", collection))
+            if "PUT" in methods:
+                routes.add(("PUT", item))
+            if "batch PUT" in methods:
+                routes.add(("PUT", collection))
+            if "DELETE" in methods:
+                routes.add(("DELETE", item))
+    assert routes == {(op["method"], op["path"]) for op in reference["operations"]}
 
 
 def test_hue_reader_bounds_output_and_exposes_continuation():

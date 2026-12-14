@@ -126,6 +126,7 @@
                   "type": "object"
                 },
                 "paragraphs": {
+                  "description": "One or two lead paragraphs. Aim for about 220 words total; length is an editorial target, not a validation limit. Preserve useful reporting rather than requesting a rewrite solely to shorten it.",
                   "items": {
                     "type": "string"
                   },
@@ -675,7 +676,7 @@
                             "required": ["time", "event", "location"],
                             "type": "object"
                           },
-                          "maxItems": 20,
+                          "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },
@@ -693,7 +694,7 @@
                             "required": ["title", "body"],
                             "type": "object"
                           },
-                          "maxItems": 20,
+                          "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },
@@ -701,7 +702,7 @@
                           "items": {
                             "type": "string"
                           },
-                          "maxItems": 20,
+                          "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },

@@ -104,6 +104,23 @@ def _validate(tmp_path, document, manifest):
     return validator["validate_daybook"](html_path, manifest_path, POLICY)
 
 
+def test_bundled_minimal_example_passes_both_publication_gates(tmp_path):
+    from jsonschema import validate
+    from nat_helpers.briefing_renderer import briefing_input_schema
+
+    guide = (SKILL / "references/edition-format.md").read_text()
+    example = json.loads(guide.split("```json", 1)[1].split("```", 1)[0])
+    schema = briefing_input_schema(str(SKILL)).model_json_schema()
+    validate({"edition": example}, schema)
+    document, manifest, _ = _render(example)
+    report = _validate(tmp_path, document, manifest)
+    assert report["passed"], report["errors"]
+    assert report["metrics"]["stories"] == 1
+    assert document.count(example["lead"]["headline"]) == 1
+    assert "No scheduled items." not in document
+    assert "No action-needed mail." not in document
+
+
 @pytest.mark.parametrize(
     "key",
     [
@@ -626,6 +643,42 @@ def test_renderer_handles_unavailable_front_sources_without_filler():
 
     assert '<p class="status status-unavailable">Unavailable</p>' in document
     assert "Weather source unavailable." in document
+
+
+@pytest.mark.parametrize("available", ["gmail", "calendar", "both"])
+def test_empty_results_are_distinct_from_missing_personal_sources(tmp_path, available):
+    edition = _edition()
+    personal = edition["day_ahead"]["email_calendar"]
+    personal.update(agenda=[], actions=[], lookahead=[])
+    if available != "both":
+        personal["source"]["refs"] = [f"{available}_mcp_server"]
+    document, manifest, _ = _render(edition)
+    assert _validate(tmp_path, document, manifest)["passed"]
+    assert ("No scheduled items." in document) == (available != "gmail")
+    assert ("No action-needed mail." in document) == (available != "calendar")
+    assert ("Calendar unavailable." in document) == (available == "gmail")
+    assert ("Gmail unavailable." in document) == (available == "calendar")
+
+
+@pytest.mark.parametrize(
+    "available, missing",
+    [("calendar", ["actions"]), ("gmail", ["agenda", "lookahead"])],
+)
+def test_partial_personal_coverage_keeps_only_supported_items(
+    tmp_path, available, missing
+):
+    edition = _edition()
+    personal = edition["day_ahead"]["email_calendar"]
+    personal["source"]["refs"] = [f"{available}_mcp_server"]
+    with pytest.raises(renderer.RenderError) as invalid:
+        _render(edition)
+    for field in missing:
+        assert f"email_calendar.{field}" in str(invalid.value)
+        personal[field] = []
+    document, manifest, _ = _render(edition)
+    assert _validate(tmp_path, document, manifest)["passed"]
+    assert ("Travel document reminder" in document) == (available == "gmail")
+    assert ("Gym" in document) == (available == "calendar")
 
 
 def test_renderer_rejects_coverage_and_department_drift():

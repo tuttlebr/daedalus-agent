@@ -91,12 +91,20 @@ def test_source_ids_agree_across_verifier_and_chat():
 
 
 def test_all_skill_tool_references_resolve_to_exposed_capabilities():
-    available = set(configuration()["workflow"]["tools"])
+    workflow = configuration()["workflow"]
+    available = set(workflow["tools"])
+    briefing = set(workflow["daily_summary_tools"])
+    tool = re.compile(r"\b(?:[a-z][a-z0-9_]*(?:_tool|_mcp_server)|get_memory)\b")
     for path in (ROOT / "skills").rglob("*.md"):
         # The only similarly named bundled helper is a Python operator script.
         text = path.read_text().replace("recipe_tool.py", "")
-        references = set(re.findall(r"\b[a-z][a-z0-9_]*(?:_tool|_mcp_server)\b", text))
+        references = set(tool.findall(text))
         assert references <= available, (path, references - available)
+        if "daily-summary" in path.parts:
+            # The photo policy explicitly rules out the general vision tool.
+            guidance = text.replace("Never call `visual_media_tool`", "")
+            required = set(tool.findall(guidance))
+            assert required <= briefing, (path, required - briefing)
 
 
 def test_skill_maintenance_guide_names_real_workflow_tool_lists():
@@ -139,7 +147,7 @@ def test_qualified_skill_mcp_calls_resolve_to_allowlisted_leaves():
     groups = configuration()["function_groups"]
     for path in (ROOT / "skills").rglob("*.md"):
         for group, leaf in re.findall(
-            r"\b([a-z_]+_mcp_server)\.([A-Za-z_][A-Za-z_0-9]*)",
+            r"\b([a-z][a-z0-9_]*_mcp_server)\.([A-Za-z_][A-Za-z_0-9]*)",
             path.read_text(),
         ):
             assert group in groups, (path, group)

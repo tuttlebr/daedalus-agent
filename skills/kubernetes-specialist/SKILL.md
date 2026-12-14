@@ -1,6 +1,6 @@
 ---
 name: kubernetes-specialist
-description: Author, review, or diagnose Kubernetes workloads, Helm resources, networking, policy, storage, and controllers. Use discovered cluster capabilities within the user's scope and runtime gates; prepare patches when authorized execution is unavailable.
+description: Diagnose Kubernetes (K8s) pods, workloads, storage and networking. Review Helm charts and manifests, prepare patches or repair cluster resources.
 license: MIT
 metadata:
   author: Jeff Allan <author@example.com>
@@ -10,37 +10,31 @@ metadata:
 
 # Kubernetes specialist
 
-Work from the intended cluster, namespace, resource, and controller owner.
-Preserve application behavior and persistent state while diagnosing or changing
-the requested surface.
+For a supplied example or manifest review, reason from the given material.
+For live work use the advertised `k8s_mcp_server` schemas after discovery.
+The configured allowlist is preauthorized. Server capabilities, RBAC,
+operator policy, the user's scope and autonomous task limits still apply.
+Status requests and daily briefings stay read-only. Repairs require a
+requested change. The isolated sandbox has no implicit kubeconfig.
+If a required operation is unavailable, prepare a source patch and checks.
 
-## Use the available execution surface
+## Start from the symptom
 
-Use registered `k8s_mcp_server` schemas for live reads and supported actions.
-Availability depends on the configured allowlist and server catalog/role;
-the deployed allowlist is preauthorized, so results return to the agent for
-continued work without a per-call approval card. Operator policy overrides and
-server authentication/RBAC still apply. When an authorized write capability is
-unavailable, prepare an exact source patch and validation commands.
-A tool name or Kubernetes verb does not itself grant permission.
-Keep actions within the user's task: status and diagnostic requests authorize
-reads, while repair requests authorize the changes needed for that repair.
-Reuse results and continue through inspection, remediation and verification
-until the goal is achieved or a concrete blocker prevents progress. Report the
-outcome, evidence and remaining issues in ordinary language, not raw MCP JSON.
-Use an operator CLI only when the environment actually supplies it; the
-isolated sandbox does not inherit kubeconfig or host/cluster access.
-
-Read the matching reference using `agent_skills_tool(operation=load_skill,
-skill_name=kubernetes-specialist, resource=references/<file>.md)`.
-Cross-skill handoffs use the target skill's name and retain the same scope and
-already collected evidence.
+- Resolve the intended context, namespace and object. Reuse confirmed IDs.
+  For a single failing pod start with `getPodDebugInfo`, recent events or
+  bounded logs. For a rollout compare `getRolloutStatus` with its owner
+  and current generation. Inspect previous logs only when applicable.
+- For traffic failures compare `getServiceEndpoints`, selectors and ready
+  addresses with the port and route used by the failing client. A GPU
+  queue calls for `diagnoseGPUScheduling` when advertised.
+- For broad health start with `getClusterSummary`. Follow only relevant
+  anomalies. Use `getAPIResources` to resolve optional or ambiguous kinds.
+  Never infer absence from a failed or partial read.
 
 ## Diagnose or implement
 
-1. Resolve the context, namespace, workload and owner from the request/current
-   inventory. Prefer bounded summaries, specific objects, recent logs and
-   events over full-cluster dumps.
+1. Batch independent evidence reads. Keep dependent requests tied to the
+   IDs and generation reported by the previous call.
 2. Follow the owner chain: source values/manifests → rendered resource →
    reconciler status → pod specification/mounted configuration → Service and
    EndpointSlices → the real caller's endpoint behavior.
@@ -54,9 +48,10 @@ already collected evidence.
 5. Review rendered diffs and use applicable lint/schema/dry-run checks before
    the authorized apply. Secret manifests and Helm output can contain values:
    avoid printing them. Runtime gates handle required approvals.
-6. Verify the requested behavior from the caller path after a change. Preserve
-   the previous working state when possible; rollback is a separate mutation
-   with data/schema implications, not an automatic generic remedy.
+6. Verify the requested behavior from the caller path. An accepted delete
+   can leave an object terminating. Re-read the exact object and UID after
+   an uncertain write before considering any retry. Check rollback against
+   data and schema changes.
 
 ## Application constraints
 
@@ -89,6 +84,9 @@ allowed; inspect routing, firewall/Cilium verdicts, and source/destination paths
 
 ## References and handoffs
 
+Load only a guide that resolves an open question via
+`agent_skills_tool(operation=load_skill, skill_name=kubernetes-specialist, resource=references/<file>.md)`.
+
 | Surface                        | Reference                                            |
 | ------------------------------ | ---------------------------------------------------- |
 | Workload lifecycle/probes      | [workloads](references/workloads.md)                 |
@@ -105,9 +103,7 @@ allowed; inspect routing, firewall/Cilium verdicts, and source/destination paths
 
 Use [devops-engineer](../devops-engineer/SKILL.md) for build/release pipelines.
 Use [network-health-check](../network-health-check/SKILL.md) when external
-UniFi evidence is needed. Lead with the supported conclusion and its effect on
-operations or users, then explain the exact proposed/applied change and its
-verification. Distinguish an observed failure from a suspected cause; explain
-how remaining uncertainty affects the conclusion and which check would resolve
-it. Preserve the workload, environment, and baseline behind performance claims.
-Keep proposed owners, dates, and priorities distinct from confirmed commitments.
+UniFi evidence is needed. Report impact, evidence, exact change and verification.
+Separate likely causes from observed failures. Include the remaining check when
+it could change the decision. Keep performance claims tied to the actual
+workload, environment and baseline. Never invent owners or deadlines.

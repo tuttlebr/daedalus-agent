@@ -273,6 +273,42 @@ def test_one_correction_then_success(tmp_path):
 
 
 @pytest.mark.parametrize("sandbox_python", [True, False])
+def test_unavailable_personal_sources_cannot_publish_leftover_rows(
+    tmp_path, sandbox_python
+):
+    value = edition()
+    personal = value["day_ahead"]["email_calendar"]
+    personal["status"] = "unavailable"
+    personal.pop("source")
+    next(row for row in value["coverage"] if row["desk_key"] == "email-calendar")[
+        "status"
+    ] = "unavailable"
+    stale = [
+        personal["agenda"][-1]["event"],
+        personal["actions"][-1]["title"],
+        personal["lookahead"][-1],
+    ]
+
+    async def scenario():
+        with agent_run_scope() as run:
+            render = runner(Sandbox(tmp_path, python=sandbox_python))
+            first = json.loads(await render(BriefingRendererInput(edition=value)))
+            assert run.terminal_content is None
+            assert first["attempts_remaining"] == 1
+            for field in ("agenda", "actions", "lookahead"):
+                path = f"edition.day_ahead.email_calendar.{field}"
+                assert any(path in message for message in first["errors"])
+                personal[field] = []
+            second = json.loads(await render(BriefingRendererInput(edition=value)))
+            assert second["passed"] and second["terminal"]
+            assert all(text not in run.terminal_content for text in stale)
+            assert 'id="day-ahead-continuation"' not in run.terminal_content
+            assert value["lead"]["headline"] in run.terminal_content
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("sandbox_python", [True, False])
 def test_repeated_lead_never_reaches_terminal_html(tmp_path, sandbox_python):
     sandbox = Sandbox(tmp_path, python=sandbox_python)
     invalid = edition()
@@ -592,6 +628,11 @@ def test_registered_tool_exposes_configured_canonical_nested_schema(tmp_path):
             assert len(parameters) == 1
             assert parameters["input_data"].annotation is info.input_schema
             schema = info.input_schema.model_json_schema()
+            catalog = ROOT / "builder/runtime/tests/fixtures/native-catalog.json"
+            assert (
+                schema
+                == json.loads(catalog.read_text())["briefing_renderer_tool"]["schema"]
+            )
             edition_schema = schema["properties"]["edition"]
             assert any(
                 isinstance(metadata, WithJsonSchema)

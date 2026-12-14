@@ -1,10 +1,6 @@
 ---
 name: last30days
-description: >-
-  Research a topic's last 30 days, recent community discussion, trends,
-  recommendations, comparisons, or prompting techniques. Uses Daedalus web
-  search and accessible public pages to produce a dated, cited synthesis with
-  explicit source-coverage limits.
+description: Research a topic on the web. Compare recent news, community discussion, trends, recommendations or prompting techniques over 30 days or a specified window.
 license: MIT
 metadata:
   author: Matt Van Horn (mvanhorn)
@@ -23,21 +19,11 @@ question. An honest finding of insufficient evidence is a valid result.
 
 ## Daedalus integration
 
-Use `current_datetime_tool`, `perplexity_search_tool`, and `webscrape_tool`.
-This adaptation uses the configured Perplexity Search API and accessible public
-pages. Indexed Reddit, X, YouTube, or other social links do not establish full
-platform access, comment coverage, engagement metrics, or transcript access.
-For requested X discussion, use the read-only `x_mcp_server` when that source
-is enabled, following the actual leaf schemas and returned dates. Native reads
-can support retrieved posts and metrics, not comprehensive platform coverage.
-Use read-only `github_mcp_server` for relevant releases/issues when available.
-Honor the session's enabled and disabled sources and the requested time window.
-
-The upstream Python engine, CLI setup/doctor, browser cookies, watchlists,
-scheduled runs, local research database, and hosted publishing are not bundled.
-Do not invoke upstream shell commands, scan credentials, install providers, or
-claim those capabilities. Skill loading adds instructions, not runtime tools.
-See [provenance and capability mapping](references/upstream.md).
+Use only permitted sources. The [upstream engine](references/upstream.md),
+provider installers, scheduled jobs and browser credentials are outside this
+workflow. When called from [daily-summary](../daily-summary/SKILL.md), reuse
+its clock, window and evidence. Return only dated findings within its
+restricted source menu and budget. Preserve its article and verification gates.
 
 ## Research workflow
 
@@ -46,14 +32,16 @@ See [provenance and capability mapping](references/upstream.md).
    Reuse supplied constraints. Ask only when an ambiguous entity or missing
    requirement materially changes the research; a target tool is optional
    unless needed for a requested prompt.
-2. Call `current_datetime_tool()` with no arguments (`{}`). Default to the
+2. Unless a caller already supplied fresh time, call `current_datetime_tool()`
+   with no arguments. Default to the
    trailing 30 days ending now; honor a specified historical or alternate window. Record exact
    start/end dates and the timezone. Use exact publication-date filters for
    bounded windows, and check each source's actual publication/event dates.
-   Read [research guidance](references/research-guide.md) through
-   `agent_skills_tool(operation=load_skill, skill_name=last30days,
-resource=references/research-guide.md)` for argument names, source selection,
-   and evidence handling.
+   Use `perplexity_search_tool` with `search_after_date_filter` and
+   `search_before_date_filter` in YYYY-MM-DD. Omit `search_recency_filter`.
+   Inspect the actual timestamps at the boundaries, including today's results.
+   For source-specific filters, ambiguous dates, metrics or platform gaps,
+   load [research guidance](references/research-guide.md).
 3. Resolve names, aliases, official domains, and relevant communities with a
    focused lookup when needed. Anchor every query to the intended entity and
    product category. Search language people use in discussions, while keeping
@@ -64,6 +52,10 @@ resource=references/research-guide.md)` for argument names, source selection,
    relevant community sources and primary sources; for a comparison, cover
    both entities under the same window and criteria. Inspect supporting pages
    with `webscrape_tool(url=...)`, including URLs the user supplied.
+   Prefer enabled `x_mcp_server` reads for X discussion and `github_mcp_server`
+   reads for repository activity. In general chat, use `browser_tool` only
+   for public pages needing interaction. Observe pending results before
+   concluding a search was empty. Never submit secrets or bypass a login.
 5. Collect a compact evidence ledger: claim/theme, URL, source/author, date,
    exact supporting passage or faithful summary, and coverage limitations.
    Exclude entity mismatches and duplicates; count independent accounts rather
@@ -105,9 +97,7 @@ writing memories.
 For requested prose polish, edit directly and preserve the evidence and
 limitations. For a requested downloadable report, load
 [bubblewrap-agent-workflow](../bubblewrap-agent-workflow/SKILL.md) by its skill
-name and follow its artifact delivery workflow. If called by
-[daily-summary](../daily-summary/SKILL.md), return only relevant dated findings
-within that skill's source policy, research budget, and HTML rendering contract.
+name and follow its artifact delivery workflow.
 
 Adapted from [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill);
 the upstream MIT notice is retained in [LICENSE](LICENSE).

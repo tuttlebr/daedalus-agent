@@ -1,6 +1,6 @@
 ---
 name: unifi-network
-description: Inspect UniFi inventory, identify connected products and attachment points using read-only client data plus web research, and propose consistent device names. Prepare requested network changes for an authorized operator; use network-health-check for health reports and unifi-network-setup for access failures.
+description: Inspect UniFi inventory, identify clients by MAC or IP, trace attachments, propose device names and naming rules or plan configuration changes.
 metadata:
   author: Brandon Tuttle <tuttlebr@duck.com>
   version: 2.1.0
@@ -8,13 +8,9 @@ metadata:
 
 # UniFi Network
 
-Use the registered `unifi_mcp_server` leaf tools. Daedalus connects to the
-integration-API server maintained in daedalus-context. It does not use the
-legacy plugin's lazy index/execute/batch interface.
-
-The Daedalus allowlist currently exposes eleven read operations. The remote
-server's larger catalog does not make its other reads or writes available here.
-Use only the registered leaves; the reference lists this application's surface.
+Use the registered `unifi_mcp_server` reads after discovery. For an example
+using supplied inventory, answer from that evidence. A product lookup, a
+health check and a proposed change need different evidence.
 
 ## Resolve the target
 
@@ -25,15 +21,16 @@ Use only the registered leaves; the reference lists this application's surface.
 3. Carry `siteId` through every scoped call. Resolve device, client, network,
    Wi-Fi, and policy IDs from current responses; names, MACs, and UUIDs are
    different identifiers.
-4. Read [network-tools](references/network-tools.md) through
+4. For unfamiliar operations or response limits, load [network-tools](references/network-tools.md) through
    `agent_skills_tool(operation=load_skill, skill_name=unifi-network,
 resource=references/network-tools.md)` for the operation families.
 
 ## Read efficiently
 
 Start with the narrowest useful list or detail call. Page lists using the
-returned offset/count/total contract and the schema's limit. Apply only
-supported filters. Parallelize independent reads after their site/IDs are known.
+returned `offset`, `count` and `totalCount`. Advance by the actual count.
+Stop on an empty or repeated page before the total and report partial results.
+Use supported filters. Parallelize independent reads once site and IDs are known.
 A capped page, failed call, or compacted result cannot establish an exact count
 or absence; retrieve missing rows with `tool_output_retriever_tool` when needed.
 
@@ -55,8 +52,11 @@ load [client-identification](references/client-identification.md) with
 `agent_skills_tool(operation=load_skill, skill_name=unifi-network,
 resource=references/client-identification.md)`.
 
-Correlate the current client and its upstream UniFi device before researching
-the product with `perplexity_search_tool` and `webscrape_tool`. An address-block
+Join `uplinkDeviceId` to an adopted device in the same site. Reuse that
+inventory across clients. For product research use `perplexity_search_tool`
+and `webscrape_tool` with public model clues only. Keep full MACs, IPs,
+hostnames and room labels private. Skip vendor attribution for locally
+administered addresses. An address-block
 vendor can be the radio/module supplier; it does not identify the finished
 product. Distinguish confirmed identity, likely matches, and unresolved devices.
 Report network attachment separately from a confirmed physical room. Propose
@@ -81,7 +81,11 @@ fields according to its full replacement schema. Never copy a redacted secret
 placeholder into a write. If a required secret is unavailable, report the
 specific configuration boundary rather than fetching credentials into chat.
 
-After execution, read the changed object and check the requested behavior.
+Before a change, inventory dependencies and preserve ordinary LAN clients,
+fixed ports, ingress routes and service connections. Back up the working
+configuration and keep a rollback ready. Get explicit approval for any
+compatibility break. Verify the actual application path from a non-node LAN
+client and update the durable configuration alongside a live fix.
 If the write times out, inspect current state before considering a retry.
 Return the verified result or the concrete proposal and unexecuted step.
 

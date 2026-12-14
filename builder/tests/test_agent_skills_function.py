@@ -401,7 +401,11 @@ def test_cancelling_script_kills_parent_and_descendant(tmp_path):
         # former /proc-only check reported every process dead on macOS.
         if Path("/proc/self/stat").exists():
             path = Path(f"/proc/{pid}/stat")
-            return path.exists() and path.read_text().split()[2] != "Z"
+            try:
+                return path.read_text().split()[2] != "Z"
+            except (FileNotFoundError, ProcessLookupError):
+                # Reaping can remove the record between opening and reading it.
+                return False
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

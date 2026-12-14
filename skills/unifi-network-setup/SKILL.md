@@ -1,6 +1,6 @@
 ---
 name: unifi-network-setup
-description: Configure or diagnose Daedalus's UniFi MCP endpoint, bearer authentication, fixed controller, API key, TLS, and network reachability. Use unifi-network for controller operations.
+description: Configure or troubleshoot the UniFi MCP connector, controller access, bearer authentication, TLS and endpoint reachability.
 metadata:
   author: Brandon Tuttle <tuttlebr@duck.com>
   version: 2.0.0
@@ -8,9 +8,9 @@ metadata:
 
 # UniFi connection setup
 
-Repair the connection from Daedalus to its existing UniFi integration-API MCP
-server. This application uses a remote MCP service; desktop plugin installers
-and local controller passwords are not part of this workflow.
+Diagnose the connection from Daedalus to the UniFi integration API. For a
+configuration review, use the supplied settings and keep changes proposed.
+For a repair, trace the first failing connection before changing either side.
 
 ## Establish the failing boundary
 
@@ -19,8 +19,10 @@ and local controller passwords are not part of this workflow.
    proof that the controller is down.
    Daedalus exposes UniFi reads only; connector repairs require an operator
    environment. Prepare a source diff without treating the sandbox as that host.
-2. Attempt one bounded `getInfo` read, then `listSites` when the first succeeds.
-   These prove controller access and provide real site UUIDs.
+2. If only connection discovery is offered, use it first. Reuse or attempt
+   one bounded `getInfo` read, then `listSites` on success. Keep the site
+   UUIDs. If both passed, proceed to the requested site read before proposing
+   changes to a working connection.
 3. Distinguish MCP connection/authentication, controller authentication/TLS,
    controller reachability, and unsupported API/version errors. Do not retry
    unchanged access failures or ask for a token in chat.
@@ -47,12 +49,14 @@ Use [devops-engineer](../devops-engineer/SKILL.md) for delivery/configuration
 changes and [kubernetes-specialist](../kubernetes-specialist/SKILL.md) for
 Service or policy diagnosis. Select the owning repository's documented deploy
 command after inspecting it; do not invent a script path or reinstall a desktop
-client. Keep TLS verification enabled and configure trust for a private CA.
+client. Keep TLS verification enabled. For a private CA verify the hostname
+and the operator's `UNIFI_CONTROLLER_CA_FILE` trust configuration.
 
-Prepare the exact endpoint, Secret-reference, or network-policy diff and the
-scoped validation before a deployment. Continue within existing authorization;
-the runtime handles any required approval. The isolated sandbox cannot edit a
-remote release or supply its credentials.
+Prepare the exact endpoint, Secret-reference or network-policy diff. Check
+affected consumers first and retain a backup and rollback. Preserve working
+client access. Get explicit approval before breaking compatibility. Apply
+authorized fixes in the durable source as well as the running system. Verify
+changed LAN paths from an ordinary non-node client through the application.
 
 The server's `/livez` and `/readyz` prove local process health.
 `/dependencyz` checks the controller; an authenticated `getInfo` tool result

@@ -654,6 +654,7 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
         )
     personal_attrs = ""
     personal_heading = "Email &amp; Calendar"
+    personal_refs: tuple[str, ...] = ()
     if personal.get("source") is not None:
         source = _source(
             personal.get("source"), "edition.day_ahead.email_calendar.source"
@@ -661,6 +662,7 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
         registry.add(source)
         personal_attrs = _source_attrs(source)
         personal_heading = _sourced_title(source, "Email & Calendar")
+        personal_refs = source.refs
     elif personal_status == "covered":
         raise RenderError("covered email and calendar needs a source")
     agenda_raw = _array(
@@ -674,6 +676,23 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
         "edition.day_ahead.email_calendar.lookahead",
         maximum=20,
     )
+    # A single connected source can still support its half of the module.
+    # Only infer partial coverage from the application's explicit source IDs.
+    calendar_only = personal_refs == ("calendar_mcp_server",)
+    gmail_only = personal_refs == ("gmail_mcp_server",)
+    unsupported = []
+    for field, rows, missing in (
+        ("agenda", agenda_raw, gmail_only),
+        ("lookahead", lookahead_raw, gmail_only),
+        ("actions", actions_raw, calendar_only),
+    ):
+        if rows and missing:
+            unsupported.append(
+                f"edition.day_ahead.email_calendar.{field} must be empty "
+                f"when only {personal_refs[0]} is cited"
+            )
+    if unsupported:
+        raise RenderError(unsupported)
     agenda: list[dict[str, str]] = []
     for index, raw in enumerate(agenda_raw):
         item = _object(raw, f"edition.day_ahead.email_calendar.agenda[{index}]")
@@ -718,6 +737,8 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
     ]
 
     def agenda_table(items: list[dict[str, str]]) -> str:
+        if gmail_only:
+            return "<p>Calendar unavailable.</p>"
         if not items:
             return "<p>No scheduled items.</p>"
         return _table(
@@ -727,6 +748,8 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
         )
 
     def actions_html(items: list[dict[str, str]]) -> str:
+        if calendar_only:
+            return "<p>Gmail unavailable.</p>"
         if not items:
             return "<p>No action-needed mail.</p>"
         return "".join(

@@ -1,6 +1,6 @@
 ---
 name: network-health-check
-description: Report current UniFi device and client health from read-only integration-API inventory, details, and statistics. Use unifi-network for changes and unifi-network-setup for connector failures.
+description: Check UniFi network health and investigate outages, client and device status, WAN and Wi-Fi symptoms with read-only evidence.
 metadata:
   author: Brandon Tuttle <tuttlebr@duck.com>
   version: 2.0.0
@@ -17,12 +17,17 @@ edition's output, cadence, and read-only boundary.
 1. Use registered `unifi_mcp_server` leaf tools and their schemas. Reuse
    successful reads from the caller. If needed, call `getInfo` and
    `listSites` to verify access and resolve the site UUID.
-2. Call `listAdoptedDevices(siteId=...)`. Page through all devices before
-   stating fleet counts. Use `listPendingDevices` only when adoption is relevant.
+2. For a site survey call `listAdoptedDevices(siteId=...)`. For one known
+   device start with that device. For counts, advance by returned `count`
+   until `totalCount` is reached. Stop on stalled pages, repeated IDs or
+   inconsistent totals and qualify the scope. Use `listPendingDevices`
+   only when adoption is relevant.
 3. After IDs are known, parallelize `getAdoptedDeviceDetails` and
    `getAdoptedDeviceLatestStatistics` for affected devices. Use
    `listConnectedClients` and `getConnectedClientDetails` when client impact
-   or an uplink relationship needs evidence.
+   or an uplink relationship needs evidence. Reuse shared uplink reads.
+   Check the observation time before attributing a current incident to
+   returned statistics.
 4. Inspect configured networks, Wi-Fi broadcasts, or WAN interfaces only to
    explain a specific anomaly. Configuration existence alone does not prove
    traffic health. Recover omitted compacted rows before exact/absence claims.
@@ -32,7 +37,7 @@ Load these references only for the returned evidence, using
 resource=references/<file>.md)`:
 
 - [device-states](references/device-states.md): integration-API states,
-  firmware, uptime, and utilization.
+  firmware, uptime, and resource utilization.
 - [health-subsystems](references/health-subsystems.md): WAN, LAN, Wi-Fi, VPN
   evidence and caller-path verification.
 - [alarm-types](references/alarm-types.md): unavailable alarm feeds and
@@ -56,7 +61,6 @@ evidence, then give an actionable next check and explain what it would resolve.
 Separate observed device state from causal interpretation and customer reports.
 Describe uncertainty through its effect on the conclusion, and label proposed
 owners or dates without implying an agreed maintenance commitment.
-No reboot, adoption, upgrade,
-acknowledgement, or configuration call belongs in this health check. Use
+Keep the check read-only. Use
 [unifi-network](../unifi-network/SKILL.md) for a requested repair and
 [unifi-network-setup](../unifi-network-setup/SKILL.md) for access failures.

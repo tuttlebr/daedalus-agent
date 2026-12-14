@@ -1,32 +1,27 @@
 ---
 name: image-creation
-description: Create or edit requested photos, illustrations, logos, infographics, mockups, and visual assets using Daedalus's shared image brief and visual_media_tool. Image analysis alone does not need this skill.
+description: Generate or edit visual assets in chat or Create, including images, photos, logos, illustrations, infographics, mockups and animated GIFs.
 ---
 
 # Image generation and editing
 
-Translate the user's request into a precise visual brief, preserving their
-medium, text, references, and explicit settings. This guidance is used both by
-chat and by Create's prompt-preparation service; keep it self-contained.
+## Choose the operation
 
-Write your own brief descriptions in clear, natural English with concrete
-verbs and specific visual details. Avoid promotional language, vague claims,
-symmetrical slogans, forced lists of three, and em dashes. These writing rules
-do not change the user's requested artistic style, fictional content, or exact
-lettering. In delivery notes, lead with the actual result and explain any
-material limitation; do not promise commercial impact or unverified fidelity.
+- For analysis only, use `visual_media_tool` with `operation=analyze`.
+  Skip brief preparation. Daily Daedalus handles its own source photos.
+- For a new image use `generate`. For an edit or animation of a supplied
+  image use `edit` with the actual ordered `imageRef` values, target first.
+  Confirm missing inputs before submitting. A description, thumbnail or
+  analysis URL cannot stand in for an edit source.
+- In chat send the user's current words in `prompt`, an `ImageBrief` object
+  in `brief` and explicit output choices in `options`. Use `visual_media_tool`
+  for generation and edits. The application handles credentials and storage.
+- In Create's preparation step return the brief alone under the requested
+  JSON schema. Never nest it in a chat tool call.
+- For verbatim requests use `guidance=exact`, preserve the literal prompt
+  and omit the brief. Keep explicit output settings.
 
 ## Application contract
-
-In chat, call `visual_media_tool` with `operation=generate` or `edit`,
-the original request in `prompt`, an `ImageBrief` in `brief`, and explicit
-output choices in `options`. Use the registered schema. The application owns
-provider selection, credentials, storage, and image references; do not call an
-OpenAI SDK or use the shell as an alternate image backend.
-
-Create prepares the same brief internally. When the user requests their prompt
-exactly, use `guidance=exact`, preserve the literal prompt, and omit the brief.
-Do not rewrite it or add a separate concept-selection step.
 
 A brief accepts these fields:
 
@@ -39,11 +34,13 @@ A brief accepts these fields:
 | `references`                              | One description per supplied image, in exact input order       |
 | `options`                                 | Suggested output choices, subordinate to explicit user choices |
 
-Supply only useful fields. References are descriptions, not image inputs or
-proof that an image has been viewed. For edits, pass actual supplied
-`imageRef` values; `image_url` is supported for analysis only. Keep the primary edit target
-first. Preserve returned IDs and order. Do not invent references or substitute
-a thumbnail for the full-resolution source.
+Use concrete visual descriptions and only the fields that matter. When
+supplying `references`, match the input count and order exactly. On follow-up
+edits omitted fields can inherit old constraints. Explicitly clear obsolete
+lists with `[]` and obsolete strings with `""`. For example, replacing a
+caption with no lettering requires `exact_text: []` and removal of any old
+instruction to preserve that caption. Specify current changes and reference
+roles afresh.
 
 ## Prompt decisions
 
@@ -322,8 +319,8 @@ Use the current tool's `ImageOptions` contract:
 - `output_compression`: 0–100 for JPEG/WebP; omit for PNG/GIF.
 
 Honor explicit output choices over recommendations. Do not pass `model` or
-`input_fidelity` as per-call options. The application fixes the provider model
-to GPT Image 2.6 Sunburst and omits the legacy fidelity field.
+`input_fidelity` as per-call options. The application selects the model.
+These controls describe the Sunburst defaults. Honor configured overrides.
 GIF inputs supply only their first frame; explain this when an animation is
 used as a reference. GIF output creates a new animation from the supplied
 images, without preserving the source GIF's motion. Do not request SVG output or a markup layer through
@@ -340,9 +337,9 @@ Return the exact generated-image Markdown reference from `visual_media_tool`
 so the frontend can render it. An error or failed persistence is not a
 delivered image. Do not fabricate `/api/generated-image/` URLs.
 
-For analysis-only requests, use `operation=analyze` directly.
-[Daily-summary](../daily-summary/SKILL.md) uses source-only images and never
-invokes generation/editing; do not replace missing reporting images with art.
+For analysis of a generated image use its returned Markdown or exact path.
+Never substitute generated art for missing source photography in
+[daily-summary](../daily-summary/SKILL.md).
 
 Prompt craft follows the
 [OpenAI image prompting guide](https://developers.openai.com/api/docs/guides/image-prompting).

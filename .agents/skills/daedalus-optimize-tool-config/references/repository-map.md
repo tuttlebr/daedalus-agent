@@ -50,6 +50,13 @@ arguments. Check the next tool menu as well as the error message. The
 edition, a schema correction and a duplicate-story correction. Each path must
 deliver validated HTML without repeating a completed lookup.
 
+`skills/daily-summary/references/edition-schema.json` supplies the nested
+renderer schema through `builder/nat_helpers/src/nat_helpers/briefing_renderer.py`.
+An unavailable personal section requires empty agenda, actions and lookahead
+arrays. For partial coverage, test each source alone as well as both together
+in `builder/tests/test_daily_summary_renderer.py`. The renderer uses the cited
+Gmail and Calendar group IDs to distinguish missing access from empty results.
+
 Google Docs waits for discovery, so document tasks connect first. Gmail and
 Calendar send their schemas on every request. The shared tool policy tells the
 model to answer a described scenario from its supplied facts. In interactive

@@ -482,7 +482,7 @@
                 "additionalProperties": false
               },
               "minItems": 0,
-              "maxItems": 20
+              "maxItems": 0
             },
             "actions": {
               "type": "array",
@@ -500,7 +500,7 @@
                 "additionalProperties": false
               },
               "minItems": 0,
-              "maxItems": 20
+              "maxItems": 0
             },
             "lookahead": {
               "type": "array",
@@ -508,7 +508,7 @@
                 "type": "string"
               },
               "minItems": 0,
-              "maxItems": 20
+              "maxItems": 0
             },
             "source": {
               "anyOf": [

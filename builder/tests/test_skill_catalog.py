@@ -17,6 +17,39 @@ from agent_skills.skill_parser import SkillParser
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
 
 
+@pytest.mark.parametrize(
+    "owner, terms",
+    [
+        ("bubblewrap-agent-workflow", "sandbox publish files artifacts preview"),
+        ("daily-summary", "briefing morning daily Daedalus weather"),
+        ("devops-engineer", "CI/CD Docker Terraform infrastructure deploy"),
+        ("email-inbox-triage", "Gmail inbox replies urgent message"),
+        ("espn-fantasy-football", "waiver lineup FAAB salary-cap drafts"),
+        ("fantasy-football-recap", "recap newsletter matchup newspaper preseason"),
+        ("humanizer", "UI AI-sounding autonomous tells voice"),
+        ("image-creation", "image logo photo GIFs assets"),
+        ("kubernetes-specialist", "Helm K8s pods cluster patch"),
+        ("last30days", "trends research community web topic"),
+        ("network-health-check", "health WAN outage client Wi-Fi"),
+        ("prose-editing", "rewrite prose proofread voice formatting"),
+        ("unifi-network", "inventory identify naming MAC names"),
+        ("unifi-network-setup", "TLS connector authentication bearer controller"),
+        ("use-hue-api", "Hue lights RGB lighting REST"),
+    ],
+)
+def test_task_keywords_find_the_owner(owner, terms):
+    # The dispatcher matches any substring. Test each term independently so
+    # a hit on the product name cannot hide a missing task or a noisy handoff.
+    parser = SkillParser(str(SKILLS))
+    parser.discover_skills()
+    for term in terms.split():
+        results = json.loads(asyncio.run(_list_skills(parser, term)))
+        names = {item["name"] for item in results["skills"]}
+        assert owner in names, (term, names)
+        if term in {"Helm", "connector", "health", "inventory", "lineup", "recap"}:
+            assert names == {owner}, (term, names)
+
+
 def test_entire_catalog_and_resources_round_trip():
     parser = SkillParser(str(SKILLS))
     discovered = parser.discover_skills()
@@ -79,6 +112,25 @@ def test_daily_summary_bootstrap_contains_exact_canonical_references_once():
         assert parser.get_skill_resource("daily-summary", path) in loaded
     # Rendering assets remain the renderer's responsibility, not model context.
     assert "<!DOCTYPE html>\n<html" not in loaded
+
+
+@pytest.mark.parametrize(
+    "name, reference",
+    [
+        ("humanizer", "references/patterns.md"),
+        ("espn-fantasy-football", "references/drafts.md"),
+        ("use-hue-api", "references/api-reference.json"),
+        ("fantasy-football-recap", "assets/newspaper-template.html"),
+    ],
+)
+def test_optional_resources_load_only_on_request(name, reference):
+    parser = SkillParser(str(SKILLS))
+    parser.discover_skills()
+    instructions = asyncio.run(_load_skill(parser, name))
+    resource = asyncio.run(_load_skill(parser, name, reference))
+    assert reference in instructions
+    assert resource == (SKILLS / name / reference).read_text()
+    assert resource not in instructions
 
 
 def test_daily_summary_sports_policy_supplies_each_teams_official_schedule():

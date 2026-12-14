@@ -1,41 +1,33 @@
 ---
 name: use-hue-api
-description: Inspect and control Philips Hue lighting through the connected Hue MCP, with verified targets, RGB/xy conversion, and bounded readback. Also provides self-contained CLIP API v2 REST guidance for an explicitly supplied operator environment.
+description: Control Philips Hue lights, rooms, zones and scenes. Explain lighting behavior, the CLIP REST API v2 and RGB to xy color conversion.
 ---
 
 # Use the Hue CLIP API
 
-This document can be used on its own. The connection requirements, resource-method
-map, common request shapes, color formulas, and verification workflow are inline.
-No repository checkout, helper script, companion document, or HTML export is
-required. Live operations still need the user's authorized bridge or MCP
-connection and credentials. The public source links at the end are provenance,
-not prerequisites for the workflows described here.
+## Choose the task
 
-The operation map reflects the supplied Hue resource contract reviewed on
-2026-09-19: 155 REST operations across 45 service types. A documented operation
-does not prove support on a particular bridge model, firmware, or device.
-
-## Daedalus integration
-
-In Daedalus, use the registered `hue_mcp_server` leaf tools and their schemas.
-The runtime supplies the service token, handles the approval boundary, and
-derives user context; do not initialize a second client, read a key, pair the
-bridge, or route around the gate through sandbox HTTP requests. Read operations
-are available without mutation approval; writes follow the existing runtime
-gate and the user's established scope. Background runs retain their read-only,
-non-interactive restrictions.
-
-Prefer a convenience lighting call when it expresses the requested change;
-use native tools for Hue fields or resources it cannot represent. Load no
-maintenance JSON for an ordinary lighting request. Recover relevant omitted
-compacted inventory rows with `tool_output_retriever_tool` before claiming
-complete membership or absence. Direct REST guidance below applies only when
-the user separately supplies an authorized operator execution environment.
+- For API questions, color calculations and examples, use the supplied
+  state and the inline contract. No bridge lookup or resource load is needed.
+- For the user's actual lights or a requested change, start with the
+  advertised `hue_mcp_server` reads. Reuse fresh IDs. Resolve the target and
+  capabilities before writing. Use a convenience tool when it expresses
+  the change. Discover extra schemas only as needed.
+- Keep Daedalus calls on the authenticated connector. The runtime supplies
+  credentials and applies its configured gate. Never pair a bridge, request
+  keys or bypass that gate with sandbox HTTP. Background tasks retain their
+  own action limits and non-interactive result contract.
+- For a write, compare requested fields with fresh state after the transition.
+  Report partial outcomes separately. Reconcile an uncertain result before
+  another write. Never blindly replay a scene, delta or creation.
+- For direct REST, use only a separately supplied authorized operator
+  environment. The routes, examples and formulas below are self-contained.
+  The supplied reference describes possible operations. Confirm actual
+  firmware and device support.
 
 ## Choose the transport and credentials
 
-Use the transport the user has authorized. For direct REST, use the operator's
+For direct REST, use the operator's
 HTTPS bridge origin with the base path `/clip/v2`, then append a resource route.
 For example, `GET https://{bridge}/clip/v2/resource/light`. If `HUE_BRIDGE_URL`
 contains only the origin, append `/clip/v2` once. Authenticate with the
@@ -93,59 +85,27 @@ mean its requested fields matched or its physical action completed.
 
 ### Resource-method map
 
-Every resource type in the table supports both collection GET and item GET.
-“Yes” marks additional supported methods; “—” means no such operation in this
-contract. `POST` and batch `PUT` use the collection path; item `PUT` and `DELETE`
-use the item path. Together with `GET /resource`, this yields 91 GET, 42 PUT,
-10 POST, and 12 DELETE operations.
+All 45 types support collection and item GET. Add only the listed writes.
+POST and batch PUT target the collection. PUT and DELETE otherwise target
+the item. With `GET /resource` this covers 91 GET, 42 PUT, 10 POST and
+12 DELETE operations.
 
-| Resource type                 | POST collection | PUT item | DELETE item | PUT collection |
-| ----------------------------- | --------------- | -------- | ----------- | -------------- |
-| `behavior_instance`           | Yes             | Yes      | Yes         | —              |
-| `behavior_script`             | —               | —        | —           | —              |
-| `behavior_script_formula`     | Yes             | —        | Yes         | —              |
-| `bell_button`                 | —               | Yes      | —           | —              |
-| `bridge`                      | —               | Yes      | —           | —              |
-| `bridge_home`                 | —               | —        | —           | —              |
-| `button`                      | —               | Yes      | —           | —              |
-| `camera_motion`               | —               | Yes      | —           | —              |
-| `clip`                        | —               | Yes      | —           | —              |
-| `contact`                     | —               | Yes      | —           | —              |
-| `convenience_area_motion`     | —               | Yes      | —           | —              |
-| `device`                      | —               | Yes      | Yes         | —              |
-| `device_power`                | —               | Yes      | —           | —              |
-| `device_software_update`      | —               | Yes      | —           | —              |
-| `entertainment`               | —               | Yes      | —           | —              |
-| `entertainment_configuration` | Yes             | Yes      | Yes         | —              |
-| `geofence_client`             | Yes             | Yes      | Yes         | —              |
-| `geolocation`                 | —               | Yes      | —           | —              |
-| `grouped_light`               | —               | Yes      | —           | —              |
-| `grouped_light_level`         | —               | Yes      | —           | —              |
-| `grouped_motion`              | —               | Yes      | —           | —              |
-| `homekit`                     | —               | Yes      | —           | —              |
-| `light`                       | —               | Yes      | —           | Yes            |
-| `light_level`                 | —               | Yes      | —           | —              |
-| `matter`                      | —               | Yes      | —           | —              |
-| `matter_fabric`               | —               | —        | Yes         | —              |
-| `motion`                      | —               | Yes      | —           | —              |
-| `motion_area_candidate`       | —               | Yes      | —           | —              |
-| `motion_area_configuration`   | Yes             | Yes      | Yes         | —              |
-| `power_output_configuration`  | —               | Yes      | —           | —              |
-| `relative_rotary`             | —               | Yes      | —           | —              |
-| `room`                        | Yes             | Yes      | Yes         | —              |
-| `scene`                       | Yes             | Yes      | Yes         | —              |
-| `security_area_motion`        | —               | Yes      | —           | —              |
-| `service_group`               | Yes             | Yes      | Yes         | —              |
-| `smart_scene`                 | Yes             | Yes      | Yes         | —              |
-| `speaker`                     | —               | Yes      | —           | —              |
-| `switch_input_configuration`  | —               | Yes      | —           | —              |
-| `tamper`                      | —               | Yes      | —           | —              |
-| `temperature`                 | —               | Yes      | —           | —              |
-| `wifi_connectivity`           | —               | Yes      | —           | —              |
-| `zgp_connectivity`            | —               | Yes      | —           | —              |
-| `zigbee_connectivity`         | —               | Yes      | —           | —              |
-| `zigbee_device_discovery`     | —               | Yes      | —           | —              |
-| `zone`                        | Yes             | Yes      | Yes         | —              |
+| Additional methods | Resource types                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------- |
+| POST PUT DELETE    | `behavior_instance`, `entertainment_configuration`, `geofence_client`                   |
+| POST PUT DELETE    | `motion_area_configuration`, `room`, `scene`, `service_group`, `smart_scene`, `zone`    |
+| POST DELETE        | `behavior_script_formula`                                                               |
+| PUT DELETE         | `device`                                                                                |
+| DELETE             | `matter_fabric`                                                                         |
+| PUT and batch PUT  | `light`                                                                                 |
+| PUT                | `bell_button`, `bridge`, `button`, `camera_motion`, `clip`, `contact`                   |
+| PUT                | `convenience_area_motion`, `device_power`, `device_software_update`                     |
+| PUT                | `entertainment`, `geolocation`, `grouped_light`, `grouped_light_level`                  |
+| PUT                | `grouped_motion`, `homekit`, `light_level`, `matter`, `motion`, `motion_area_candidate` |
+| PUT                | `power_output_configuration`, `relative_rotary`, `security_area_motion`, `speaker`      |
+| PUT                | `switch_input_configuration`, `tamper`, `temperature`, `wifi_connectivity`              |
+| PUT                | `zgp_connectivity`, `zigbee_connectivity`, `zigbee_device_discovery`                    |
+| Read only          | `behavior_script`, `bridge_home`                                                        |
 
 The map establishes routes, not every writable field of every service. For
 specialized configuration beyond the payloads below, inspect the discovered
@@ -161,7 +121,8 @@ The eleven convenience tools are `get_bridge_status`, `list_resources`,
 `get_resource`, `set_light_state`, `set_group_state`, `recall_scene`, `create_scene`,
 `update_scene`, `delete_scene`, `update_room`, and `update_zone`. Their normalized
 arguments differ from native Hue fields. Use the discovered schema for the
-selected tool. Examples of convenience arguments:
+selected tool. Recover missing inventory rows with `tool_output_retriever_tool`
+before complete membership or absence claims.
 
 ```json
 { "resource_type": "light", "query": "desk", "fresh": true }
@@ -188,7 +149,7 @@ also differ; a scene creation call does not recall the scene.
 
 ## Resolve targets and capabilities
 
-Start with current inventory reads. Resolve names to resource `id` and `type`;
+For live requests use current inventory. Resolve names to resource `id` and `type`;
 UUIDs in examples are placeholders. Names can collide, and one physical device
 can own multiple services. Traverse `owner`, `services`, `children`, and
 `{"rid":"...","rtype":"..."}` references. Clarify the intended target when

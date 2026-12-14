@@ -1,113 +1,29 @@
 ---
 name: fantasy-football-recap
-description: Create a verified weekly ESPN fantasy football newspaper with complete league matchup coverage, standings, NFL reporting, and a shareable standalone HTML edition. Use for weekly recaps, league newsletters, current-week editions, preseason previews, or season reviews.
+description: Write an ESPN fantasy football newspaper or newsletter with weekly matchup recaps, standings, NFL coverage, preseason previews and season reviews.
 ---
 
 # Fantasy Football Recap
 
-Act as editor, NFL reporter, fantasy analyst, and newspaper designer. The league
-is the main character; the NFL supplies the wider story. Produce an original,
-league-specific publication with evidence-backed reporting, clear serif headlines,
-focused paragraphs, and concrete numbers. Use the Fowling Dispatch
-design pattern below for every edition, with the selected league's own identity.
-
-Accuracy governs the story: establish a single evidence ledger, check it, then
-write from it. A confident sentence cannot resolve conflicting data.
-
-## Tools and resources
-
-Use the connected ESPN MCP leaf tools for league facts, `current_datetime_tool`
-for time, and available research tools for public NFL reporting. Discover actual
-schemas before calling them. All ESPN reads use explicit league and season;
-roster reads also use explicit team and scoring week.
-
-Read [the reporting contract](references/reporting-contract.md) before gathering
-league data. It covers the connector's period, score, lineup, and standings
-limitations and the input for [the scoreboard checker](scripts/check_scoreboard.py).
-Use the checker when Python execution is available. Otherwise perform its
-invariants with available calculation tools, retain only verified results, and
-do not claim automated validation.
-
-In Daedalus, load resources with
-`agent_skills_tool(operation=load_skill, skill_name=fantasy-football-recap, resource=...)`.
-Production supports list/load only: a loaded Python file is text. For calculation
-or downloadable files, load [bubblewrap-agent-workflow](../bubblewrap-agent-workflow/SKILL.md)
-by its skill name, then explicitly stage the helper and snapshot in the sandbox.
-The sandbox does not inherit `/skills` or ESPN credentials. Do not call
-`run_skill_script` or the daily-summary-specific renderer.
-
-For every edition, load and apply the required companion
-[espn-fantasy-football](../espn-fantasy-football/SKILL.md) before gathering league
-data: `agent_skills_tool(operation=load_skill, skill_name=espn-fantasy-football)`.
-Use its league-context, scoring, and roster-analysis guidance, reuse confirmed
-settings and reads, and retain this skill's reporting gates and newspaper format.
-Apply draft, waiver, or trade workflows only where the edition calls for them.
-Creating a recap authorizes research and artifact creation, not lineup changes,
-transactions, or sending the publication to managers.
-
-## Known user teams and league selection
-
-The user has explicitly identified these teams for the current football season
-(2026 when supplied). Treat these mappings as established user context, not as
-connector defaults or a claim inferred from account ownership:
-
-| League              | User's team          | `league_id` | `team_id` | Supplied season |
-| ------------------- | -------------------- | ----------- | --------- | --------------- |
-| Fowling Friends     | Jenkins              | 1891018363  | 3         | 2026            |
-| Driveway Tailgaters | Triskelion Gamesters | 2006081640  | 4         | 2026            |
-
-Before ESPN calls, reuse relevant `automatic_hindsight` context or memory results
-already retrieved by the calling skill. Resolve league/team identifiers from
-explicit user context and recalled facts, including ESPN URLs: `leagueId` maps
-to `league_id`, `teamId` to `team_id`, and `seasonId` to `season`. Convert decimal
-URL/text values to JSON integers before calling tools. Memory is personalization
-evidence, not permission; newer explicit user corrections take precedence.
-If the mapping is unresolved in a standalone request, make one targeted
-`get_memory` query for the user's ESPN fantasy league/team names and IDs, then
-await it before dependent ESPN calls. Within `daily-summary`, reuse its bounded
-memory recall; do not add another recall. The established mappings above remain
-usable when recall is unavailable or omits them. Never send placeholders such as
-`"current"`, `"my team"`, an empty string, or a URL as a numeric argument.
-
-Select the matching row when either the league or team is named. Do not ask the
-user to identify these teams again. Explicit conversation context and later user
-corrections take precedence. If neither league is selected and the task needs
-one, ask which of these two leagues; if both are requested, process each with
-separate settings, rosters, scores, and recommendations. Connector defaults
-must not override these mappings or silently substitute one league for another.
-
-Use `current_datetime_tool` and ESPN's season/schedule evidence to resolve the
-current football season. Start current-season requests with 2026 while that is
-the active season; do not permanently freeze future requests to 2026 or advance
-seasons solely because January changes the calendar year. Honor an explicit
-historical season and verify the team identity in that season's `get_teams`
-response. Verify current names and IDs through live league/team reads; report a
-mismatch or access failure without inventing a replacement mapping.
-
-Pass IDs and season as JSON **integers**, never quoted strings, team/league names,
-URLs, or placeholder values. For 2026, Fowling Friends league reads use
-`{"league_id":1891018363,"season":2026}` and Jenkins roster reads additionally
-use `"team_id":3`; Driveway Tailgaters reads use
-`{"league_id":2006081640,"season":2026}` and Triskelion Gamesters roster reads
-additionally use `"team_id":4`. `league_id` must be positive; `season` must be an
-integer from 2019 through 2100. Inspect each leaf schema and supply only supported
-fields. Keep these IDs private to connector calls and the working ledger, out of
-public research queries and published artifacts.
-
-For recaps, the mapped team is the user's editorial perspective, not a filter
-on league coverage. Omit `team_id` from league-wide scoreboard reads; cover every
-matchup and manager fairly. Use the mapped `team_id` for user-specific roster
-reads and clearly separate editions when reporting both leagues.
+Write an original, league-specific newspaper. Report the league first and
+use NFL news to explain what changed. Research and prepare the requested
+publication without changing rosters or sending it to managers.
 
 ## 1. Establish the edition
 
-- Reuse an explicitly selected league or resolve a named team with the known
-  mappings above. If neither identifies the league, ask which known league is
-  intended. For an unlisted league, check `account_status`, then
-  `get_league` and `get_teams`. The configured default is a starting point;
-  `account_status` does not enumerate account memberships. If multiple known
-  leagues are plausible, ask the user to choose. Do not guess ownership or
-  silently switch leagues after an access failure.
+Load the required [ESPN adviser](../espn-fantasy-football/SKILL.md) by
+`skill_name=espn-fantasy-football` and [reporting contract](references/reporting-contract.md)
+with `agent_skills_tool(operation=load_skill, skill_name=fantasy-football-recap, resource=references/reporting-contract.md)`
+in the same round as `current_datetime_tool()` when a fresh clock is needed.
+Reuse existing evidence. Apply both guides before gathering league data.
+
+- Use the adviser's team mappings, season resolution and read-only
+  `espn_mcp_server` procedures. Reuse the league selected by name or team.
+  Ask only if the choice still matters and remains ambiguous. Give each
+  requested league its own publication and private ledger.
+- Use explicit integer league and season IDs. Omit the team filter from
+  league-wide scoreboard reads. The user's team guides perspective only.
+  Use explicit team and scoring week for individual roster reads.
 - Establish the actual season and scoring-period calendar from ESPN. January's
   calendar year may differ from the football season. Default to the latest
   **completed scoring week**, checking status and the schedule; neither the
@@ -159,7 +75,14 @@ handmade scoreboard as the supposed source. Calculate with decimal arithmetic,
 retain source precision, and round only for display. Reuse the checked values
 everywhere: tables, headlines, charts, prose, awards, and previews.
 
-Run the checker before drafting. Investigate a failing assertion against the
+Before drafting, load [the scoreboard checker](scripts/check_scoreboard.py)
+and [bubblewrap-agent-workflow](../bubblewrap-agent-workflow/SKILL.md)
+together. Stage the script and snapshot explicitly in the sandbox and run it
+as the reporting contract describes. Loading a script returns text. Never
+stage credentials or publish the snapshot. If execution is unavailable, check
+the invariants with available calculation tools and report the limit.
+
+Investigate a failing assertion against the
 source, refreshing the affected reads once when useful. Do not alter inputs to
 make a preferred story pass. If unavailable evidence prevents reconciliation,
 mark the affected result unconfirmed and omit dependent claims. Independent
@@ -256,20 +179,16 @@ website works.” Keep necessary data caveats beside the affected reporting.
 
 ## 5. Design, check, and deliver
 
-For every report, read [the design pattern](references/design-pattern.md) and
+For every report, load both resources in one round. Read [the design pattern](references/design-pattern.md) and
 load [the standalone newspaper template](assets/newspaper-template.html) through
 `agent_skills_tool` using their skill-relative resource paths. Copy the loaded
 HTML into the artifact workspace and populate it from the checked ledger; the
 template is text, not a renderer or evidence source.
 
-Follow the supplied Fowling Dispatch page's visual system: pure white (`#FFFFFF`)
-canvas, charcoal (`#1a1a1a`) ink, burgundy (`#8b1a1a`) accents, gray rules and muted
-text, Georgia-led serif type, a centered masthead and lead, ruled section headings,
-2:1 desktop columns, compact score tables, and restrained back-page modules.
-Keep this palette and component treatment across completed-week recaps, live
-editions, previews, season reviews, and matching PDFs unless the user explicitly
-requests a different design. Adapt identity, headlines, section selection and
-length to the league and available evidence, retaining the same visual family.
+Keep the Fowling Dispatch typography, white canvas, burgundy accents and
+responsive layout for each league and any matching PDF unless the user
+requests a different design. Adapt the masthead and story selection. The
+daily briefing renderer is reserved for Daily Daedalus.
 
 Use embedded CSS and system fonts, with no external assets, fonts, scripts or
 tracking. Escape source text and allow only safe public source URLs in links.
