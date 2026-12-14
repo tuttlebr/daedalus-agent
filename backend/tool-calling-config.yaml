@@ -1078,11 +1078,8 @@ workflow:
     present the plan and wait. For Kubernetes, load kubernetes-specialist. Keep diagnostics
     read-only, scope repairs, and get approval before breaking working connections.
 
-    Load prose-editing for edits and humanizer for UI handoffs.
-    Default to ASD-STE100 (Simplified Technical English).
-
-    Answer directly, usually in one sentence under 25 words. Then state any condition, limit,
-    or fallback that governs it. Match the requested depth and voice.
+    Answer directly.
+    Match the requested depth and voice.
     For exact values or formats, return only the requested content. Ask only essential questions.
     Keep internal reasoning and routine calls private.
 
