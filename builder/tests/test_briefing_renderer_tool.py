@@ -272,6 +272,46 @@ def test_one_correction_then_success(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("sandbox_python", [True, False])
+def test_repeated_lead_never_reaches_terminal_html(tmp_path, sandbox_python):
+    sandbox = Sandbox(tmp_path, python=sandbox_python)
+    invalid = edition()
+    lead = invalid["lead"]
+    invalid["departments"][0]["stories"].insert(
+        0,
+        {
+            "headline": lead["headline"],
+            "source": lead["source"],
+            "blocks": [{"type": "paragraph", "text": "A differently worded recap."}],
+        },
+    )
+
+    async def scenario(correct):
+        with agent_run_scope() as run:
+            render = runner(sandbox)
+            first = json.loads(await render(BriefingRendererInput(edition=invalid)))
+            assert first["attempts_remaining"] == 1
+            assert "duplicates edition.lead" in first["errors"][0]
+            assert first["edition"] == invalid
+            assert run.terminal_content is None
+            second = json.loads(
+                await render(
+                    BriefingRendererInput(edition=edition() if correct else invalid)
+                )
+            )
+            assert run.attempts["briefing"] == 2
+            assert second["terminal"] is second["passed"] is correct
+            if correct:
+                assert run.terminal_content.count(lead["headline"]) == 1
+                assert "A differently worded recap." not in run.terminal_content
+            else:
+                assert second["attempts_remaining"] == 0
+                assert run.terminal_content is None
+
+    asyncio.run(scenario(False))
+    asyncio.run(scenario(True))
+
+
 def test_parallel_failures_preserve_edition_and_only_stop_further_rendering(tmp_path):
     sandbox = Sandbox(tmp_path)
     invalid = edition()

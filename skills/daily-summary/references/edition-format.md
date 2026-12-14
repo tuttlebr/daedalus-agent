@@ -69,8 +69,9 @@ separate Sources section. Image credits appear only in their figure captions.
 A lead or supporting story links a single source. Its headline link and source
 line cite the whole piece: every claim in its headline, dek, and body must be
 supported by that linked source. Naming other documents in the label or detail
-does not cite them. Put facts from other documents in separately sourced
-supporting stories or `briefs` items, each with its own `source`.
+does not cite them. Pick the page that best supports the story. Omit details
+that only another page supports unless they establish a separate development
+that warrants its own sourced story or `briefs` item.
 The run must have fetched and read that page's supporting body; a linked URL
 or search snippet alone is insufficient. Apply the verification and pre-render
 consistency gates in [research-and-sourcing.md](research-and-sourcing.md) before
@@ -145,10 +146,16 @@ still run after structural validation.
 exception or explicit request warrants it, supply an array of independent modules with `title`,
 `source`, and `blocks`. It is reserved for warranted operational evidence, never routine healthy
 counts. A non-empty array requires covered `cluster-infrastructure` coverage.
-Continue ordinary news in the matching department, not here.
+Keep each incident in one place, including when it leads.
 
 Each supporting department contains `desk_key`, `title`, and one or more
-`stories`. A story has `headline`, optional `dek`, `source`, and `blocks`. The
+`stories`. The lead alone satisfies `covered` for its desk. Include a matching
+department only for other stories. Omit empty departments. The renderer checks
+the lead, stories, operation reports and briefs for duplicate headlines and
+overlapping reporting. Check the underlying events even when the wording and
+links differ.
+
+A story has `headline`, optional `dek`, `source`, and `blocks`. The
 renderer lays main-column stories out as equal pairs with a final unpaired
 story spanning the column. Policy-designated rail desks stack stories in a
 single column; Health follows the weather panel near the top of that rail.

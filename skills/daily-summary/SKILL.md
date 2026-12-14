@@ -6,7 +6,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Brandon Tuttle <tuttlebr@duck.com>
-  version: 5.3.0
+  version: 5.4.0
   tags:
     - daily-briefing
     - html
@@ -56,8 +56,8 @@ on the public lead's central claim and every precise public-source number,
 even when the fetched page appears exact. Verify private claims only through
 their authenticated tools; read full mail bodies and calendar details before
 turning them into actions. Apply the sourcing reference's verification and
-pre-render consistency gates. Split findings from other documents
-into separately sourced stories or briefs. Keep coverage ledgers and privacy
+pre-render consistency gates. Give independent findings from other documents
+their own citations. Keep coverage ledgers and privacy
 checks internal; do not repeat restricted values, identifying fragments or
 revealing aliases merely to say they were omitted.
 
@@ -264,6 +264,11 @@ beside affected reporting, without a desk-by-desk list.
 
 ### 4. Edit the front page and source images
 
+Publish each development once across the entire edition, including briefs and
+the text fallback. Before drafting, group reports by who did what, when, and
+what changed for the reader. Choose the strongest verified source for each
+group. A new headline, outlet, angle or desk does not make a second story.
+
 Choose the strongest verified news lead for the reader and set `lead.desk_key`.
 Give Technology, Business and Health priority, and Sports first attention during
 football season when lineup or waiver decisions are live. A consequential World
@@ -278,8 +283,15 @@ Rank remaining reporting by consequence and deadline. Preserve scientific and
 technical mechanisms, source dates and comparison conditions; cut low-relevance
 items first. Keep weather, actionable mail and calendar in the personal rail.
 
+The lead already covers its desk. Keep its useful details in the lead paragraphs
+or snapshot. Omit that department if no other development merits a story.
+For each remaining item, ask what the reader would learn if the lead and
+earlier items were still on the page. Cut recaps and rank the next distinct
+story first. Never pad a desk to complete a pair.
+
 Give every team with verified in-season information its own sourced entry in
-the `sports` department titled `Sports`. Name the sport for both Michigan
+the `sports` department titled `Sports`. A Sports lead counts as that entry
+for its team or fantasy beat. Name the sport for both Michigan
 State teams. Keep fantasy football in its own story. Carry the
 same team entries and links into the text fallback.
 
@@ -310,8 +322,7 @@ this is an editorial target, not a validation limit. A somewhat longer lead is
 acceptable when it preserves useful reporting and avoids another model pass.
 Do not rerun synthesis or rendering solely to shorten an otherwise valid edition.
 An optional snapshot still has at most five rows.
-Continue a lead’s deeper reporting in its department. Reserve
-`operations_details` for warranted operational exceptions. Put all remaining calendar and mail items in
+Reserve `operations_details` for warranted operational exceptions. Put all remaining calendar and mail items in
 their arrays; the renderer moves overflow down the personal rail without
 dropping it.
 
@@ -348,7 +359,9 @@ transcribe those fixed resources or use sandbox commands to assemble the edition
 
 If the tool returns validation errors with `attempts_remaining=1`, correct the
 reported fields together and submit the object once more while workflow time
-allows. Rebuild the affected object or array from the verified source material;
+allows. For duplicates, keep one account with the facts its citation supports.
+Remove empty departments and reconcile coverage. Keep the lead desk covered.
+Rebuild the affected object or array from the verified source material;
 do not patch delimiters or inspect successive string slices. A successful shell
 command is not evidence that an edition passes validation.
 
@@ -356,7 +369,8 @@ The renderer allows two attempts per request. On success it delivers the exact
 validated HTML in the required single `html` fence. If rendering remains
 unavailable, `attempts_remaining=0`, or workflow time prevents a correction, use
 the returned edition and collected sources to deliver the useful reporting as a
-plain-text briefing with source links. State that the HTML edition could not be
+plain-text briefing with source links. Apply the same one-story rule even if
+the rejected draft repeats an event. State that the HTML edition could not be
 validated and put material source gaps beside the affected reporting. Do not
 claim attempts are exhausted unless the returned counter says so. Keep unsupported
 claims out of the fallback. Do not restart the research, bypass validation by writing your own HTML,

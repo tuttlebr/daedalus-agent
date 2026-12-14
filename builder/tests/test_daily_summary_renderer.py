@@ -73,8 +73,15 @@ class _Anchors(HTMLParser):
 
 
 def _append_department(edition, key):
-    story = copy.deepcopy(edition["departments"][0]["stories"][0])
-    story["headline"] = f"Synthetic reporting for {key}"
+    story = {
+        "headline": f"Synthetic reporting for {key}",
+        "source": {
+            "kind": "web",
+            "label": "Fixture",
+            "url": f"https://example.org/{key}",
+        },
+        "blocks": [{"type": "paragraph", "text": f"Update for {key}."}],
+    }
     edition["departments"].append(
         {"desk_key": key, "title": key.title(), "stories": [story]}
     )
@@ -282,6 +289,136 @@ def test_duplicate_department_keys_are_still_invalid():
 
     with pytest.raises(renderer.RenderError, match="duplicate desk key"):
         _render(edition)
+
+
+def test_duplicate_headline_and_coverage_errors_are_reported_together(tmp_path):
+    edition = _edition()
+    story = edition["departments"][0]["stories"][0]
+    story["headline"] = edition["lead"]["headline"].upper().replace(",", "  ") + "!"
+    edition["departments"].pop()
+    original = copy.deepcopy(edition)
+
+    with pytest.raises(renderer.RenderError) as exc:
+        _render(edition)
+
+    assert edition == original
+    assert "covered desk opinion must have reporting" in exc.value.errors
+    assert "edition.departments[0].stories[0] duplicates edition.lead" in str(exc.value)
+    assert story["headline"] not in str(exc.value)
+    assert story["source"]["url"] not in str(exc.value)
+
+    # The lead alone covers Technology, even without a department.
+    edition["departments"].pop(0)
+    next(x for x in edition["coverage"] if x["desk_key"] == "opinion")["status"] = (
+        "quiet"
+    )
+    document, manifest, _ = _render(edition)
+    assert document.count(edition["lead"]["headline"]) == 1
+    assert 'data-department="technology"' not in document
+    assert _validate(tmp_path, document, manifest)["passed"]
+
+
+def test_same_article_reworded_across_desks_but_distinct_updates_are_allowed():
+    edition = _edition()
+    edition["lead"].update(
+        headline="River County approves a new library",
+        dek="The project will replace the branch on Oak Street.",
+        paragraphs=["The county vote sets construction in motion."],
+        source={
+            "kind": "web",
+            "label": "Council",
+            "url": "https://county.example/news?id=41",
+        },
+    )
+    story = edition["departments"][1]["stories"][0]
+    story.update(
+        headline="Funding secured for Oak Street branch",
+        dek=None,
+        blocks=[
+            {"type": "paragraph", "text": "Council members agreed to build a library."}
+        ],
+        source={
+            "kind": "web",
+            "label": "News desk",
+            "url": "https://COUNTY.example:443/news/?utm_source=rss&id=41#vote",
+        },
+    )
+    with pytest.raises(
+        renderer.RenderError,
+        match=r"departments\[1\].stories\[0\] duplicates edition.lead",
+    ):
+        _render(edition)
+
+    story["source"]["url"] = "https://county.example/news?id=42"
+    story["blocks"][0]["text"] = "A contractor won the library furnishing contract."
+    story["headline"] = "Oak Street branch awards contract"
+    assert "news?id=42" in _render(edition)[0]
+
+    # Two unrelated votes can share one minutes page.
+    story["source"]["url"] = edition["lead"]["source"]["url"]
+    story["headline"] = "Zoning changes near the waterfront"
+    story["blocks"][0]["text"] = "The east bank now allows shops."
+    assert story["headline"] in _render(edition)[0]
+
+
+def test_similar_reporting_on_different_pages_cannot_move_to_a_rail_or_brief():
+    edition = _edition()
+    story = edition["departments"][1]["stories"][0]
+    story["headline"] = "Pine Valley adds a Saturday bus"
+    story["dek"] = None
+    story["blocks"] = [
+        {
+            "type": "paragraph",
+            "text": (
+                "Starting in May, a free Saturday bus connects Pine Valley station "
+                "with the county clinic every hour."
+            ),
+        }
+    ]
+    health = edition["departments"][2]["stories"][0]
+    assert edition["departments"][2]["desk_key"] == "health"
+    health["headline"] = "Free trips to the county clinic"
+    health["dek"] = None
+    health["blocks"] = [
+        {
+            "type": "paragraph",
+            "text": (
+                "From May, the Saturday bus runs hourly from Pine Valley station "
+                "to the county clinic at no charge."
+            ),
+        }
+    ]
+    brief = edition["operations_details"][0]["blocks"]
+    brief.append(
+        {
+            "type": "briefs",
+            "items": [
+                {
+                    "title": "Rail passengers get a clinic shuttle",
+                    "body": health["blocks"][0]["text"],
+                }
+            ],
+        }
+    )
+    with pytest.raises(renderer.RenderError) as exc:
+        _render(edition)
+    errors = exc.value.errors
+    assert len(errors) == 2
+    assert (
+        "departments[2].stories[0] duplicates edition.departments[1].stories[0]"
+        in errors[0]
+    )
+    assert (
+        f"operations_details[0].blocks[{len(brief)-1}].items[0] duplicates" in errors[1]
+    )
+
+
+def test_distinct_reports_can_share_a_tool():
+    edition = _edition()
+    first, second = edition["departments"][0]["stories"][:2]
+    first["source"] = second["source"] = edition["operations_details"][0]["source"]
+    document, _, _ = _render(edition)
+    assert all(story["headline"] in document for story in (first, second))
 
 
 def test_story_ids_are_not_accepted_as_an_anchor_override():

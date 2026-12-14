@@ -55,9 +55,12 @@ words, and optionally one table with at most five rows. Opening word counts
 guide editing; they do not invalidate an edition. Accept a somewhat longer
 lead to preserve reporting and avoid another model pass. Captions, table text
 and attribution never cause a word-count rejection. `verdict` is optional and useful only
-for an actual operational condition. Continue an important mechanism or detailed
-comparison in the same desk below the lead; do not cut it just to hit a reading
-time. Do not duplicate the lead story in full.
+for an actual operational condition. Keep important mechanisms and comparisons
+in the lead itself. The next headline must introduce a different development.
+For example, a model launch and its published benchmark results belong in one
+story. A separate decision by a customer to deploy it can stand on its own
+when a verified source documents the decision. Lead that story with the
+customer's decision and skip the launch recap.
 
 The personal agenda opens with four agenda items and two mail actions; the
 renderer preserves the remainder and three-day look-ahead below them in that

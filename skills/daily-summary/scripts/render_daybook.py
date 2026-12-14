@@ -7,13 +7,15 @@ import json
 import re
 import runpy
 import sys
+import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 FORMAT_VERSION = "daily-daedalus/v1"
 DAYBOOK_VERSION = "4"
@@ -195,6 +197,102 @@ class SourceRegistry:
     @property
     def count(self) -> int:
         return len(self._items)
+
+
+def _article_key(item: dict[str, Any]) -> tuple | None:
+    """Compare citations without rewriting the links delivered to the reader."""
+    source = item.get("source") or {}
+    if source.get("kind") != "web":
+        return None
+    url = urlsplit(source["url"])
+    query = sorted(
+        (key, value)
+        for key, value in parse_qsl(url.query, keep_blank_values=True)
+        if not key.lower().startswith("utm_") and key.lower() not in {"gclid", "fbclid"}
+    )
+    path = url.path.rstrip("/")
+    if not path and not query:
+        return None
+    return url.netloc.lower().removesuffix(":443"), path, tuple(query)
+
+
+def _reporting_items(edition: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    # Use input indices. Layout splits departments into columns and reorders them.
+    yield "edition.lead", edition["lead"]
+    for i, department in enumerate(edition["departments"]):
+        for j, story in enumerate(department["stories"]):
+            yield f"edition.departments[{i}].stories[{j}]", story
+    for i, operation in enumerate(edition["operations_details"]):
+        yield f"edition.operations_details[{i}]", operation
+
+
+def _stories_and_briefs(
+    edition: dict[str, Any],
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    for path, item in _reporting_items(edition):
+        yield path, item
+        for i, block in enumerate(item.get("blocks", [])):
+            if block["type"] == "briefs":
+                for j, brief in enumerate(block["items"]):
+                    yield f"{path}.blocks[{i}].items[{j}]", brief
+
+
+def _words_for_comparison(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+_COMMON_WORDS = frozenset(
+    "a an and are as at be by for from has in is it of on or that the to was will with".split()
+)
+
+
+def _story_copy(item: dict[str, Any]) -> tuple[str, ...]:
+    # Briefs have their own comparison. Photo credits, column headings and
+    # source labels often recur on unrelated stories.
+    parts = [item.get("body", ""), *item.get("paragraphs", [])]
+    for block in item.get("blocks", []):
+        if block["type"] == "paragraph":
+            parts.append(block["text"])
+        elif block["type"] == "list":
+            parts.extend(block["items"])
+    return _words_for_comparison(" ".join(parts))
+
+
+def _duplicate_story_errors(edition: dict[str, Any]) -> Iterator[str]:
+    """Flag repeated reporting without discarding facts or merging citations."""
+    headlines: dict[tuple[str, ...], str] = {}
+    bodies: dict[tuple[str, ...], str] = {}
+    reports: list[tuple[str, tuple | None, set[str]]] = []
+    for path, item in _stories_and_briefs(edition):
+        headline = _words_for_comparison(item.get("headline") or item.get("title", ""))
+        body = _story_copy(item)
+        previous = headlines.get(headline) or bodies.get(body)
+        if headline:
+            headlines.setdefault(headline, path)
+        if len(body) >= 5:
+            bodies.setdefault(body, path)
+
+        article = _article_key(item)
+        dek = _words_for_comparison(item.get("dek") or "")
+        terms = set(headline + dek + body) - _COMMON_WORDS
+        if previous is None and len(terms) >= (3 if article else 8):
+            for other, page, words in reports:
+                common = len(words & terms)
+                # Measure containment so a short recap cannot hide in a long
+                # lead. A common page is supporting evidence, never proof alone.
+                overlap = common / min(len(words), len(terms))
+                same_page = article is not None and article == page
+                if (same_page and common >= 3 and overlap >= 0.25) or (
+                    common >= 8 and overlap >= 0.6
+                ):
+                    previous = other
+                    break
+            reports.append((path, article, terms))
+        if previous:
+            yield (
+                f"{path} duplicates {previous}. Keep one sourced account, remove "
+                "empty departments and update coverage. The lead covers its desk."
+            )
 
 
 def _table(columns: Any, rows: Any, path: str, *, maximum_rows: int = 20) -> str:
@@ -926,29 +1024,32 @@ def render_daybook(
     manifest, statuses = _coverage_manifest(edition.get("coverage"), policy)
 
     manifest["lead_desk"] = lead_key
+    # There is only one correction turn. Report duplicate and coverage problems
+    # together so a coverage-only repair cannot publish the duplicate.
+    errors = _validation_errors()
     if statuses.get(lead_key) != "covered":
-        raise RenderError("the selected lead desk must be covered")
+        errors.append("the selected lead desk must be covered")
     if operations_html and statuses.get("cluster-infrastructure") != "covered":
-        raise RenderError("operations_details requires covered cluster-infrastructure")
+        errors.append("operations_details requires covered cluster-infrastructure")
     if statuses.get("weather") != _text(
         _object(edition["day_ahead"]["weather"], "edition.day_ahead.weather").get(
             "status"
         ),
         "edition.day_ahead.weather.status",
     ):
-        raise RenderError("weather coverage status must match day_ahead.weather.status")
+        errors.append("weather coverage status must match day_ahead.weather.status")
     if statuses.get("email-calendar") != _text(
         _object(
             edition["day_ahead"]["email_calendar"], "edition.day_ahead.email_calendar"
         ).get("status"),
         "edition.day_ahead.email_calendar.status",
     ):
-        raise RenderError(
+        errors.append(
             "email-calendar coverage status must match day_ahead.email_calendar.status"
         )
     for key, _ in navigation:
         if statuses.get(key) != "covered":
-            raise RenderError(f"department {key} must have covered status")
+            errors.append(f"department {key} must have covered status")
     reported_keys = {lead_key, "weather", "email-calendar"} | {
         key for key, _ in navigation
     }
@@ -956,7 +1057,10 @@ def render_daybook(
         reported_keys.add("cluster-infrastructure")
     for key, status in statuses.items():
         if status == "covered" and key not in reported_keys:
-            raise RenderError(f"covered desk {key} must have reporting")
+            errors.append(f"covered desk {key} must have reporting")
+    errors.extend(_duplicate_story_errors(edition))
+    if errors:
+        raise RenderError(errors)
 
     lead_label = next(
         item["label"] for item in policy["desks"] if item["key"] == lead_key

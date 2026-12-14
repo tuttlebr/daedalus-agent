@@ -359,8 +359,10 @@ shared idea with Alicia only when it is genuinely specific and useful.
   structured source object without exposing credentials, opaque identifiers,
   or raw personal content. Do not assemble a separate Sources section. Never
   fabricate a public URL for a Kubernetes, UniFi, Gmail, or Calendar result.
-- Use one fact in one best location. Cross-reference or reinterpret it instead
-  of repeating forecast, cluster, schedule, or release copy across desks.
+- Group coverage of the same event across outlets and desks. Use additional
+  accounts to check the facts. Publish one account with the strongest direct
+  support. A desk whose only finding already appears elsewhere has no separate
+  story. Mark it `quiet` only if its required checks succeeded.
 - If authoritative sources disagree, state the disagreement or omit the claim.
 - If a cadence-appropriate check has no material result, mark the desk `quiet`.
 
@@ -368,6 +370,11 @@ shared idea with Alicia only when it is genuinely specific and useful.
 
 Perform one reconciliation pass before rendering or delivering a text fallback:
 
+- Compare the central claim of every story, brief and operations item with
+  the lead and each other. If two would give the same answer to “What changed
+  today?”, keep the stronger one. Preserve useful details supported by its
+  source, including the actual event date. Check that the remaining stories
+  account for every `covered` desk. The lead counts once for its own desk.
 - Compare every repeated figure in headlines, deks, body text, captions, alt text,
   tables and personal modules with the same verified source value, unit, period
   and status. Recalculate derived values from those inputs. Resolve mismatches
