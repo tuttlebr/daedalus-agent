@@ -15,6 +15,16 @@ const areas = [
   'automations',
 ] as const;
 
+/** Match scheduling.needs_reconciliation, even after a run ages out of history. */
+export function needsVerification(item: AutonomyAction): boolean {
+  return (
+    item.kind === 'automation' &&
+    !(item.runId && item.verifiedRunId === item.runId) &&
+    (item.status === 'uncertain' ||
+      (item.status === 'failed' && item.outcome?.mutationAttempted === true))
+  );
+}
+
 /** The dashboard receives current work and short public notes, never stored
  * runs, notes, briefings, raw evidence, observed state or repeated history. */
 export function dashboardState(
@@ -54,6 +64,12 @@ export function dashboardState(
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
       ...(latest ? { runId: latest.id } : {}),
+      ...(needsVerification(item) && item.runId
+        ? { verificationRunId: item.runId }
+        : {}),
+      ...(item.runId && item.verifiedRunId === item.runId
+        ? { verified: true }
+        : {}),
       ...(outcome && (latest || item.kind === 'automation')
         ? { lastRunAt: lastRunAt(item) }
         : {}),

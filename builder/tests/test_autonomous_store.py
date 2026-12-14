@@ -244,7 +244,9 @@ def test_worker_saves_report_failure_and_never_replays_action(
     assert saved["status"] == status
     assert saved["outcome"] == state["runs"][0]["outcome"]
     assert saved["outcome"]["mutationAttempted"] is attempted
-    assert "valid final report" in saved["outcome"]["summary"]
+    assert "did not pass validation" in saved["outcome"]["summary"]
+    assert state["runs"][0]["reportFailure"]["mutationAttempted"] is attempted
+    assert "reportFailure" not in saved
     assert store.claim(user, item["id"]) is None
 
 

@@ -204,3 +204,22 @@ def test_backend_returns_on_explicit_terminal_while_connection_stays_open(
 def test_backend_rejects_malformed_terminal_choices(backend_stream, choice):
     with pytest.raises(RunAbortedError, match="invalid stream event"):
         backend_stream(_PARTIAL + "data: " + json.dumps({"choices": [choice]}) + "\n\n")
+
+
+def test_report_failure_diagnostics_are_bounded(backend_stream):
+    for reason, count, expected in [
+        ("summary_format", 2, ("summary_format", 2)),
+        ("PRIVATE", True, ("report_validation", None)),
+    ]:
+        frame = {
+            "error": {
+                "code": "invalid_autonomy_report",
+                "mutation_attempted": False,
+                "reason": reason,
+                "submissions": count,
+            }
+        }
+        with pytest.raises(InvalidReportError) as error:
+            backend_stream("event: error\ndata: " + json.dumps(frame) + "\n\n")
+        assert (error.value.reason, error.value.submissions) == expected
+        assert "PRIVATE" not in str(error.value)

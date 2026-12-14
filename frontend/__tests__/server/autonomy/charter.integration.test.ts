@@ -25,6 +25,37 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         redis.getRedis().disconnect();
       }
     });
+    it('only one simultaneous acknowledgement clears the hold', async () => {
+      const user = 'charter-' + crypto.randomUUID();
+      users.push(user);
+      const state = store.emptyState();
+      state.actions.item = {
+        id: 'item',
+        runId: 'current',
+        kind: 'automation',
+        responsibility: 'automations',
+        dueAt: 1,
+        createdAt: 1,
+        updatedAt: 2,
+        attempts: 1,
+        status: 'uncertain',
+        payload: { ruleId: 'custom' },
+        outcome: { status: 'uncertain', summary: 'Check the service.' },
+      };
+      await redis
+        .getRedis()
+        .set(store.autonomyKey(user, 'state'), JSON.stringify(state));
+      const results = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          store.verifyAutomation(user, 'item', 'current'),
+        ),
+      );
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const updated = await store.getState(user);
+      expect(updated.actions.item.verifiedRunId).toBe('current');
+      expect(updated.actions.item.outcome).toEqual(state.actions.item.outcome);
+      expect(updated.schedules['automation:custom']).toBeGreaterThan(0);
+    });
     it('concurrent settings patches preserve independent responsibility changes', async () => {
       const user = `charter-${process.pid}-${Date.now()}`;
       users.push(user);

@@ -98,6 +98,8 @@ export interface AutonomyAction {
   updatedAt: number;
   attempts: number;
   runId?: string;
+  verifiedRunId?: string;
+  verifiedAt?: number;
   cancelledByUser?: boolean;
   payload: Record<string, unknown>;
   outcome: Outcome | null;
@@ -154,7 +156,14 @@ export interface AutonomyState {
 
 export interface AutonomyView {
   version: 2;
-  actions: Record<string, AutonomyAction & { lastRunAt?: number }>;
+  actions: Record<
+    string,
+    AutonomyAction & {
+      lastRunAt?: number;
+      verificationRunId?: string;
+      verified?: boolean;
+    }
+  >;
   proposals: Record<
     string,
     Pick<Proposal, 'id' | 'title' | 'benefit' | 'status' | 'updatedAt'>

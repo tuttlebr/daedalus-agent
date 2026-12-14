@@ -340,7 +340,15 @@ class ActionOutcome(Contract):
             hints.append("Put the handoff on one line.")
         if len(value.split()) > 80:
             hints.append("Shorten the handoff to at most 80 words.")
-        if len(re.findall(r"[.!?](?:\s+|$)", value)) > 3:
+        # A time or title inside a sentence is not a sentence boundary.
+        # Keep a final period, and count "p.m. The ..." as two sentences.
+        prose = re.sub(
+            r"\b(?:[ap]\.m|e\.g|i\.e)\.(?=\s+(?:[a-z0-9]|Eastern\b|[ECMP][SD]?T\b))"
+            r"|\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.(?=\s+[A-Z])",
+            "",
+            value,
+        )
+        if len(re.findall(r"[.!?](?:\s+|$)", prose)) > 3:
             hints.append("Use at most three sentences.")
         if hints:
             raise SummaryFormatError(" ".join(hints))

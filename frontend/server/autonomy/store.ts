@@ -9,6 +9,7 @@ import type {
 
 import { applyConfigPatch, defaultConfig } from './config';
 import { applyAutomationPlan } from './planning';
+import { needsVerification } from './presentation';
 
 import { updateJsonAtomically } from '@/server/atomicJson';
 import { getRedis } from '@/server/session/redis';
@@ -177,6 +178,51 @@ export async function requestResponsibility(
   await notify(userId);
   return selectedId;
 }
+/** Acknowledge one specific attempt. Never dispatch or enable work here. */
+export async function verifyAutomation(
+  userId: string,
+  actionId: string,
+  runId: string,
+): Promise<boolean> {
+  const result = await updateJsonAtomically<AutonomyState>(
+    autonomyKey(userId, 'state'),
+    (state) => {
+      const item = state?.actions[actionId];
+      if (
+        !state ||
+        !item ||
+        !runId ||
+        item.runId !== runId ||
+        !needsVerification(item)
+      )
+        return null;
+      const ruleId = item.payload.ruleId;
+      if (
+        typeof ruleId !== 'string' ||
+        !ruleId ||
+        Object.values(state.actions).some(
+          (other) =>
+            other.kind === 'automation' &&
+            other.id !== actionId &&
+            other.payload.ruleId === ruleId &&
+            (other.updatedAt >= item.updatedAt ||
+              ['pending', 'running'].includes(other.status)),
+        )
+      )
+        return null;
+      const now = Date.now();
+      item.verifiedRunId = runId;
+      item.verifiedAt = now;
+      // Mark the current window consumed, including any missed daily slot.
+      state.schedules['automation:' + ruleId] = now;
+      return state;
+    },
+  );
+  if (!result) return false;
+  await notify(userId);
+  return true;
+}
+
 export async function cancelAction(
   userId: string,
   actionId: string,

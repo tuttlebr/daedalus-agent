@@ -504,7 +504,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         # Internal authentication middleware protects this endpoint. Use the
         # worker's authoritative model before Rust publishes a terminal result.
         from autonomous_agent.charter import CharterOutput, ObservationError
-        from autonomous_agent.prompt import discovery_summary, validation_problem
+        from autonomous_agent.prompt import (
+            fallback_summary,
+            validated_findings,
+            validation_problem,
+        )
 
         authenticated_user_id_from_context()
         try:
@@ -513,8 +517,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 output.check_task(task_kind)
         except ValidationError as exc:
             result = {"problem": validation_problem(exc)}
-            if note := discovery_summary(body, task_kind, exc):
-                result["fallback_summary"] = note
+            if task_kind and (findings := validated_findings(body, task_kind, exc)):
+                result["summary_only"] = True
+                if note := fallback_summary(findings, task_kind):
+                    result["fallback_summary"] = note
             return result
         except ObservationError as exc:
             return {"problem": str(exc)}

@@ -6,7 +6,11 @@ from datetime import datetime
 
 import pytest
 from autonomous_agent.charter import CalendarEvent, CharterConfig, CharterOutput
-from autonomous_agent.prompt import discovery_summary, parse_structured_output
+from autonomous_agent.prompt import (
+    fallback_summary,
+    parse_structured_output,
+    validated_findings,
+)
 from autonomous_agent.scheduling import (
     accept_observations,
     action,
@@ -389,7 +393,8 @@ def test_discovery_note_requires_a_complete_task_and_only_a_format_error(
     original = deepcopy(body)
     with pytest.raises(ValidationError) as exc:
         CharterOutput.model_validate(body)
-    assert discovery_summary(body, kind, exc.value) == expected
+    candidate = validated_findings(body, kind, exc.value)
+    assert (fallback_summary(candidate, kind) if candidate else None) == expected
     assert body == original
 
 
@@ -756,3 +761,77 @@ def test_partial_lighting_handoff_keeps_unavailable_devices_explicit():
     )
     assert result.outcome.status == "partial"
     assert "offline" in result.outcome.summary
+
+
+def test_time_abbreviations_do_not_split_a_sentence():
+    text = (
+        "The check ran at 9 a.m. Eastern. The service answered. Check again tomorrow."
+    )
+    assert output(outcome={"status": "failed", "summary": text}).outcome.summary == text
+    with pytest.raises(ValidationError, match="three sentences"):
+        output(
+            outcome={
+                "status": "failed",
+                "summary": "Check at 9 p.m. Try again. Wait. Check status.",
+            }
+        )
+
+
+def test_new_discovery_rechecks_only_proven_unattempted_calendar_work():
+    state, config = empty_state(), CharterConfig(maxAttempts=2)
+    task = action("calendar_discovery", "check", NOW)
+
+    def discover(at):
+        accept_observations(state, task, output(calendarEvents=[event()]), config, at)
+        return next(iter(state["actions"].values()))
+
+    prior = discover(NOW)
+    prior.update(
+        status="failed",
+        attempts=1,
+        recheckCalendar=True,
+        outcome={"mutationAttempted": False},
+    )
+    later = NOW + config.responsibilities.calendar.intervalSeconds * 1000
+    assert discover(later - 1)["status"] == "failed"
+    prior["outcome"]["mutationAttempted"] = True
+    assert discover(later)["status"] == "failed"
+    prior["outcome"]["mutationAttempted"] = False
+    assert discover(later)["status"] == "pending"
+    assert prior["attempts"] == 1
+    prior.update(status="failed", attempts=2)
+    assert discover(later + 1000)["status"] == "failed"
+
+
+def test_owner_confirmation_only_releases_exact_hold_without_catching_up():
+    config = CharterConfig.model_validate(
+        {
+            "responsibilities": {
+                "automations": {
+                    "rules": [
+                        {
+                            "id": "custom",
+                            "title": "Example",
+                            "instructions": "Check",
+                            "allowedTools": ["clock"],
+                            "dailyTimes": ["12:00"],
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    state = empty_state()
+
+    def scheduled(now):
+        schedule(state, config, now)
+        return [v for v in state["actions"].values() if v["kind"] == "automation"]
+
+    (first,) = scheduled(NOW)
+    first.update(status="uncertain", runId="attempt", verifiedRunId="older")
+    tomorrow = ms("2026-11-08T12:00:00-05:00")
+    assert len(scheduled(tomorrow)) == 1
+    first["verifiedRunId"] = "attempt"
+    state["schedules"]["automation:custom"] = tomorrow
+    assert len(scheduled(tomorrow + 1000)) == 1
+    assert len(scheduled(tomorrow + 86400000)) == 2

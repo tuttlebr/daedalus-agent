@@ -212,6 +212,8 @@ def schedule(state: dict, config: CharterConfig, timestamp: int) -> None:
 
 
 def needs_reconciliation(item: dict) -> bool:
+    if item.get("runId") and item.get("verifiedRunId") == item["runId"]:
+        return False
     return item["kind"] == "automation" and (
         item["status"] == "uncertain"
         or (
@@ -351,6 +353,16 @@ def accept_observations(
                 prior["status"] == "uncertain"
                 and prior["attempts"] < config.maxAttempts
             )
+            # Only a fresh discovery can reconsider a failed report. A matching
+            # remote marker or a user dismissal still takes precedence.
+            report_recheck = (
+                prior["status"] == "failed"
+                and prior.get("recheckCalendar") is True
+                and (prior.get("outcome") or {}).get("mutationAttempted") is False
+                and prior["attempts"] < config.maxAttempts
+                and timestamp - prior["updatedAt"]
+                >= config.responsibilities.calendar.intervalSeconds * 1000
+            )
             waiting_on_source = (
                 prior["status"] == "failed"
                 and (prior.get("outcome") or {}).get("status") == "deferred"
@@ -362,11 +374,12 @@ def accept_observations(
                 changed_back
                 or reconcile_unknown
                 or waiting_on_source
+                or report_recheck
                 or prior["status"] == "cancelled"
             ):
                 # Preserve uncertain attempt counts; a source revision returning
                 # after another revision is a new reconciliation, not a retry.
-                if not reconcile_unknown:
+                if not (reconcile_unknown or report_recheck):
                     prior["attempts"] = 0
                 prior.update(status="pending", dueAt=timestamp, updatedAt=timestamp)
                 pending += 1

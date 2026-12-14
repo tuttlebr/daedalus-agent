@@ -428,7 +428,9 @@ def main(image, redis_image, preparation):
                 error = result["errors"][0]["error"]
                 require(
                     error.get("code") == "invalid_autonomy_report"
-                    and error.get("mutation_attempted") is expected_report_failure,
+                    and error.get("mutation_attempted") is expected_report_failure
+                    and error.get("reason") in ("summary_format", "report_validation")
+                    and error.get("submissions") in (2, 3),
                     "Missing report failure or incorrect mutation receipt",
                 )
                 require(
@@ -613,10 +615,64 @@ def main(image, redis_image, preparation):
                 "Summary repair offered action tools",
             )
         still_too_many = completion(summary="First. Second. Third. Fourth. Fifth.")
-        execute(
+        result = execute("sports_discovery", [sentences, still_too_many])
+        require(result["games"] == [game], "A revision silently dropped the game")
+        revision = call(
+            "submit_autonomous_result", outcome={"summary": "One game found."}
+        )
+        for note in ("One. Two. Three. Four.", "a" * 601):
+            original = copy.deepcopy(valid)
+            original["arguments"]["outcome"]["summary"] = note
+            original["arguments"]["notes"] = "Keep this finding."
+            result = execute("sports_discovery", [original, revision])
+            require(
+                result["games"] == [game]
+                and result["notes"] == "Keep this finding."
+                and result["outcome"]["evidence"]
+                == valid["arguments"]["outcome"]["evidence"]
+                and result["outcome"]["summary"] == "One game found.",
+                "Summary correction changed findings",
+            )
+            offered = peers.requests[-1]["tools"]
+            require(
+                len(offered) == 1
+                and list(
+                    offered[0]["parameters"]["properties"]["outcome"]["properties"]
+                )
+                == ["summary"],
+                "Summary correction exposed unrelated fields",
+            )
+        for kind in (
             "sports_discovery",
-            [sentences, still_too_many],
-            expected_report_failure=False,
+            "calendar_discovery",
+            "cluster_maintenance",
+            "evolution",
+        ):
+            result = execute(
+                kind, [call("current_datetime_tool"), still_too_many, still_too_many]
+            )
+            require(
+                result["outcome"]["status"] == "completed"
+                and result["outcome"]["evidence"]
+                and len(peers.requests) == 3,
+                "Completed read lost to repeated formatting errors",
+            )
+        unsafe = completion("partial", summary="First. Second. Third. Fourth.")
+        execute("sports_discovery", [unsafe, unsafe], expected_report_failure=False)
+        execute(
+            "cluster_maintenance",
+            [
+                call("k8s_mcp_server__connect"),
+                call("k8s_mcp_server__rolloutRestart", id="once"),
+                call("k8s_mcp_server__getEvents"),
+                still_too_many,
+                still_too_many,
+            ],
+            expected_report_failure=True,
+        )
+        require(
+            [i["name"] for i in peers.remote] == ["rolloutRestart", "getEvents"],
+            "Report repair repeated the write",
         )
         result = execute(
             "sports_discovery",

@@ -1,7 +1,7 @@
 //! Autonomous results use validated tool arguments, never free-form model text.
 use anyhow::{Result, bail};
 use rig_core::completion::ToolDefinition;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const TOOL: &str = "submit_autonomous_result";
 pub const INVALID_REPORT_MESSAGE: &str = "The automation could not produce a valid final report";
@@ -10,6 +10,8 @@ pub const INVALID_REPORT_MESSAGE: &str = "The automation could not produce a val
 #[derive(Debug)]
 pub struct InvalidReport {
     pub mutation_attempted: bool,
+    pub summary_only: bool,
+    pub submissions: usize,
 }
 
 impl std::fmt::Display for InvalidReport {
@@ -26,7 +28,47 @@ pub struct Validation {
     pub problem: String,
     #[serde(default)]
     pub fallback_summary: Option<String>,
+    #[serde(default)]
+    pub summary_only: bool,
 }
+/// Retain the validated findings for this run only. The original schema in
+/// the catalog remains authoritative after merging the correction.
+pub struct SummaryRepair {
+    pub findings: Value,
+    pub fallback: Option<String>,
+}
+
+impl SummaryRepair {
+    pub fn advertise(tool: &mut ToolDefinition) {
+        tool.description = "Send only outcome.summary in one short paragraph. The original findings are saved for this correction.".into();
+        tool.parameters = json!({
+            "type":"object", "additionalProperties":false, "required":["outcome"],
+            "properties":{"outcome":{
+                "type":"object","additionalProperties":false,"required":["summary"],
+                "properties":{"summary":{"type":"string","minLength":1,"maxLength":600,
+                    "description":"One line, at most three sentences and 80 words."}}
+            }}
+        });
+    }
+
+    pub fn merge(&self, revision: &Value) -> Value {
+        let mut result = self.findings.clone();
+        result["outcome"]["summary"] = revision["outcome"]["summary"].clone();
+        result
+    }
+}
+
+/// JSON Schema rejects a missing, blank or oversized note before the semantic
+/// validator can inspect the rest. Only bypass that early exit for this field.
+pub fn valid_except_summary(schema: &Value, draft: &Value) -> Result<bool> {
+    if !draft["outcome"].is_object() {
+        return Ok(false);
+    }
+    let mut trial = draft.clone();
+    trial["outcome"]["summary"] = json!("Pending.");
+    Ok(crate::tool_contracts::validator(schema)?.is_valid(&trial))
+}
+
 pub const GUIDANCE: &str = "Finish this autonomous cycle by calling submit_autonomous_result alone, after other tools finish. Its arguments are the final result. Do not return the result as assistant text. Use completed evidence; do not repeat research or actions to format the result.";
 
 pub fn definition(body: &Value, autonomy: bool) -> Result<Option<ToolDefinition>> {

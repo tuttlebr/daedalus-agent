@@ -74,10 +74,42 @@ function Spinner() {
     />
   );
 }
+function VerifyResult({ busy, verify }: { busy: boolean; verify: () => void }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <div className="space-y-2 border-t border-separator pt-2">
+      <p>
+        Scheduled runs are on hold. Check the affected service for changes
+        before clearing the hold. Missed runs will be skipped.
+      </p>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={busy}
+          onChange={(event) => setChecked(event.target.checked)}
+        />
+        I checked the result and it’s safe to run again.
+      </label>
+      <button
+        className={buttonClass}
+        disabled={!checked || busy}
+        onClick={verify}
+      >
+        Clear hold
+      </button>
+    </div>
+  );
+}
+
 function AutomationResult({
   actions,
   discuss,
+  busy,
+  verify,
 }: {
+  busy: boolean;
+  verify: (id: string, runId: string) => void;
   actions: AutonomyView['actions'][string][];
   discuss: (runId?: string) => React.ReactNode;
 }) {
@@ -87,6 +119,7 @@ function AutomationResult({
       (a, b) => (b.lastRunAt ?? b.updatedAt) - (a.lastRunAt ?? a.updatedAt),
     )[0];
   const lastRunAt = latest?.lastRunAt ?? latest?.updatedAt;
+  const heldRun = latest?.verificationRunId;
   return (
     <div className="space-y-2 rounded-lg bg-control p-3">
       <dl className="flex flex-wrap gap-x-6 gap-y-2">
@@ -108,13 +141,22 @@ function AutomationResult({
           <div>
             <dt className="text-xs text-dark-text-secondary">Result</dt>
             <dd className="font-medium">
-              {automationStatusLabels[latest.outcome.status]}
+              {latest.verified
+                ? 'Reviewed by you'
+                : automationStatusLabels[latest.outcome.status]}
             </dd>
           </div>
         )}
       </dl>
       {latest?.outcome && <p>{outcomeNote(latest.outcome)}</p>}
       {discuss(latest?.runId)}
+      {latest && heldRun && (
+        <VerifyResult
+          key={heldRun}
+          busy={busy}
+          verify={() => verify(latest.id, heldRun)}
+        />
+      )}
     </div>
   );
 }
@@ -514,7 +556,14 @@ export function AutonomyDashboard() {
                               <div className="flex items-center justify-between gap-2">
                                 <h4 className="font-medium">{rule.title}</h4>
                                 <span className="shrink-0 text-dark-text-secondary">
-                                  {enabled && rule.enabled
+                                  {name === 'automations' &&
+                                  actions.some(
+                                    (item) =>
+                                      item.payload.ruleId === rule.id &&
+                                      item.verificationRunId,
+                                  )
+                                    ? 'On hold until verified'
+                                    : enabled && rule.enabled
                                     ? 'Enabled'
                                     : 'Paused'}
                                 </span>
@@ -539,6 +588,20 @@ export function AutonomyDashboard() {
                                         } minutes`}
                                   </p>
                                   <AutomationResult
+                                    busy={busy}
+                                    verify={(id, runId) =>
+                                      void perform(
+                                        'verify:' + runId,
+                                        '/api/autonomy/state',
+                                        {
+                                          operation: 'verify',
+                                          id,
+                                          runId,
+                                          confirmed: true,
+                                        },
+                                        'Hold cleared. The schedule and pause settings are unchanged.',
+                                      )
+                                    }
                                     discuss={discuss}
                                     actions={actions.filter(
                                       (item) =>

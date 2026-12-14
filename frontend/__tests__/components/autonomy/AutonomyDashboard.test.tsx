@@ -656,3 +656,44 @@ it.each([false, true])(
     ).toEqual([]);
   },
 );
+
+it('binds confirmation to the displayed attempt and requires checking again after refresh to a newer run', async () => {
+  config.responsibilities.automations.rules = [
+    automation('cleanup', 'Pod cleanup'),
+  ];
+  const task = automationAction('item', 'cleanup', 'uncertain', Date.now());
+  task.runId = 'first';
+  state.actions.item = task;
+  await render();
+  act(() => button('Custom automations').click());
+  expect(container.textContent).toContain('On hold until verified');
+  expect(button('Clear hold').disabled).toBe(true);
+  const check = () =>
+    container.querySelector<HTMLInputElement>(
+      '[role="group"] input[type="checkbox"]',
+    )!;
+  act(() => check().click());
+  expect(button('Clear hold').disabled).toBe(false);
+  task.runId = 'second';
+  await act(async () => button('Refresh').click());
+  expect(button('Clear hold').disabled).toBe(true);
+  act(() => check().click());
+  await act(async () => button('Clear hold').click());
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/autonomy/state',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        operation: 'verify',
+        id: 'item',
+        runId: 'second',
+        confirmed: true,
+      }),
+    }),
+  );
+  task.verifiedRunId = 'second';
+  await act(async () => button('Refresh').click());
+  expect(container.textContent).toContain('Reviewed by you');
+  expect(container.textContent).not.toContain('Clear hold');
+  expect(container.textContent).not.toContain('DIAGNOSTIC');
+});

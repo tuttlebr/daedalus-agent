@@ -500,6 +500,12 @@ async fn supervise(
             if let Some(report) = invalid_report {
                 error["code"] = json!("invalid_autonomy_report");
                 error["mutation_attempted"] = json!(report.mutation_attempted);
+                error["reason"] = json!(if report.summary_only {
+                    "summary_format"
+                } else {
+                    "report_validation"
+                });
+                error["submissions"] = json!(report.submissions);
             }
             let _ = events.event("error", json!({"error":error})).await;
             let _ = events.finish("error").await;

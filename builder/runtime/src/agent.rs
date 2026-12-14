@@ -550,6 +550,7 @@ impl Agent {
         // invalid charter report, only its bounded repair window remains.
         let mut completion_limit: Option<usize> = None;
         let mut report_problems = Vec::new();
+        let mut summary_repair: Option<crate::autonomy_output::SummaryRepair> = None;
         let charter_report = autonomy_output && charter_task.is_some();
         // Tools the loop guard disabled during execution. Tools disabled for
         // invalid arguments are rejected before scheduling instead, so valid
@@ -648,6 +649,13 @@ impl Agent {
                 .filter(in_menu)
                 .cloned()
                 .collect();
+            if summary_repair.is_some()
+                && let Some(tool) = tools
+                    .iter_mut()
+                    .find(|t| t.name == crate::autonomy_output::TOOL)
+            {
+                crate::autonomy_output::SummaryRepair::advertise(tool);
+            }
             let mut guidance = Vec::new();
             if progress_draft.is_some() {
                 guidance.push(
@@ -1255,8 +1263,13 @@ impl Agent {
                     }
                 }
             }
+            if let Some(repair) = &summary_repair
+                && let [call] = &mut calls[..]
+                && call.function.name.as_str() == crate::autonomy_output::TOOL
+            {
+                call.function.arguments = repair.merge(&call.function.arguments);
+            }
             let mut problems = catalog.check_batch(&calls, &tools)?;
-            let mut fallback_summary = None;
             // JSON Schema omits Pydantic's cross-field/date validators. Ask the
             // same model that owns worker publication before ending this run.
             // Errors join the existing bounded correction path; research and
@@ -1266,7 +1279,12 @@ impl Agent {
             {
                 let call = &calls[0];
                 if call.function.name.as_str() == crate::autonomy_output::TOOL
-                    && problems[0].is_empty()
+                    && tools.iter().any(|t| t.name == crate::autonomy_output::TOOL)
+                    && (problems[0].is_empty()
+                        || crate::autonomy_output::valid_except_summary(
+                            &body["autonomy_output_schema"],
+                            &call.function.arguments,
+                        )?)
                 {
                     let check = self
                         .http
@@ -1282,8 +1300,22 @@ impl Agent {
                     };
                     let validation: crate::autonomy_output::Validation =
                         response.error_for_status()?.json().await?;
-                    problems[0] = validation.problem;
-                    fallback_summary = validation.fallback_summary;
+                    // A stricter caller schema still wins over the worker.
+                    if !validation.problem.is_empty() {
+                        problems[0] = validation.problem;
+                    }
+                    let status = call.function.arguments["outcome"]["status"].as_str();
+                    if validation.summary_only
+                        && summary_repair.is_none()
+                        && !(charter_mutated && status == Some("deferred"))
+                        && (charter_unverified_groups.is_empty()
+                            || !matches!(status, Some("completed" | "partial")))
+                    {
+                        summary_repair = Some(crate::autonomy_output::SummaryRepair {
+                            findings: call.function.arguments.clone(),
+                            fallback: validation.fallback_summary,
+                        });
+                    }
                 }
             }
             // A premature completion with valid arguments is an ordering
@@ -1323,23 +1355,22 @@ impl Agent {
                 report_exhausted = report_problems.contains(&problems[0])
                     || report_problems.len() >= MAX_REPORT_CORRECTIONS;
                 report_problems.push(problems[0].clone());
-                // Keep a normal repair when possible. Only the worker's
-                // validated discovery note may replace an exhausted draft.
-                // Check the caller's schema too, without registering the ID twice.
+                // The worker validated the original findings independently.
+                // Recheck the full caller schema, never the correction menu.
                 if report_exhausted
                     && !charter_mutated
-                    && let Some(summary) = fallback_summary
-                    && let Some(tool) = tools
-                        .iter()
-                        .find(|tool| tool.name == crate::autonomy_output::TOOL)
+                    && let Some(repair) = &summary_repair
+                    && let Some(summary) = &repair.fallback
                 {
-                    let mut result = calls[0].function.arguments.clone();
+                    let mut result = repair.findings.clone();
                     result["outcome"]["summary"] = json!(summary);
-                    if crate::tool_contracts::validator(&tool.parameters)?.is_valid(&result) {
+                    if crate::tool_contracts::validator(&body["autonomy_output_schema"])?
+                        .is_valid(&result)
+                    {
                         calls[0].function.arguments = result;
                         problems[0].clear();
                         report_exhausted = false;
-                        tracing::info!(event = "discovery_summary_recovered");
+                        tracing::info!(event = "autonomy_summary_recovered");
                     }
                 }
             }
@@ -1404,6 +1435,8 @@ impl Agent {
                         );
                         "The edition did not run. Use the collected evidence for the sourced text briefing."
                     }
+                } else if repairing_report && summary_repair.is_some() {
+                    "Use a fresh call ID and send only outcome.summary. Write one short sentence for success or two for a blocker. Keep any uncertainty or partial failure explicit. All other fields are preserved."
                 } else if repairing_report {
                     "Correct the reported fields and submit the full result alone with a fresh call ID. Use the existing tool results as evidence."
                 } else if recovery_exhausted {
@@ -1982,6 +2015,8 @@ impl Agent {
         if !report_problems.is_empty() {
             return Err(crate::autonomy_output::InvalidReport {
                 mutation_attempted: charter_mutated,
+                summary_only: summary_repair.is_some(),
+                submissions: report_problems.len(),
             }
             .into());
         }

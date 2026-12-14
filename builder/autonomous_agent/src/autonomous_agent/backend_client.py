@@ -20,8 +20,20 @@ class RunAbortedError(RuntimeError):
 
 
 class InvalidReportError(RunAbortedError):
-    def __init__(self, mutation_attempted: bool) -> None:
+    def __init__(
+        self,
+        mutation_attempted: bool,
+        *,
+        reason: str = "report_validation",
+        submissions: int | None = None,
+    ) -> None:
         self.mutation_attempted = mutation_attempted
+        self.reason = (
+            "summary_format" if reason == "summary_format" else "report_validation"
+        )
+        self.submissions = (
+            submissions if type(submissions) is int and 1 <= submissions <= 3 else None
+        )
         super().__init__("The automation could not produce a valid final report")
 
 
@@ -99,6 +111,7 @@ class BackendClient:
             headers["x-daedalus-internal-token"] = token
         if execution_id.strip():
             headers["x-daedalus-execution-id"] = execution_id.strip()
+            headers["x-daedalus-request-id"] = execution_id.strip()
         return headers
 
     def _call_stream(
@@ -213,7 +226,11 @@ class BackendClient:
                             and error.get("code") == "invalid_autonomy_report"
                             and isinstance(error.get("mutation_attempted"), bool)
                         ):
-                            raise InvalidReportError(error["mutation_attempted"])
+                            raise InvalidReportError(
+                                error["mutation_attempted"],
+                                reason=error.get("reason"),
+                                submissions=error.get("submissions"),
+                            )
                         raise RunAbortedError("backend stream reported an error")
                     if current_sse_event == "mcp_approval_required":
                         raise ApprovalRequiredError(

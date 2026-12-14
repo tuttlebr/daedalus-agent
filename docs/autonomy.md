@@ -276,9 +276,27 @@ establish application recovery.
 Custom tasks also retain their own notes and recent outcomes. Editing a rule
 invalidates queued work from its previous configuration; removal cancels pending
 work and stops an active request. An uncertain result, or a failed run that
-attempted a mutation, holds that rule to avoid repeating unknown effects. Inspect
-remote state, then remove and recreate the rule after reconciling it. Pausing and
-resuming alone does not clear this hold. Other rules continue independently.
+attempted a mutation, holds that rule to avoid repeating unknown effects.
+**On hold until verified** means the scheduler will skip that rule. Check the
+affected service for missing or duplicate changes. Once it is safe to run again,
+confirm the displayed attempt and select **Clear hold**. This preserves the
+original result and pause settings. Daily rules wait for their next scheduled
+time. Interval rules wait one full interval from confirmation. A stale
+confirmation cannot release a newer attempt. Other rules continue independently.
+
+The worker submits findings and a short public note together. When only the note
+exceeds the format limits, the runtime retains the validated fields and asks for
+a replacement note alone. It checks the combined report before publication.
+After bounded corrections, completed checks with evidence and no attempted
+change, skipped work or recommendations can use a factual note based on the
+saved findings. This applies to sports and calendar discovery, system health,
+learning and custom checks. A count describes the returned observations only. The scheduler still validates ownership, identity and capacity.
+
+A rejected report records its reason, submission count and backend request ID
+privately when available. Failed calendar event reports with a confirmed
+no-write receipt can be reconsidered after the discovery interval if a fresh
+discovery returns the same event. The attempt limit, dismissal and remote
+marker checks still apply.
 
 The runtime enforces the selected task's tool boundary and budget. Discovery
 cannot execute calendar or lighting writes. The built-in responsibilities cannot use generic
@@ -359,7 +377,8 @@ checks use the actual worker schema and Pydantic validators, including safe
 correction of invalid fields, timestamps, source URLs, duplicate identities,
 missing evidence, event ordering and oversized observed state. Successful
 reports also pass through the scheduler. The check covers task ownership and
-recovery of a completed discovery after repeated formatting errors. Correction
+recovery of completed checks after repeated formatting errors. It verifies
+that a summary correction cannot remove an observation or repeat a write. Correction
 reuses completed research within the same run. The Docker / Compose Smoke CI job runs
 this check on the built backend with both preparation modes before release. It
 holds an interactive chat open across a failed automation and verifies the chat

@@ -110,9 +110,10 @@ completion instruction and strict publication validation; final formatting must
 not replay research. Charter completions additionally call the authenticated
 `/runtime/v1/autonomy/validate` endpoint in `builder/daedalus_runtime/service.py`,
 which calls `check_task` on the worker's `CharterOutput` model with the
-runtime's `task_kind` before terminal publication. After correction runs out,
-`discovery_summary` can replace a formatting-only failure with verified counts
-from a completed, read-only discovery. Check the entire result again, including
+runtime's `task_kind` before terminal publication. When `validated_findings`
+confirms that only the note needs correction, the runtime advertises only
+the outcome summary and merges that field into the original findings.
+`fallback_summary` can describe a completed, evidenced read if repair runs out. Check the entire result again, including
 identity and task ownership, and retain the runtime's write guard. The scheduler
 enforces the current queue limit and game identity during the fenced commit.
 Errors enter the runtime's bounded argument-correction path. The
@@ -130,7 +131,10 @@ stored state through `frontend/server/autonomy/presentation.ts`; it excludes
 briefings, run history, evidence, recommendations, notes and observed state.
 `frontend/utils/app/autonomyPresentation.ts` bounds legacy text and carries a
 legacy blocked report's first recommendation into its public note. No control
-expands a result into raw diagnostics. The briefing scheduler and publisher are
+expands a result into raw diagnostics. A held custom rule requires explicit
+owner confirmation for its current attempt through `verifyAutomation` in
+`frontend/server/autonomy/store.ts`. Keep the worker's hold predicate aligned
+with `needsVerification` in the dashboard projection. The briefing scheduler and publisher are
 removed; legacy briefing jobs cannot dispatch and old data remains inert.
 `frontend/components/autonomy/AutonomyJson.tsx` imports/exports supported settings.
 While visible, the dashboard reloads through the authenticated API on

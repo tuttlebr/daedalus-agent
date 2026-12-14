@@ -137,6 +137,7 @@ class RedisStore:
             selected = select_due(state, config, timestamp)
             if selected is None or selected["id"] != task_id:
                 return None
+            task.pop("recheckCalendar", None)
             task.update(status="running", updatedAt=timestamp)
             task["attempts"] += 1
             run = {
@@ -161,7 +162,13 @@ class RedisStore:
         return self.update(user_id, mutate)
 
     def finish(
-        self, user_id: str, task_id: str, run_id: str, output: CharterOutput
+        self,
+        user_id: str,
+        task_id: str,
+        run_id: str,
+        output: CharterOutput,
+        *,
+        report_failure: dict | None = None,
     ) -> None:
         timestamp = now_ms()
 
@@ -170,8 +177,17 @@ class RedisStore:
             if not task or task.get("runId") != run_id or task["status"] != "running":
                 raise WorkerLeaseLost("Execution is no longer current")
             finish(state, task_id, output, config, timestamp)
+            if (
+                report_failure
+                and task["kind"] == "calendar_event"
+                and task["status"] == "failed"
+                and report_failure["mutationAttempted"] is False
+            ):
+                task["recheckCalendar"] = True
             for run in state["runs"]:
                 if run["id"] == run_id:
+                    if report_failure:
+                        run["reportFailure"] = report_failure
                     run.update(
                         status=output.outcome.status,
                         completedAt=timestamp,

@@ -83,6 +83,8 @@ at most ten words; benefits give its practical value in one sentence, at most 35
 words. A repair already explained in a blocked task is not a new idea.
 
 Output: Finish by calling submit_autonomous_result alone, using the supplied schema.
+If asked to correct only the note, send only outcome.summary. The runtime retains
+the original findings. Keep the note on one line and within 600 characters.
 Do not return prose or a research feed. Include only supported observations and
 outcomes; the worker validates and schedules them. Notes are bounded continuity
 context, not a replacement for durable action records or explicit user preferences.
@@ -265,53 +267,64 @@ def output_schema() -> dict:
     return CharterOutput.model_json_schema()
 
 
-def discovery_summary(body: dict, kind: str | None, exc: ValidationError) -> str | None:
-    """Offer a factual note only for a complete discovery with a prose defect."""
-    if kind not in {"sports_discovery", "calendar_discovery"} or exc.error_count() != 1:
+def validated_findings(
+    body: dict, kind: str | None, exc: ValidationError
+) -> CharterOutput | None:
+    """Check all non-prose fields before asking for a summary-only correction."""
+    if not kind or exc.error_count() != 1:
         return None
     error = exc.errors(include_input=False)[0]
-    if error["loc"] != ("outcome", "summary") or not isinstance(
+    if error["loc"] != ("outcome", "summary"):
+        return None
+    # Only a real note that violates the prose limits qualifies for recovery.
+    if error["type"] != "string_too_long" and not isinstance(
         error.get("ctx", {}).get("error"), SummaryFormatError
     ):
         return None
-
-    # Summarize observations, never promises of a calendar write or lighting
-    # activation. The scheduler still reconciles dates, filters and identities.
-    if kind == "sports_discovery":
-        games = body.get("games")
-        if not games:
-            return None
-        count = len(games)
-        scheduled = sum(game.get("status") == "scheduled" for game in games)
-        noun = "game" if count == 1 else "games"
-        note = f"The schedule check found {count} {noun} ({scheduled} scheduled)."
-    else:
-        events = body.get("calendarEvents")
-        if not events:
-            return None
-        count = len(events)
-        cancelled = sum(bool(event.get("cancelled")) for event in events)
-        noun = "event" if count == 1 else "events"
-        note = f"The calendar check found {count} {noun} ({cancelled} cancelled)."
-
-    # A field error prevents the model-level identity check from running.
-    # Validate the entire prospective result, including that check.
+    # A field error can mask a model-level error such as duplicate identities.
     try:
         output = CharterOutput.model_validate(
-            {**body, "outcome": {**body["outcome"], "summary": note}}
+            {**body, "outcome": {**body["outcome"], "summary": "Pending."}}
         )
         output.check_task(kind)
     except (ValidationError, ObservationError):
         return None
+    return output
+
+
+def fallback_summary(output: CharterOutput, kind: str) -> str | None:
+    """Describe only the records returned by a verified, complete read."""
     outcome = output.outcome
     if (
         outcome.status != "completed"
         or outcome.mutationAttempted
+        or not outcome.evidence
         or outcome.skipped
         or outcome.recommendations
     ):
         return None
-    return note
+    if kind == "sports_discovery":
+        if not output.games:
+            return "The schedule check returned no games."
+        count = len(output.games)
+        scheduled = sum(game.status == "scheduled" for game in output.games)
+        noun = "game" if count == 1 else "games"
+        return f"The schedule check found {count} {noun} ({scheduled} scheduled)."
+    if kind == "calendar_discovery":
+        if not output.calendarEvents:
+            return "The calendar check returned no events."
+        count = len(output.calendarEvents)
+        cancelled = sum(event.cancelled for event in output.calendarEvents)
+        noun = "event" if count == 1 else "events"
+        return f"The calendar check found {count} {noun} ({cancelled} cancelled)."
+    if kind == "evolution":
+        count = len(output.proposals)
+        return f"The review returned {count} {'idea' if count == 1 else 'ideas'}."
+    if kind == "cluster_maintenance":
+        return "The system health check saved its findings. Select Discuss in chat to review them."
+    if kind == "automation":
+        return "The check saved its findings. Select Discuss in chat to review them."
+    return None
 
 
 def validation_problem(exc: ValidationError) -> str:

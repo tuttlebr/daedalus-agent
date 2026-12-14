@@ -47,6 +47,33 @@ def make_backend(user_id: str, config: CharterConfig) -> BackendClient:
     )
 
 
+def report_failure_note(kind: str, error: InvalidReportError) -> str:
+    label = {
+        "cluster_maintenance": "system health check",
+        "calendar_discovery": "calendar check",
+        "calendar_event": "calendar update",
+        "sports_discovery": "schedule check",
+        "game_lighting": "lighting change",
+        "evolution": "review",
+    }.get(kind, "automation")
+    detail = (
+        "The summary did not meet the format requirements"
+        if error.reason == "summary_format"
+        else "The result did not pass validation"
+    )
+    if error.mutation_attempted:
+        return (
+            f"{detail} after the {label} attempted a change. "
+            "Check the affected service to see what changed before running it again."
+        )
+    step = {
+        "calendar_event": "Check the calendar for the event before adding it yourself.",
+        "game_lighting": "Check the lights and apply the scene manually if needed.",
+        "automation": "Check the next scheduled result.",
+    }.get(kind, "Use Check now to get a fresh result.")
+    return f"{detail} for the {label}. No changes were attempted. {step}"
+
+
 def run_once(
     *,
     store: RedisStore,
@@ -90,6 +117,7 @@ def run_once(
 
     thread = threading.Thread(target=heartbeat, name="charter-heartbeat", daemon=True)
     thread.start()
+    failure = None
     try:
         if SHUTDOWN.is_set() or not store.owns_lease(user_id):
             raise RunAbortedError("Execution stopped before dispatch")
@@ -119,18 +147,21 @@ def run_once(
             raise RunAbortedError("Execution stopped before result commit")
         output = parse_structured_output(response)
     except InvalidReportError as exc:
+        failure = {
+            "reason": exc.reason,
+            "submissions": exc.submissions,
+            "backendRunId": run["id"],
+            "mutationAttempted": exc.mutation_attempted,
+        }
         log(
-            f"final report rejected: kind={task['kind']} mutation_attempted={exc.mutation_attempted}"
+            f"final report rejected: kind={task['kind']} mutation_attempted={exc.mutation_attempted} "
+            f"reason={exc.reason} submissions={exc.submissions} backend_run={run['id']}"
         )
         output = CharterOutput(
             outcome=ActionOutcome(
                 status="uncertain" if exc.mutation_attempted else "failed",
                 mutationAttempted=exc.mutation_attempted,
-                summary=(
-                    "The automation could not produce a valid final report after attempting a change. Check the affected service before running it again."
-                    if exc.mutation_attempted
-                    else "The automation could not produce a valid final report. The runtime recorded no attempted changes."
-                ),
+                summary=report_failure_note(task["kind"], exc),
             )
         )
     except BackendRejectedError as exc:
@@ -163,7 +194,7 @@ def run_once(
         stopped.set()
         thread.join(timeout=2)
     try:
-        store.finish(user_id, task_id, run["id"], output)
+        store.finish(user_id, task_id, run["id"], output, report_failure=failure)
     except ObservationError as exc:
         # The rejected transaction may have staged changes. Start from the
         # watched state again and close only this attempt, without redispatch.

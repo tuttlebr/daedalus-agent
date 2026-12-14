@@ -13,6 +13,7 @@ vi.mock('@/server/autonomy/store', () => ({
   requestResponsibility: vi.fn(),
   cancelAction: vi.fn(),
   reviewProposal: vi.fn(),
+  verifyAutomation: vi.fn(),
 }));
 vi.mock('@/server/session/_utils', () => ({
   requireAuthenticatedUser: vi.fn(),
@@ -167,4 +168,28 @@ it('serves only current public notes, not stored briefings or diagnostics', asyn
     queuedCount: 0,
   });
   expect(JSON.stringify(res.json.mock.calls)).not.toContain('DO_NOT_DELIVER');
+});
+
+it('requires explicit confirmation and rejects a stale held attempt', async () => {
+  const action = {
+    operation: 'verify',
+    id: 'action',
+    runId: 'attempt',
+    userId: 'victim',
+  };
+  const missing = request('POST', action);
+  await stateHandler(missing.req, missing.res);
+  expect(store.verifyAutomation).not.toHaveBeenCalled();
+  expect(missing.res.status).toHaveBeenCalledWith(400);
+  for (const accepted of [false, true]) {
+    vi.mocked(store.verifyAutomation).mockResolvedValueOnce(accepted);
+    const { req, res } = request('POST', { ...action, confirmed: true });
+    await stateHandler(req, res);
+    expect(store.verifyAutomation).toHaveBeenCalledWith(
+      'alice',
+      'action',
+      'attempt',
+    );
+    expect(res.status).toHaveBeenCalledWith(accepted ? 200 : 409);
+  }
 });

@@ -4,6 +4,7 @@ import { dashboardState } from '@/server/autonomy/presentation';
 import {
   cancelAction,
   reviewProposal,
+  verifyAutomation,
   getState,
   requestResponsibility,
 } from '@/server/autonomy/store';
@@ -31,6 +32,24 @@ export default async function handler(
             req.body.responsibility,
           ),
         });
+      if (
+        req.body?.operation === 'verify' &&
+        req.body.confirmed === true &&
+        typeof req.body.id === 'string' &&
+        typeof req.body.runId === 'string'
+      ) {
+        if (
+          !(await verifyAutomation(
+            session.username,
+            req.body.id,
+            req.body.runId,
+          ))
+        )
+          return res.status(409).json({
+            error: 'This result changed. Refresh and check the latest attempt.',
+          });
+        return res.status(200).json({});
+      }
       if (req.body?.operation === 'cancel' && typeof req.body.id === 'string')
         return res
           .status(

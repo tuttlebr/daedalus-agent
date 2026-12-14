@@ -3,6 +3,7 @@ import { applyConfigPatch, defaultConfig } from '@/server/autonomy/config';
 import { parseAutomationPlan } from '@/server/autonomy/planning';
 import {
   autonomyKey,
+  verifyAutomation,
   cancelAction,
   reviewProposal,
   emptyState,
@@ -254,3 +255,44 @@ it('reads old briefing configuration without returning unsupported settings', ()
   expect(config).not.toHaveProperty('summary');
   expect(config).not.toHaveProperty('maxSummariesStored');
 });
+
+it.each(['uncertain', 'failed'] as const)(
+  'clears only the current %s hold and consumes missed work',
+  async (status) => {
+    const base = emptyState();
+    const task = {
+      id: 'action',
+      runId: 'run',
+      kind: 'automation',
+      responsibility: 'automations',
+      status,
+      payload: { ruleId: 'rule' },
+      attempts: 1,
+      updatedAt: 10,
+      createdAt: 5,
+      dueAt: 5,
+      outcome: { status, mutationAttempted: true, summary: 'Check first.' },
+    } as const;
+    base.actions.action = task;
+    const key = autonomyKey('alice', 'state');
+    const save = () => mock.data.set(key, JSON.stringify(base));
+    save();
+    expect(await verifyAutomation('bob', 'action', 'run')).toBe(false);
+    expect(await verifyAutomation('alice', 'action', 'old')).toBe(false);
+    base.actions.newer = { ...task, id: 'newer', runId: 'next', updatedAt: 20 };
+    save();
+    expect(await verifyAutomation('alice', 'action', 'run')).toBe(false);
+    delete base.actions.newer;
+    save();
+    const before = Date.now();
+    expect(await verifyAutomation('alice', 'action', 'run')).toBe(true);
+    const state = await getState('alice');
+    expect(state.actions.action).toMatchObject({
+      ...task,
+      verifiedRunId: 'run',
+    });
+    expect(state.schedules['automation:rule']).toBeGreaterThanOrEqual(before);
+    expect(await verifyAutomation('alice', 'action', 'run')).toBe(false);
+    expect(mock.publish).toHaveBeenCalledTimes(1);
+  },
+);
