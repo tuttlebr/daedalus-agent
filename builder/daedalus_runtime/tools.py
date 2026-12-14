@@ -268,6 +268,7 @@ def load_tool_factories():
     for module in (
         "agent_skills.agent_skills_function",
         "llm_sandbox.llm_sandbox_function",
+        "llm_sandbox.browser",
         "nat_helpers.briefing_renderer",
         "nat_helpers.daedalus_memory_tools",
         "nat_helpers.nvidia_docs",

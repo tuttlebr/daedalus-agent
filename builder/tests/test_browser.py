@@ -1,0 +1,190 @@
+"""Interactive browser identity, screenshot and download contracts."""
+
+import asyncio
+import base64
+import hmac
+import json
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from llm_sandbox import browser
+from nat_helpers.identity import authenticated_request_headers_scope
+
+
+def fixture(monkeypatch):
+    sandbox = browser.LlmSandboxConfig(api_key="fixture")
+    vision = browser.VisualMediaFunctionConfig()
+    registry = Mock()
+    registry.get_function_config.side_effect = {
+        "llm_sandbox_tool": sandbox,
+        "visual_media_tool": vision,
+    }.__getitem__
+    post = AsyncMock()
+
+    @asynccontextmanager
+    async def client(**kwargs):
+        yield Mock(post=post)
+
+    monkeypatch.setattr(browser, "_internal_http_client", client)
+    return asynccontextmanager(browser.browser_function)(
+        browser.BrowserConfig(), registry
+    ), post
+
+
+def headers(conversation="chat", user="user"):
+    return authenticated_request_headers_scope(
+        {"x-user-id": user, "x-conversation-id": conversation}
+    )
+
+
+def test_browser_scope_and_authentication(monkeypatch):
+    async def run():
+        manager, post = fixture(monkeypatch)
+        post.return_value = Mock(status_code=200, json=lambda: {"closed": True})
+        async with manager as tool:
+            assert "authenticated" in await tool.ainvoke({"operation": "close"})
+            with headers():
+                monkeypatch.setattr(
+                    browser, "is_authenticated_autonomy_request", lambda: True
+                )
+                assert "interactive" in await tool.ainvoke({"operation": "close"})
+                monkeypatch.setattr(
+                    browser, "is_authenticated_autonomy_request", lambda: False
+                )
+            post.assert_not_called()
+            for conversation, user in [
+                ("a", "alice"),
+                ("b", "alice"),
+                ("a", "bob"),
+                ("a", "alice"),
+            ]:
+                with headers(conversation, user):
+                    assert json.loads(await tool.ainvoke({"operation": "close"}))[
+                        "closed"
+                    ]
+            scopes, nonces = [], set()
+            for call in post.call_args_list:
+                raw = call.kwargs["content"]
+                key = hmac.digest(b"fixture", b"daedalus/browser/v1", "sha256")
+                assert (
+                    call.kwargs["headers"]["X-Browser-Signature"]
+                    == hmac.digest(key, raw, "sha256").hex()
+                )
+                obj = json.loads(raw)
+                scopes.append(obj["scope"])
+                nonces.add(obj["nonce"])
+                assert b"alice" not in raw and b"fixture" not in raw
+            assert (
+                len(set(scopes)) == 3 and scopes[0] == scopes[-1] and len(nonces) == 4
+            )
+
+    asyncio.run(run())
+
+
+def test_browser_contract_and_uncertain_outcome(monkeypatch):
+    async def run():
+        manager, post = fixture(monkeypatch)
+        with headers():
+            async with manager as tool:
+                for args in [
+                    {"operation": "click", "x": 10},
+                    {"operation": "observe", "scope": "other"},
+                    {"operation": "type", "text": "a"},
+                    {"operation": "click", "ref": "abcdefab-1", "x": 3, "y": 5},
+                ]:
+                    with pytest.raises(ValueError):
+                        await tool.ainvoke(args)
+                post.assert_not_called()
+                post.side_effect = httpx.ReadTimeout("private")
+                error = await tool.ainvoke({"operation": "click", "x": 10, "y": 15})
+                assert "outcome unknown" in error and "private" not in error
+                assert post.await_count == 1
+
+    asyncio.run(run())
+
+
+def test_visual_result_excludes_pixels_and_question(monkeypatch):
+    async def run():
+        manager, post = fixture(monkeypatch)
+        pixels = base64.b64encode(b"\xff\xd8\xffsynthetic\xff\xd9").decode()
+        post.return_value = Mock(
+            status_code=200, json=lambda: {"controls": [], "jpeg": pixels}
+        )
+        describe = AsyncMock(return_value="green circle")
+        monkeypatch.setattr(browser, "_describe", describe)
+        with headers():
+            async with manager as tool:
+                result = await tool.ainvoke(
+                    {"operation": "observe", "question": "private question"}
+                )
+                assert "green circle" in result and pixels not in result
+                assert b"private question" not in post.call_args.kwargs["content"]
+                assert describe.await_args.args[1] == pixels
+                describe.side_effect = ValueError
+                assert "visualError" in await tool.ainvoke({"operation": "observe"})
+
+    asyncio.run(run())
+
+
+def test_stage_download_in_isolated_workspace(monkeypatch):
+    async def run():
+        manager, post = fixture(monkeypatch)
+        data = base64.b64encode(b"small sample").decode()
+        post.side_effect = [
+            Mock(
+                status_code=200,
+                json=lambda: {
+                    "controls": [],
+                    "download": {"name": "../../a.csv", "content": data},
+                },
+            ),
+            Mock(
+                status_code=200,
+                json=lambda: {
+                    "workspacePersisted": True,
+                    "exitCode": 0,
+                    "stdout": "",
+                    "stderr": "",
+                    "durationMs": 5,
+                    "requestId": "sample",
+                    "timedOut": False,
+                    "truncated": False,
+                },
+            ),
+        ]
+        monkeypatch.setattr(
+            browser,
+            "_discover_commands",
+            AsyncMock(
+                return_value={
+                    "networkMode": "isolated",
+                    "commands": ["true"],
+                    "workspacePersistence": {"supported": True},
+                }
+            ),
+        )
+        with headers():
+            async with manager as tool:
+                result = await tool.ainvoke(
+                    {"operation": "download", "ref": "abbacafe-1"}
+                )
+                path = json.loads(result)["workspacePath"]
+                assert (
+                    path.startswith("downloads/")
+                    and path.count("/") == 1
+                    and data not in result
+                )
+                payload = post.await_args.kwargs["json"]
+                assert payload["files"] == [{"path": path, "contentBase64": data}]
+                assert payload["workspaceId"] == browser._workspace_id_from_scope(
+                    ("user", "chat")
+                )
+                assert payload["argv"] == ["true"]
+        with pytest.raises(ValueError):
+            await browser._stage_download(
+                browser.LlmSandboxConfig(), "chat", {"content": "!"}
+            )
+
+    asyncio.run(run())

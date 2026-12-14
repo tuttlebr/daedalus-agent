@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 # All native tools in the production workflow. The configuration check rejects
 # additions without a runtime fixture, so new tools cannot silently evade it.
 FACTORIES = {
+    "browser_tool": ("llm_sandbox.browser", "BrowserConfig", "browser_function"),
     "sandbox_html_response_tool": (
         "llm_sandbox.llm_sandbox_function",
         "SandboxHtmlResponseConfig",
@@ -105,6 +106,17 @@ FACTORIES = {
 }
 
 SAMPLES = {
+    "browser_tool": [
+        {"operation": "navigate", "url": "https://example.org/"},
+        {"operation": "observe", "question": "What is visible?"},
+        {"operation": "click", "ref": "1234abcd-2"},
+        {"operation": "click", "x": 30, "y": 100},
+        {"operation": "type", "ref": "1234abcd-1", "text": "tea"},
+        {"operation": "scroll", "delta": 400},
+        {"operation": "press", "key": "Enter"},
+        {"operation": "download", "ref": "1234abcd-0"},
+        {"operation": "close"},
+    ],
     "sandbox_exploration_tool": [
         {"operation": "capabilities"},
         {"operation": "publish_file", "runId": "fixture-run", "path": "report.txt"},

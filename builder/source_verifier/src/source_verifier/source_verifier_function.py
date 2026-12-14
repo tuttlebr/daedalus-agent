@@ -268,7 +268,7 @@ def _default_source_registry() -> list[dict[str, Any]]:
             "id": "known_url_scrape",
             "name": "Known URL Scrape",
             "description": "Fetch an observed URL or official structured US weather data.",
-            "tools": ["webscrape_tool", "nws_weather_tool"],
+            "tools": ["webscrape_tool", "browser_tool", "nws_weather_tool"],
             "default_enabled": True,
             "requires_auth": False,
         },

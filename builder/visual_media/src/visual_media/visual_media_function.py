@@ -305,6 +305,58 @@ def _invalid_request(exc: ValueError) -> str:
     return f"Error: invalid image request: {detail}"
 
 
+async def analyze_content(
+    config: VisualMediaFunctionConfig,
+    client: httpx.AsyncClient,
+    media_content: dict[str, Any] | None,
+    question: str,
+    render_summary: str = "",
+) -> str:
+    """Analyze an internally resolved frame or media item without exposing its bytes."""
+    is_video = media_content is not None and media_content.get("type") == "video_url"
+    payload = {
+        "model": config.comprehension_model,
+        "messages": [
+            {
+                "role": "system",
+                "content": ("/no_think" if is_video else "/think")
+                + "\n\n"
+                + COMMUNICATION_STYLE_GUIDANCE
+                + "\n\nBase visual analysis on the supplied media. Distinguish "
+                "visible observations from interpretation and explain when "
+                "unreadable or missing detail limits the answer. Do not infer "
+                "business outcomes, causality, or current operational health "
+                "from appearance alone.",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"{question}\n{render_summary}"
+                        if render_summary
+                        else question,
+                    },
+                    media_content,
+                ],
+            },
+        ],
+    }
+
+    response = await client.post(
+        _chat_completions_url(config.comprehension_api_endpoint),
+        json=payload,
+    )
+    response.raise_for_status()
+    data = response.json()
+    choices = data.get("choices", [])
+    if choices:
+        content = choices[0].get("message", {}).get("content", "")
+        if content:
+            return f"{content}\n\n{render_summary}" if render_summary else content
+    return "Error: Unexpected response format from the Vision Language Model."
+
+
 @register_tool(config_type=VisualMediaFunctionConfig)
 async def visual_media_function(
     config: VisualMediaFunctionConfig, builder: ToolRegistry
@@ -617,50 +669,9 @@ async def visual_media_function(
                 },
             }
 
-        is_video = (
-            media_content is not None and media_content.get("type") == "video_url"
+        return await analyze_content(
+            config, _get_vlm_client(), media_content, question, render_summary
         )
-        payload = {
-            "model": config.comprehension_model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": ("/no_think" if is_video else "/think")
-                    + "\n\n"
-                    + COMMUNICATION_STYLE_GUIDANCE
-                    + "\n\nBase visual analysis on the supplied media. Distinguish "
-                    "visible observations from interpretation and explain when "
-                    "unreadable or missing detail limits the answer. Do not infer "
-                    "business outcomes, causality, or current operational health "
-                    "from appearance alone.",
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": f"{question}\n{render_summary}"
-                            if render_summary
-                            else question,
-                        },
-                        media_content,
-                    ],
-                },
-            ],
-        }
-
-        response = await _get_vlm_client().post(
-            _chat_completions_url(config.comprehension_api_endpoint),
-            json=payload,
-        )
-        response.raise_for_status()
-        data = response.json()
-        choices = data.get("choices", [])
-        if choices:
-            content = choices[0].get("message", {}).get("content", "")
-            if content:
-                return f"{content}\n\n{render_summary}" if render_summary else content
-        return "Error: Unexpected response format from the Vision Language Model."
 
     async def visual_media(
         operation: Literal["generate", "edit", "analyze"],

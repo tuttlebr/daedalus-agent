@@ -85,7 +85,11 @@ pub fn accesses_data(name: &str, kind: Option<&str>) -> bool {
         return crate::memory_tools::owns(kind)
             || matches!(
                 kind,
-                "nat_nv_ingest" | "domain_retriever" | "perplexity_search" | "webscrape"
+                "nat_nv_ingest"
+                    | "domain_retriever"
+                    | "perplexity_search"
+                    | "webscrape"
+                    | "browser"
             );
     }
     name.split_once("__")
@@ -97,6 +101,7 @@ pub fn accesses_data(name: &str, kind: Option<&str>) -> bool {
                 | "user_document_tool"
                 | "domain_retriever_tool"
                 | "webscrape_tool"
+                | "browser_tool"
                 | "perplexity_search_tool"
         )
 }

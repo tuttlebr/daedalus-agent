@@ -219,6 +219,7 @@ need instead of switching your local setup to the entire file.
 | Document ingestion and retrieval         | NV-Ingest, Milvus, compatible embeddings/reranking, and object-storage wiring                                                               |
 | Durable agent memory                     | Hindsight service and credentials; enable the memory mode                                                                                   |
 | GitHub, Google Workspace, or other tools | MCP endpoints, credentials or OAuth, and tool policies                                                                                      |
+| Live website interaction                 | Browser worker, v1 sandbox credential, authenticated conversation and a configured vision tool                                              |
 | Sandbox execution and generated files    | Compatible sandbox service, token, and artifact storage                                                                                     |
 | Durable offline experiments and evidence | Exploration v2 service, grant-signing Secret, tool registration and artifact publication; see [sandbox exploration](sandbox-exploration.md) |
 | Scheduled autonomous work                | Autonomous worker deployment, account identity, and non-interactive tools                                                                   |
@@ -382,6 +383,25 @@ Internal tool endpoints require the shared internal credential and are blocked
 at the public Rust proxy. The block applies to the path actually forwarded, after
 percent-decoding and dot-segment removal. Tool identities come from authenticated
 request context, never model arguments.
+
+For public sites, [browser_tool](../builder/llm_sandbox/src/llm_sandbox/browser.py)
+sends signed actions to the separate browser worker. Configure its `base_url` for
+a custom release. The default uses the `sandbox-browser` service in `llm-sandbox`.
+Each chat has one tab. Use `navigate` with a URL, then use a control reference
+from the latest result for `click`, `type` or `download`. A coordinate click
+uses the 1280 by 800 viewport. `press` sends a key and `scroll` takes a signed
+vertical pixel delta. `observe` or a visual question sends the current screenshot
+to the configured comprehension model. The main model receives observations,
+page text and control references. It can keep working from page text if
+screenshot analysis fails. The Agent stages requested downloads up to 4 MiB
+under a unique workspace path. Publication is a separate sandbox action.
+Use `close` to discard the tab, cookies and page state.
+
+The browser is for interactive chat. Keep credentials out of page inputs.
+Treat website content as untrusted and obtain authorization for actions that
+change external state. Use `webscrape_tool` for text retrieval and the
+[offline renderer](../builder/visual_media/README.md#review-a-sandbox-site)
+for HTML already in the conversation workspace.
 
 `sandbox_exploration_tool` is a native Rust tool with a Python compatibility
 adapter sharing the same JSON schema. It sends short-lived owner/conversation

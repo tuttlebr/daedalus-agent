@@ -80,6 +80,14 @@ in Create and chat share `builder/nat_helpers/src/nat_helpers/image_edit_source.
 Keep these contracts, automatic chat quality, Create controls, and
 `skills/image-creation/SKILL.md` aligned.
 
+For live public pages, `browser_tool` is a Python tool in
+`builder/llm_sandbox/src/llm_sandbox/browser.py`. Check its operation contracts,
+the `known_url_scrape` source registry and the built catalog fixture together.
+It uses the current authenticated chat for tab scope and the visual media
+comprehension model for screenshots. Keep it out of daily summaries and
+unattended actions. Test navigation, a click with a fresh reference and a
+visual observation alongside a plain text scrape.
+
 For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. For a requested standalone page, `sandbox_html_response_tool` reads the final file from that conversation and sends it directly to the chat preview. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
 
 Autonomous completion also has a runtime-owned tool: the worker sends the schema

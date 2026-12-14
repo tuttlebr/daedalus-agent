@@ -15,6 +15,16 @@ def operation(required=(), optional=(), one_of=()):
 
 
 OPERATIONS = {
+    "browser": {
+        "navigate": operation(("url",), ("question",)),
+        "observe": operation(optional=("question",)),
+        "click": operation(optional=("ref", "x", "y", "question")),
+        "type": operation(("ref", "text"), ("question",)),
+        "press": operation(("key",), ("question",)),
+        "scroll": operation(("delta",), ("question",)),
+        "download": operation(("ref",)),
+        "close": operation(),
+    },
     "agent_skills": {
         "list_skills": operation(optional=("query",)),
         "load_skill": operation(("skill_name",), ("resource",)),
@@ -167,6 +177,21 @@ def parameters(kind, original, config):
             branch["oneOf"] = [
                 {"required": [key], "properties": {key: _present(properties[key])}}
                 for key in contract["one_of"]
+            ]
+        if kind == "browser" and name == "click":
+            branch["oneOf"] = [
+                {
+                    "required": ["ref"],
+                    "properties": {"ref": {"type": "string"}, "x": False, "y": False},
+                },
+                {
+                    "required": ["x", "y"],
+                    "properties": {
+                        "ref": False,
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                    },
+                },
             ]
         if kind == "visual_media" and name == "analyze":
             branch["properties"]["imageRef"] = {"not": {"type": "array"}}
