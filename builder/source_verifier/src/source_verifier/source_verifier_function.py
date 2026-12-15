@@ -5,7 +5,8 @@ Registers one typed evidence dispatcher:
   verify_claim      Fetch a source URL and assess whether it actually
                     supports a specific claim.  Returns a structured
                     verdict (supported / partially_supported / unsupported /
-                    source_unreachable) with evidence excerpts.
+                    insufficient_context / source_unreachable) with evidence
+                    excerpts. A critic failure returns an error.
 
   audit_citations   Deterministically audit a markdown answer's inline
                     citations and reference URLs against an optional source
@@ -36,13 +37,17 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from daedalus_runtime.tools import (
-    LLMFramework,
     ToolConfig,
     ToolDefinition,
     ToolRegistry,
     register_tool,
 )
 from nat_helpers.public_content import PublicContentSession, public_content_session
+from nat_helpers.response_text import (
+    ResponseTextError,
+    completed_chat_text,
+    completed_response_text,
+)
 from nat_helpers.url_guard import (
     UnresolvableHostError,
     UnsafeURLError,
@@ -432,50 +437,34 @@ async def _call_llm(
     system_prompt: str,
     user_prompt: str,
 ) -> str:
-    """Invoke the configured critic through the tool registry's LangChain client."""
+    """Use the configured text model and accept only a completed answer."""
     try:
-        llm = await builder.get_llm(
-            config.llm_name,
-            wrapper_type=LLMFramework.LANGCHAIN,
-        )
-        from langchain_core.messages import HumanMessage, SystemMessage
-
-        result = await llm.ainvoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
+        llm = await builder.get_llm(config.llm_name)
+        if llm.api_type == "chat":
+            return await completed_chat_text(
+                llm.client,
+                model=llm.model_name,
+                messages=[
+                    {"content": system_prompt, "role": "system"},
+                    {"content": user_prompt, "role": "user"},
+                ],
+            )
+        return await completed_response_text(
+            llm.client,
+            model=llm.model_name,
+            input=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
             ],
-            stream=True,
         )
-
-        # Switchyard streams even when a caller requests JSON. LangChain can
-        # aggregate deltas from a failed or truncated stream, so require the
-        # provider's successful terminal metadata before accepting a verdict.
-        metadata = result.response_metadata
-        if (
-            metadata.get("status") != "completed"
-            and metadata.get("finish_reason") != "stop"
-        ):
-            raise VerificationLLMError("Verification model response did not complete")
-
-        content = result.content
-        if isinstance(content, str) and content.strip():
-            return content.strip()
-        if isinstance(content, list):
-            for block in content:
-                if isinstance(block, str) and block.strip():
-                    return block.strip()
-                if isinstance(block, dict) and block.get("type") == "text":
-                    text = block.get("text", "")
-                    if isinstance(text, str) and text.strip():
-                        return text.strip()
-        raise VerificationLLMError("verification LLM returned an empty response")
-
-    except Exception as exc:
-        logger.error("Verification LLM call failed: %s", exc)
-        if isinstance(exc, VerificationLLMError):
-            raise
+    except ResponseTextError as exc:
         raise VerificationLLMError(str(exc)) from exc
+    except Exception as exc:
+        # Provider exceptions can include the submitted source and response.
+        # Only the failure category belongs in logs and the next model turn.
+        kind = type(exc).__name__
+        logger.error("Verification LLM call failed (%s)", kind)
+        raise VerificationLLMError(f"Verification model failed ({kind})") from exc
 
 
 # verify_claim binds its tool's builder-scoped article session for each call.
@@ -1007,33 +996,10 @@ async def source_verifier_function(config: SourceVerifierConfig, builder: ToolRe
                 (e.g., "storing as a finding about GPU performance").
 
         Returns:
-            JSON verdict with: verdict (supported/partially_supported/
-            unsupported/source_unreachable), uncalibrated confidence, evidence
-            excerpt, reasoning, critic metadata, and any claim issues found.
+            JSON verdict with confidence, evidence, reasoning and critic metadata.
+            An unavailable source yields source_unreachable. A failed critic
+            reports status and verdict error so the run can limit retries.
         """
-        if not claim or not claim.strip():
-            return json.dumps(
-                {
-                    "verdict": "error",
-                    "source_url": source_url,
-                    "reasoning": "No claim provided to verify.",
-                }
-            )
-
-        if not source_url or not source_url.strip():
-            return json.dumps(
-                {
-                    "verdict": "source_unreachable",
-                    "confidence": 0.0,
-                    "source_url": "",
-                    "source_reachable": False,
-                    "fetch_status": "missing",
-                    "evidence": None,
-                    "reasoning": "No source URL provided. Cannot verify without a source.",
-                    "claim_issues": ["No source_url supplied"],
-                }
-            )
-
         if _is_placeholder_source(source_url.strip()):
             return json.dumps(
                 {
@@ -1097,6 +1063,7 @@ async def source_verifier_function(config: SourceVerifierConfig, builder: ToolRe
             )
             return json.dumps(
                 {
+                    "status": "error",
                     "verdict": "error",
                     "confidence": 0.0,
                     "source_url": source_url,

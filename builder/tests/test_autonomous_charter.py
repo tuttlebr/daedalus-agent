@@ -394,8 +394,32 @@ def test_discovery_note_requires_a_complete_task_and_only_a_format_error(
     with pytest.raises(ValidationError) as exc:
         CharterOutput.model_validate(body)
     candidate = validated_findings(body, kind, exc.value)
-    assert (fallback_summary(candidate, kind) if candidate else None) == expected
+    assert (
+        fallback_summary(candidate, kind, exc.value) if candidate else None
+    ) == expected
     assert body == original
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"summary": ""}, {"summary": "   "}, {"summary": None}, {"summary": 7}],
+)
+def test_missing_note_preserves_findings_but_requires_a_real_correction(fields):
+    body = {
+        "outcome": {
+            "status": "completed",
+            "evidence": [{"description": "Checked the schedule."}],
+            **fields,
+        },
+        "games": [game()],
+    }
+    with pytest.raises(ValidationError) as exc:
+        CharterOutput.model_validate(body)
+    findings = validated_findings(body, "sports_discovery", exc.value)
+    assert findings is not None
+    assert findings.games[0].sourceKey == body["games"][0]["sourceKey"]
+    assert fallback_summary(findings, "sports_discovery", exc.value) is None
+    assert validated_findings(body, "calendar_discovery", exc.value) is None
 
 
 def test_calendar_completion_needs_both_fields_before_publication():

@@ -202,6 +202,15 @@ def scenarios(endpoint, control, bad_endpoint):
 
     add("missing-key", config={"api_key": ""})
     add("list", {"operation": "list_commands"})
+    add(
+        "list-agent-limit",
+        config={"max_timeout_seconds": 25},
+        steps=[
+            {"input": {"operation": "list_commands"}},
+            {"input": {**execute, "timeout_seconds": 26}},
+            {"input": {**execute, "timeout_seconds": 25}},
+        ],
+    )
     add("argv")
     add("shell", {"operation": "execute", "command": " \u001cprintf synthetic "})
     add(

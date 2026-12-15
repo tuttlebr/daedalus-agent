@@ -113,7 +113,9 @@ which calls `check_task` on the worker's `CharterOutput` model with the
 runtime's `task_kind` before terminal publication. When `validated_findings`
 confirms that only the note needs correction, the runtime advertises only
 the outcome summary and merges that field into the original findings.
-`fallback_summary` can describe a completed, evidenced read if repair runs out. Check the entire result again, including
+Test a missing or blank draft separately from one that exceeded a format limit.
+Both preserve findings, but only the latter can receive a `fallback_summary`
+for a completed, evidenced read. Check the entire result again, including
 identity and task ownership, and retain the runtime's write guard. The scheduler
 enforces the current queue limit and game identity during the fenced commit.
 Errors enter the runtime's bounded argument-correction path. The
@@ -180,10 +182,11 @@ authenticated identity; callers must not supply its body length or destination.
 This fixture validates routing and side-effect
 boundaries, not real-model interpretation quality.
 
-The main chat prompt routes prose rewrites and reviews to
-`skills/prose-editing/SKILL.md`. Keep its editing rules available on demand while
-preserving the global chat/output contracts and word budgets in
-`builder/tests/test_backend_config_contracts.py`.
+The home workflow asks for a direct answer at the requested depth and voice.
+Only the local chat example sets a 25-word default. Both honor exact output
+requests. Check each workflow separately in
+`builder/tests/test_backend_config_contracts.py`. The editing guidance in
+`skills/prose-editing/SKILL.md` remains available on demand.
 
 The shipped Kubernetes group preauthorizes its explicit allowlist with
 `approval_policy: auto_approve`, including mutation/command tools. Results stay

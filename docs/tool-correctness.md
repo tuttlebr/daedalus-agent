@@ -131,6 +131,18 @@ calls intervene. Approval, cancellation, and uncertain-write protections are
 unchanged; schema validation does not authorize an action or prove semantic
 success.
 
+Memory tools keep the original text in the tool event. A failed recall or
+write reaches the next model turn in the error envelope and counts toward
+the repeated failure limit. A lost write response leaves the autonomous
+reservation in progress. The Agent cannot confirm that write or repeat it
+on the next attempt. A confirmed write still counts as successful if saving
+the local receipt fails.
+
+NVIDIA Docs includes the MCP result alongside the endpoint and product.
+The Agent treats `result.isError` as a failed search even when the HTTP
+exchange succeeds. An identically named field inside a document's
+`structuredContent` is ordinary data.
+
 An explicitly read-only MCP tool whose destructive metadata or arguments
 conflict with that policy returns a nonterminal source error without executing.
 It never creates an approval that the direct-execution endpoint would reject.

@@ -626,7 +626,9 @@ if __name__ == "__main__":
             first["payload"] == current["payload"] and old_calls == current["calls"],
             "Baseline memory/service payload changed",
         )
-        if first["payload"].startswith("Error:"):
+        if first["payload"].startswith(
+            ("Error:", "Error adding memory:", "Error retrieving memory:")
+        ):
             require(
                 json.loads(current["model_output"])
                 == {"status": "error", "content": first["payload"]},

@@ -225,9 +225,11 @@ the Agent deployment, even if curated retrieval shares Milvus or NV-Ingest.
 
 For v1 command execution, set `LLM_SANDBOX_BASE_URL` and
 `LLM_SANDBOX_API_KEY`, register `llm_sandbox_tool` in the workflow and permit
-the backend-to-sandbox connection in both services' network policies. Discovery
-uses `/v1/commands`; execution uses `/v1/execute`. The server's capabilities
-describe installed commands and limits. Workspaces persist only in one pod, so
+the backend-to-sandbox connection in both services' network policies. The
+Agent discovers installed commands at `/v1/commands` and runs them through
+`/v1/execute`. The maximum timeout shown by `list_commands` is the smaller
+of the server's `limits.maxTimeoutSeconds` and the tool's `max_timeout_seconds`
+(60 seconds by default). Workspaces persist only in one pod, so
 a replacement pod cannot recover files from a prior execution.
 
 File publication also needs `DAEDALUS_ARTIFACT_PUBLISH_URL`, the internal

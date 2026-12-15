@@ -121,14 +121,15 @@ the result. If it rejects the observations, the worker discards the entire batch
 and closes that attempt under the same lease. It never repeats the action to
 repair a report.
 
-If every correction fails, a completed, read-only calendar or sports discovery
-can still keep its findings. The only remaining error must be the summary's
-line, word or sentence limit. The worker's validator counts the observations,
-substitutes a short note and rechecks the whole result. The runtime checks the
-submission schema again. Counts describe what the check found. A calendar
-write or a lighting change needs its own verification. Empty batches, missing
-evidence, skipped work, recommendations and attempted changes rule out this
-recovery.
+When only the note fails validation, the runtime keeps the original findings
+and asks for `outcome.summary` alone. This also applies to a missing, blank or
+non-text note. The worker rechecks the other fields and task ownership before
+allowing this repair. The runtime checks the combined report against the
+original schema. A revision cannot silently remove a game or calendar event.
+
+A missing, blank or non-text note requires a valid replacement. Only a draft
+that exceeds a format limit can qualify for a [fallback note](#fallback-notes)
+after correction ends.
 
 For other exhausted reports, the backend sends an error event
 with code `invalid_autonomy_report` and a boolean `mutation_attempted`. The
@@ -284,13 +285,15 @@ original result and pause settings. Daily rules wait for their next scheduled
 time. Interval rules wait one full interval from confirmation. A stale
 confirmation cannot release a newer attempt. Other rules continue independently.
 
-The worker submits findings and a short public note together. When only the note
-exceeds the format limits, the runtime retains the validated fields and asks for
-a replacement note alone. It checks the combined report before publication.
-After bounded corrections, completed checks with evidence and no attempted
-change, skipped work or recommendations can use a factual note based on the
-saved findings. This applies to sports and calendar discovery, system health,
-learning and custom checks. A count describes the returned observations only. The scheduler still validates ownership, identity and capacity.
+### Fallback notes
+
+After [report correction](#validation) ends, a completed read with evidence
+can use a factual note based on the saved findings. The original note must
+have exceeded a line, word, sentence or character limit. Attempted changes,
+skipped work and recommendations rule out a fallback. This applies to sports
+and calendar discovery, system health, learning and custom checks. A discovery
+count describes the returned observations, including an empty result. The
+scheduler still validates ownership, identity and capacity.
 
 A rejected report records its reason, submission count and backend request ID
 privately when available. Failed calendar event reports with a confirmed

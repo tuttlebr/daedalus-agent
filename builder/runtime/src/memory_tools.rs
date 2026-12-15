@@ -14,9 +14,16 @@ static CONTRACT: LazyLock<Value> =
 const ADDED: &str = "Memory added successfully. You can continue. Please respond to the user.";
 const AMBIGUOUS: &str = "Memory write wasn't repeated because the same autonomous operation has an existing or ambiguous execution record.";
 const UNAVAILABLE: &str = "Error adding memory: durable memory is unavailable.";
+const RECALL_UNAVAILABLE: &str = "Error retrieving memory: durable memory is unavailable.";
 
 pub fn owns(kind: &str) -> bool {
     matches!(kind, "daedalus_add_memory" | "daedalus_get_memory")
+}
+
+pub fn is_error(content: &str) -> bool {
+    matches!(content, UNAVAILABLE | RECALL_UNAVAILABLE)
+        || content.starts_with("Error:")
+        || content.starts_with("Tool failed (")
 }
 
 pub fn validate(raw: &Value) -> Result<()> {
@@ -355,7 +362,7 @@ impl Tools {
                 .and_then(|v| recall_result(v, limit))
             {
                 Ok(content) => content,
-                Err(_) => "Error retrieving memory: durable memory is unavailable.".into(),
+                Err(_) => RECALL_UNAVAILABLE.into(),
             };
         }
         let args = normalized_arguments(args);
@@ -436,6 +443,29 @@ mod tests {
     };
     use std::sync::Arc;
     use tokio::sync::Mutex;
+
+    #[test]
+    fn memory_failures_are_distinct_from_receipts_and_recalled_text() {
+        for failure in [
+            UNAVAILABLE,
+            RECALL_UNAVAILABLE,
+            "Error: memory is required.",
+            "Tool failed (TimeoutError).",
+        ] {
+            assert!(is_error(failure));
+        }
+        for receipt in [
+            ADDED,
+            AMBIGUOUS,
+            "Durable memory is disabled by the operator.",
+            "Memories as a JSON: \n[]",
+        ] {
+            assert!(!is_error(receipt));
+        }
+        assert!(!is_error(&format!(
+            "Memories as a JSON: \n[\"{UNAVAILABLE}\"]"
+        )));
+    }
 
     fn expand(value: Value) -> Value {
         match value {

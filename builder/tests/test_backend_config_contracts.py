@@ -12,7 +12,6 @@ from urllib.parse import urlparse
 
 import yaml
 from daedalus_runtime.tools import tool_policy
-from nat_helpers.communication_style import COMMUNICATION_STYLE_GUIDANCE
 from packaging.version import Version
 
 CONFIG = Path(__file__).resolve().parents[2] / "backend" / "tool-calling-config.yaml"
@@ -854,8 +853,7 @@ def test_workflow_uses_responses_api_agent_schema():
     for path in DEPLOYED_CONFIGS:
         config = _config(path)
         workflow = config["workflow"]
-        # The project adapter retains full inbound history and per-user MCP
-        # construction through the application-owned tool service.
+        # Preparation selects recent messages before the first model call.
         assert config["llms"]["tool_calling_llm"]["api_type"] == "responses", path
         assert workflow["_type"] == "daedalus_rust_agent", path
         assert "tools" in workflow, path
@@ -863,9 +861,8 @@ def test_workflow_uses_responses_api_agent_schema():
         assert "instructions" in workflow, path
         assert "system_prompt" not in workflow, path
         assert workflow["parallel_tool_calls"] is True, path
-        # max_history bounds how many recent messages stay in the prompt each
-        # turn (trim_messages strategy="last"); it must keep enough that in-chat
-        # history survives well beyond the latest turn.
+        # Keep the home workflow's history budget explicit. The runtime also
+        # accepts larger overrides for deployments with room for more input.
         assert workflow.get("max_history", 0) >= 50, path
         assert workflow["max_history_tokens"] == 32000, path
         assert not set(removed_agent_names) & set(config["functions"]), path
@@ -2312,27 +2309,26 @@ def test_chat_prompts_distinguish_invention_evidence_and_permission():
     assert "Cite only what you inspected; link public sources exactly." in home
 
 
-def test_agents_preserve_their_configured_communication_style_guidance():
-    expected = " ".join(COMMUNICATION_STYLE_GUIDANCE.split())
-    for path in DEPLOYED_CONFIGS:
-        prompt = " ".join(_config(path)["workflow"]["instructions"].split())
-        if path == CONFIG:
-            assert "ASD-STE100 (Simplified Technical English)" in prompt
-            assert "## Communication style" not in prompt
-        else:
-            assert expected in prompt, path
+def test_home_chat_leaves_style_and_length_to_the_request():
+    prompt = _config()["workflow"]["instructions"]
+    assert "Answer directly. Match the requested depth and voice." in prompt
+    assert "ASD-STE100" not in prompt
+    assert "## Communication style" not in prompt
+    assert "under 25 words" not in prompt
 
 
-def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
-    output = _config()["workflow"]["instructions"].splitlines()[-1]
-    assert (
-        output
-        == _config(LOCAL_CHAT_CONFIG)["workflow"]["instructions"].splitlines()[-1]
-    )
-    assert "Answer directly, usually in one sentence under 25 words" in output
-    assert "Then state any condition, limit, or fallback that governs it" in output
-    assert "Match the requested depth and voice" in output
-    assert "For exact values or formats, return only the requested content" in output
+def test_local_chat_defaults_to_brief_answers_and_both_honor_requested_detail():
+    local = _config(LOCAL_CHAT_CONFIG)["workflow"]["instructions"]
+    assert "Answer directly, usually in one sentence under 25 words" in local
+    assert "Then state any condition, limit, or fallback that governs it" in local
+    for path in (CONFIG, LOCAL_CHAT_CONFIG):
+        output = _config(path)["workflow"]["instructions"].splitlines()[-1]
+        assert "Match the requested depth and voice" in output, path
+        assert (
+            "For exact values or formats, return only the requested content" in output
+        ), path
+        assert "Ask only essential questions" in output, path
+        assert "Keep internal reasoning and routine calls private" in output, path
 
 
 def test_tool_policy_answers_described_scenarios_from_their_own_facts():

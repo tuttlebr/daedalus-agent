@@ -15,10 +15,13 @@ from enum import StrEnum
 from functools import wraps
 from itertools import islice
 from pathlib import Path
-from typing import Any, ClassVar, get_type_hints
+from typing import TYPE_CHECKING, Any, ClassVar, get_type_hints
 
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
+
+if TYPE_CHECKING:
+    from openai import AsyncOpenAI
 
 
 def tool_policy():
@@ -41,6 +44,13 @@ class ToolConfig(BaseModel):
 
 class LLMFramework(StrEnum):
     LANGCHAIN = "LANGCHAIN"
+
+
+@dataclass(frozen=True)
+class TextModel:
+    client: AsyncOpenAI
+    model_name: str
+    api_type: str
 
 
 @dataclass
@@ -173,7 +183,7 @@ class ToolRegistry:
         self._stack = AsyncExitStack()
         self._tools: dict[str, ToolDefinition] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self._llms: dict[tuple[str, str], Any] = {}
+        self._llms: dict[str, TextModel] = {}
         self._embedders: dict[str, Any] = {}
         # Concurrent first uses (the source verifier runs two claims at once)
         # must not each construct and register a client.
@@ -208,37 +218,30 @@ class ToolRegistry:
         config_type, _ = _FACTORIES[raw.pop("_type")]
         return config_type.model_validate(raw)
 
-    async def get_llm(self, name: str, *, wrapper_type=LLMFramework.LANGCHAIN):
-        """LLM clients for leaf tools such as source verification, never agents."""
-        key = (name, str(wrapper_type))
-        if key in self._llms:
-            return self._llms[key]
+    async def get_llm(self, name: str) -> TextModel:
+        """Share one asynchronous text client per configured model across tools."""
+        if name in self._llms:
+            return self._llms[name]
         async with self._client_lock:
-            if key not in self._llms:
+            if name not in self._llms:
                 import httpx
-                from langchain_openai import ChatOpenAI
+                from openai import AsyncOpenAI
 
                 config = self.config["llms"][name]
-                if wrapper_type != LLMFramework.LANGCHAIN:
-                    raise ValueError(
-                        "Python helper tools require the LANGCHAIN wrapper"
-                    )
-                sync_http = httpx.Client()
-                async_http = httpx.AsyncClient()
-                self._stack.callback(sync_http.close)
-                self._stack.push_async_callback(async_http.aclose)
-                self._llms[key] = ChatOpenAI(
-                    http_client=sync_http,
-                    http_async_client=async_http,
-                    model=config["model_name"],
+                api_type = config.get("api_type", "responses")
+                if api_type not in ("chat", "responses"):
+                    raise ValueError("Unsupported tool model API")
+                http = httpx.AsyncClient()
+                self._stack.push_async_callback(http.aclose)
+                client = AsyncOpenAI(
+                    http_client=http,
                     api_key=config.get("api_key") or "unused",
                     base_url=config.get("base_url"),
                     timeout=float(config.get("request_timeout", 60)),
                     max_retries=int(config.get("max_retries", 3)),
-                    use_responses_api=config.get("api_type") == "responses",
-                    use_previous_response_id=False,
                 )
-        return self._llms[key]
+                self._llms[name] = TextModel(client, config["model_name"], api_type)
+        return self._llms[name]
 
     async def get_embedder(self, name: str, *, wrapper_type=None):
         if name in self._embedders:

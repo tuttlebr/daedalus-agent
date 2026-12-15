@@ -276,11 +276,7 @@ def validated_findings(
     error = exc.errors(include_input=False)[0]
     if error["loc"] != ("outcome", "summary"):
         return None
-    # Only a real note that violates the prose limits qualifies for recovery.
-    if error["type"] != "string_too_long" and not isinstance(
-        error.get("ctx", {}).get("error"), SummaryFormatError
-    ):
-        return None
+    # Even an absent note can be corrected without rewriting observations.
     # A field error can mask a model-level error such as duplicate identities.
     try:
         output = CharterOutput.model_validate(
@@ -292,8 +288,15 @@ def validated_findings(
     return output
 
 
-def fallback_summary(output: CharterOutput, kind: str) -> str | None:
-    """Describe only the records returned by a verified, complete read."""
+def fallback_summary(
+    output: CharterOutput, kind: str, exc: ValidationError
+) -> str | None:
+    """Substitute a note only for a real draft that exceeded the prose limits."""
+    error = exc.errors(include_input=False)[0]
+    if error["type"] != "string_too_long" and not isinstance(
+        error.get("ctx", {}).get("error"), SummaryFormatError
+    ):
+        return None
     outcome = output.outcome
     if (
         outcome.status != "completed"

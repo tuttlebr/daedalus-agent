@@ -298,14 +298,32 @@ def test_missing_api_key_returns_readable_error(monkeypatch):
     assert FakeAsyncClient.calls == []
 
 
-def test_list_commands_checks_readiness_then_uses_authenticated_discovery():
+@pytest.mark.parametrize(
+    "service_limit, agent_limit, expected",
+    [(120, 60, 60), (20, 60, 20), (60, 60, 60), (120, 25, 25)],
+)
+def test_list_commands_reports_the_timeout_execution_accepts(
+    service_limit, agent_limit, expected
+):
     import llm_sandbox.llm_sandbox_function as mod
 
     async def _run():
-        FakeAsyncClient.responses = [ready_response(), capability_response()]
+        FakeAsyncClient.responses = [
+            ready_response(),
+            capability_response(max_timeout=service_limit),
+            execute_response(),
+        ]
         with patch.object(mod.httpx, "AsyncClient", FakeAsyncClient):
-            sandbox = await _registered_sandbox_fn(sandbox_config())
-            return await sandbox(operation="list_commands")
+            sandbox = await _registered_sandbox_fn(
+                sandbox_config(max_timeout_seconds=agent_limit)
+            )
+            listing = await sandbox(operation="list_commands")
+            rejected = await sandbox(
+                argv=["printf", "hello"], timeout_seconds=expected + 1
+            )
+            assert f"effective maximum of {expected}" in rejected
+            await sandbox(argv=["printf", "hello"], timeout_seconds=expected)
+            return listing
 
     output = run(_run())
 
@@ -313,13 +331,15 @@ def test_list_commands_checks_readiness_then_uses_authenticated_discovery():
     assert [(method, path) for method, path, _ in FakeAsyncClient.calls] == [
         ("GET", "/readyz"),
         ("GET", "/v1/commands"),
+        ("POST", "/v1/execute"),
     ]
     assert "headers" not in FakeAsyncClient.calls[0][2]
     assert FakeAsyncClient.calls[1][2]["headers"]["Authorization"] == (
         "Bearer test-key"
     )
     assert 'Commands (JSON): ["cat", "jq", "printf"]' in output
-    assert "Maximum timeout: 60 seconds" in output
+    assert f"Maximum timeout: {expected} seconds" in output
+    assert FakeAsyncClient.calls[2][2]["json"]["timeoutSeconds"] == expected
 
 
 def test_execute_prefers_structured_argv_and_posts_service_contract():

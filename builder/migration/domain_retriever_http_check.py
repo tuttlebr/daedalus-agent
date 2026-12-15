@@ -80,7 +80,10 @@ def configuration_checks(image):
                     "tools": ["domain"],
                 },
             }
-            (root / "config.json").write_text(json.dumps(config))
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps(config))
+            # The minimal image reads this synthetic fixture as UID 65532.
+            config_path.chmod(0o644)
             process = run(
                 "docker",
                 "run",

@@ -145,6 +145,20 @@ def main(args):
                         len(result["ends"]) == (0 if guarded else 1),
                         f"Missing docs result: {label}/{case['name']}",
                     )
+                    if case["name"] in {"output-error-result", "output-data-error"}:
+                        payload = result["ends"][0]["payload"]
+                        output = result["model_outputs"][0][0]["output"]
+                        failed = case["name"] == "output-error-result"
+                        require(
+                            json.loads(payload)["result"]["isError"] is failed
+                            and (
+                                json.loads(output)
+                                == {"status": "error", "content": payload}
+                                if failed
+                                else output == payload
+                            ),
+                            f"Docs MCP failure classification changed: {label}/{case['name']}",
+                        )
                     if case.get("settle"):
                         time.sleep(case["settle"])
                     item = normalized(

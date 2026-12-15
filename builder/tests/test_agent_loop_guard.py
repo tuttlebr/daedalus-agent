@@ -59,6 +59,33 @@ def test_status_error_is_a_failure_even_with_ordinary_text():
     assert tool_outcome("ordinary text", status="error").failed
 
 
+def test_docs_mcp_error_is_scoped_to_the_result_of_the_configured_tool():
+    error = json.dumps({"result": {"content": [], "isError": True}})
+    assert tool_outcome(error, tool_type="nvidia_docs").failed
+    assert not tool_outcome(error).failed
+    assert not tool_outcome(error, tool_type="webscrape").failed
+    data = {"structuredContent": {"isError": True}, "isError": False}
+    assert not tool_outcome(
+        json.dumps({"result": data}), tool_type="nvidia_docs"
+    ).failed
+
+
+@pytest.mark.parametrize(
+    "kind,prefix",
+    [
+        ("daedalus_add_memory", "Error adding memory:"),
+        ("daedalus_get_memory", "Error retrieving memory:"),
+    ],
+)
+def test_memory_service_failure_is_scoped_to_the_configured_tool(kind, prefix):
+    failure = f"{prefix} durable memory is unavailable."
+    assert tool_outcome(failure, tool_type=kind).failed
+    assert not tool_outcome(failure).failed
+    assert not tool_outcome(failure, tool_type="webscrape").failed
+    recalled = "Memories as a JSON: \n" + json.dumps([failure])
+    assert not tool_outcome(recalled, tool_type="daedalus_get_memory").failed
+
+
 def test_distinct_error_offsets_remain_distinct_failures():
     outcomes = [
         tool_outcome(

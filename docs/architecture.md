@@ -107,9 +107,12 @@ worker's `CharterOutput` model, including date, source, evidence and identity
 validators that JSON Schema cannot express. The runtime supplies `task_kind`
 so the validator can reject observations outside that task during correction.
 Older callers still receive only the `problem` field. Older validators ignore
-the query parameter. The runtime accepts an optional `fallback_summary` only
-after correction ends for a verified read-only discovery. It checks the caller's
-schema again before publishing. Validation service failures fail closed.
+the query parameter. When only the public note is invalid, `summary_only`
+preserves the findings through correction. A missing, blank or non-text note
+requires a replacement. An optional `fallback_summary` can cover a format
+violation after correction ends for a [verified read](autonomy.md#fallback-notes).
+The runtime checks the caller's schema again before publishing. Validation
+service failures fail closed.
 The worker checks the result against current state in a fenced transaction.
 A rejected batch leaves existing work intact. A fresh transaction records
 the failed or uncertain attempt without dispatching another tool.
@@ -470,8 +473,9 @@ that has already started. Stop uses the existing job cancellation path.
 No NeMo Agent Toolkit distribution, plugin discovery, workflow builder, runner,
 or monkeypatch is installed. Existing `nat_helpers` package names, frontend
 `natBaseUrl` fields, and OAuth Redis key prefixes remain data compatibility
-names. Python leaf tools still use LangChain model clients where needed; the
-agent loop does not use LangChain or LangGraph.
+names. The Python tool registry shares one asynchronous OpenAI client per
+configured text model. The verifier reads the configured Chat or Responses
+stream directly. Embedding adapters still use the LangChain Core interface.
 
 Google refresh grants remain at their existing per-user Redis keys. The
 reader accepts legacy and versioned stored formats and writes versioned grants without

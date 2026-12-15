@@ -56,8 +56,11 @@ a later lookup. Its original reference and character offsets stay in history.
 If a provider omits its capacity, a context-length rejection can trigger one
 archive-and-retry. A failed archive write leaves the evidence inline.
 
-`workflow.max_history` (50) and `workflow.max_history_tokens` (32,000) govern
-inbound conversation selection. `workflow.max_iterations` bounds model rounds
+`workflow.max_history` and `workflow.max_history_tokens` govern inbound
+conversation selection. The runtime defaults to 50 messages and 32,000
+estimated tokens. Both preparation modes keep the latest message intact.
+Before raising the budget, check the selected provider's capacity with the
+instructions, tools and output allowance included. `workflow.max_iterations` bounds model rounds
 (264 in the home workflow, up to 512 in the runtime). A run has a 30-minute
 deadline. The optional [research mode](research-workflows.md) selects excerpts
 when a source is first read.

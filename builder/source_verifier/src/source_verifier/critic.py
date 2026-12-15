@@ -103,34 +103,30 @@ Output: return JSON only, with exactly these fields:
 )
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise CriticResponseError("Verification model repeated a JSON field")
+    return fields
+
+
 def _extract_json_object(raw: str) -> dict[str, Any]:
-    """Extract the first JSON object from a model response."""
-    text = (raw or "").strip()
-    if text.startswith("```"):
-        lines = text.splitlines()[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-
+    """Allow a fence or prose around one unambiguous verdict object."""
     try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
+        start = raw.index("{")
+        decoder = json.JSONDecoder(object_pairs_hook=_unique_fields)
+        parsed, end = decoder.raw_decode(raw, start)
+    except (ValueError, RecursionError) as exc:
+        raise CriticResponseError(
+            "Verification model did not return a complete JSON object"
+        ) from exc
 
-    decoder = json.JSONDecoder()
-    for index, character in enumerate(text):
-        if character != "{":
-            continue
-        try:
-            parsed, _ = decoder.raw_decode(text[index:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-
-    raise CriticResponseError("verification LLM did not return a JSON object")
+    # A second verdict or an array around one is ambiguous. Braces inside
+    # quoted source evidence belong to the decoded object and are safe.
+    outside = raw[:start] + raw[end:]
+    if any(char in outside for char in "{}[]"):
+        raise CriticResponseError("Verification model must return one JSON object")
+    return parsed
 
 
 def _verification_prompt(
@@ -184,8 +180,9 @@ class LLMClaimCritic:
         try:
             result = ClaimVerification.model_validate(payload)
         except ValidationError as exc:
+            # ValidationError includes values from the untrusted model output.
             raise CriticResponseError(
-                f"verification LLM returned an invalid verdict schema: {exc}"
+                "Verification model returned an invalid verdict schema"
             ) from exc
 
         normalized = result.model_dump()

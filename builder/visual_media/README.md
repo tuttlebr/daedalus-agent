@@ -149,8 +149,9 @@ rules, exclusions, intended use, and ordered reference descriptions. Per-call
 The backend renders and validates the brief without a second chat-model call.
 Analysis and source-only daily summaries do not trigger image creation.
 
-Create's existing background jobs prepare the same brief using one Responses
-API call to the configured text model. `IMAGE_PROMPT_MODEL`,
+Create prepares the same brief with one streaming Responses call. The
+text model must finish successfully before Create uses the brief. A final
+snapshot can replace earlier text. `IMAGE_PROMPT_MODEL`,
 `IMAGE_PROMPT_API_KEY`, and `IMAGE_PROMPT_BASE_URL` optionally override the
 existing `TOOL_CALLING_LLM_MODEL_MODEL`, `TOOL_CALLING_LLM_MODEL_API_KEY`, and
 `TOOL_CALLING_LLM_MODEL_BASE_URL`. No new configuration is required when those
@@ -159,10 +160,10 @@ and no retries. Missing configuration, an unavailable skill, invalid model
 output, or a preparation failure falls back to the original request and records
 a visible warning. `AGENT_SKILLS_DIRECTORY` optionally overrides `/skills`.
 
-Create's **Use my prompt exactly** option bypasses skill loading and rewriting;
+Create's **Use my prompt exactly** option bypasses skill loading and rewriting.
 **Prompt used** shows the actual submitted prompt. Explicit output settings take
 precedence over recommendations. Create supports Sunburst's `xhigh` and `max`
-qualities; chat always uses `auto`. The shared capability check drops legacy
+qualities. Chat always uses `auto`. The shared capability check drops legacy
 input fidelity, validates dimensions, and preserves alpha through PNG/WebP
 output. Invalid explicit settings are rejected before preparation.
 

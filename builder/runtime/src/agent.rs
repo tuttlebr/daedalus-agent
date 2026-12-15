@@ -2125,8 +2125,7 @@ impl Agent {
                     let content = text.into_utf8()?;
                     let failed = content.starts_with("Error:")
                         || preparation.docs_tools.contains_key(name)
-                            && serde_json::from_str::<Value>(&content)
-                                .is_ok_and(|value| crate::config::truthy(&value["error"]));
+                            && crate::nvidia_docs::is_error(&content);
                     (content, failed, loaded)
                 }
                 Err(error) => (crate::document_tools::error_content(&error), true, vec![]),
@@ -2208,7 +2207,7 @@ impl Agent {
                     _ = heartbeat.tick() => events.raw(": tool active\n\n".into()).await?,
                 }
             };
-            let is_error = content.starts_with("Error:") || content.starts_with("Tool failed (");
+            let is_error = crate::memory_tools::is_error(&content);
             let content = preparation
                 .outputs
                 .optimize(

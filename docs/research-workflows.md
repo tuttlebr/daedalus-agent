@@ -36,6 +36,23 @@ withholds text accompanying tool calls and publishes the completed final model
 answer. Tool receipts and control events remain available. The evaluator scores the
 final answer as returned.
 
+## Checking a public claim
+
+`source_verifier_tool` fetches the URL and asks its configured model to check
+the claim. Only a [completed model answer](responses-accumulation.md#text-responses-for-python-tools)
+can supply a verdict. A corrected verdict replaces the draft before the next
+Agent turn. The critic must return one JSON verdict. Conflicting objects,
+repeated keys, arrays and malformed wrappers leave the claim unresolved.
+The critic can quote JSON in its evidence.
+
+An unsupported claim and an unreachable source are valid findings.
+A failed critic leaves the claim unresolved. Its receipt carries `status` and
+`verdict` set to `error`. The Agent wraps the receipt in the standard
+[tool error envelope](tool-correctness.md) and counts identical failures toward
+the run's retry limit. The error identifies the failure category and omits
+the provider's response body. The [built-image check](../builder/migration/leaf_check.py)
+checks the receipt and continuation after a correction and a provider failure.
+
 ## Configuration identity
 
 Preparation logs include a versioned digest of selected instructions, schemas,

@@ -336,10 +336,14 @@ class ToolService:
         ), approval_marker_scope(new_request=True), agent_run_scope(
             run=run.artifacts
         ), skill_load_scope(skill_loaded):
+            tool_type = None
             if body.name.partition("__")[0] in run.groups:
                 result = await self.mcp.call(body.name, body.arguments, run.user, emit)
                 run.tools.update(tool["name"] for tool in result.get("tools", []))
             else:
+                tool_type = (
+                    self.config.get("functions", {}).get(body.name, {}).get("_type")
+                )
                 tool = await self.registry.get_function(body.name)
                 content = await tool.ainvoke(body.arguments)
                 if isinstance(content, BaseModel):
@@ -356,7 +360,9 @@ class ToolService:
                     result["content"],
                 )
             outcome = tool_outcome(
-                result["content"], status="error" if result.get("is_error") else None
+                result["content"],
+                status="error" if result.get("is_error") else None,
+                tool_type=tool_type,
             )
             result["is_error"] = outcome.failed
             if outcome.failed:
@@ -373,14 +379,9 @@ class ToolService:
             if not explicit and not result.get("terminal"):
                 optimized = await optimize_tool_content(
                     result["content"],
-                    tool_name=(
-                        "webscrape_tool"
-                        if self.config.get("functions", {})
-                        .get(body.name, {})
-                        .get("_type")
-                        == "webscrape"
-                        else body.name
-                    ),
+                    tool_name="webscrape_tool"
+                    if tool_type == "webscrape"
+                    else body.name,
                     query=run.query,
                     user_id=run.user,
                     store=self.outputs,
@@ -519,7 +520,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             result = {"problem": validation_problem(exc)}
             if task_kind and (findings := validated_findings(body, task_kind, exc)):
                 result["summary_only"] = True
-                if note := fallback_summary(findings, task_kind):
+                if note := fallback_summary(findings, task_kind, exc):
                     result["fallback_summary"] = note
             return result
         except ObservationError as exc:

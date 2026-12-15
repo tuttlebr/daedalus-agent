@@ -1,7 +1,7 @@
-"""Shared response style for independently prompted Daedalus model calls.
+"""Style guidance for independently prompted tools and autonomous tasks.
 
-YAML workflows carry the same guidance inline; contract tests guard parity.
-Task-specific evidence restrictions and structured output formats still apply.
+Each chat workflow sets its own response style in YAML. Task-specific
+evidence restrictions and structured output formats still apply.
 """
 
 PROSE_STYLE_GUIDANCE = """

@@ -35,19 +35,42 @@ def test_exact_prompt_bypasses_skill_and_model_and_preserves_bytes(monkeypatch):
     planner.assert_not_called()
 
 
+def _planner_stream(monkeypatch, *events):
+    monkeypatch.setenv("IMAGE_PROMPT_MODEL", "fixture-model")
+    monkeypatch.setenv("IMAGE_PROMPT_API_KEY", "fixture-key")
+    client = MagicMock()
+    client.__aenter__.return_value = client
+    stream = MagicMock()
+    stream.__aenter__.return_value = stream
+    stream.__aiter__.return_value = events
+    client.responses.create = AsyncMock(return_value=stream)
+    monkeypatch.setattr(mod, "AsyncOpenAI", lambda **_kwargs: client)
+    return client
+
+
+def _provisional_brief():
+    return SimpleNamespace(
+        type="response.output_text.delta",
+        output_index=0,
+        content_index=0,
+        delta='{"subject":"provisional"}',
+    )
+
+
 def test_planner_sends_descriptive_style_without_rewriting_requested_lettering(
     monkeypatch,
 ):
-    monkeypatch.setenv("IMAGE_PROMPT_MODEL", "fixture-model")
-    monkeypatch.setenv("IMAGE_PROMPT_API_KEY", "fixture-key")
     brief = ImageBrief(subject="poster", exact_text=["WIN—BUILD—LEAD"])
-    client = MagicMock()
-    client.__aenter__ = AsyncMock(return_value=client)
-    client.__aexit__ = AsyncMock(return_value=None)
-    client.responses.create = AsyncMock(
-        return_value=SimpleNamespace(output_text=brief.model_dump_json())
+    part = SimpleNamespace(type="output_text", text=brief.model_dump_json())
+    message = SimpleNamespace(type="message", content=[part])
+    client = _planner_stream(
+        monkeypatch,
+        _provisional_brief(),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(status="completed", output=[message]),
+        ),
     )
-    monkeypatch.setattr(mod, "AsyncOpenAI", lambda **_kwargs: client)
     prompt = 'Letter the poster exactly "WIN—BUILD—LEAD".'
 
     result = asyncio.run(
@@ -55,10 +78,23 @@ def test_planner_sends_descriptive_style_without_rewriting_requested_lettering(
     )
 
     sent = client.responses.create.call_args.kwargs
+    assert sent["stream"] is True
+    assert sent["max_output_tokens"] == 3000
     assert PROSE_STYLE_GUIDANCE in sent["instructions"]
     assert "Return JSON only" in sent["instructions"]
     assert json.loads(sent["input"])["request"] == prompt
-    assert result.exact_text == brief.exact_text
+    assert result == brief
+
+
+def test_disconnected_planner_never_uses_a_provisional_brief(monkeypatch):
+    client = _planner_stream(monkeypatch, _provisional_brief())
+    result = prepare(use_model=True, options={"quality": "high"})
+    client.responses.create.assert_awaited_once()
+    assert result.guidance == "fallback"
+    assert result.warning
+    assert result.params["quality"] == "high"
+    assert result.originalPrompt in result.prompt
+    assert "provisional" not in result.prompt
 
 
 def test_create_and_chat_render_the_same_brief_once(monkeypatch):

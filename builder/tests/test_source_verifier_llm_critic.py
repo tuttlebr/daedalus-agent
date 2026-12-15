@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -135,18 +136,59 @@ def test_llm_critic_rejects_invalid_responses(response):
         )
 
 
-def test_verify_claim_uses_the_configured_toolkit_llm(monkeypatch):
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"verdict":"supported"}\n{"verdict":"unsupported"}',
+        '{"verdict":"unsupported"}\n{"verdict":"supported"}',
+        '[{"verdict":"supported"}]',
+        '{"answer":{"verdict":"supported"}',
+        '{broken} {"verdict":"supported"}',
+        '{"verdict":"unsupported","verdict":"supported"}',
+    ],
+)
+def test_ambiguous_verdicts_fail_instead_of_selecting_a_claim(raw):
+    from source_verifier.critic import CriticResponseError, _extract_json_object
+
+    with pytest.raises(CriticResponseError):
+        _extract_json_object(raw)
+
+
+def test_quoted_json_evidence_is_part_of_the_single_verdict():
+    from source_verifier.critic import _extract_json_object
+
+    payload = {"verdict": "unsupported", "evidence": 'Log: [{"state":"complete"}]'}
+    assert _extract_json_object("Result follows.\n" + json.dumps(payload)) == payload
+
+
+def chat_model(content, *, finish_reason="stop"):
+    from daedalus_runtime.tools import TextModel
+
+    client = MagicMock()
+    if isinstance(content, Exception):
+        request = AsyncMock(side_effect=content)
+    else:
+        delta = SimpleNamespace(
+            content=content, refusal=None, tool_calls=None, function_call=None
+        )
+        choice = SimpleNamespace(index=0, delta=delta, finish_reason=finish_reason)
+        stream = MagicMock()
+        stream.__aenter__.return_value = stream
+        stream.__aiter__.return_value = [SimpleNamespace(choices=[choice])]
+        request = AsyncMock(return_value=stream)
+    client.chat.completions.create = request
+    return TextModel(client, "fixture", "chat")
+
+
+def test_verify_claim_uses_the_configured_chat_llm(monkeypatch):
     import source_verifier.source_verifier_function as mod
-    from langchain_core.messages import HumanMessage
 
     config = mod.SourceVerifierConfig(
         enabled_operations=["verify_claim"],
         llm_name="portable_verifier",
         max_source_chars=1000,
     )
-    model_response = MagicMock()
-    model_response.response_metadata = {"status": "completed"}
-    model_response.content = json.dumps(
+    text = json.dumps(
         {
             "verdict": "supported",
             "confidence": 0.94,
@@ -155,8 +197,13 @@ def test_verify_claim_uses_the_configured_toolkit_llm(monkeypatch):
             "claim_issues": [],
         }
     )
-    llm = MagicMock()
-    llm.ainvoke = AsyncMock(return_value=model_response)
+    llm = chat_model(
+        [
+            {"type": "reasoning", "text": "private"},
+            text[:8],
+            {"type": "text", "text": text[8:]},
+        ]
+    )
     builder = MagicMock()
     builder.get_llm = AsyncMock(return_value=llm)
     monkeypatch.setattr(
@@ -186,12 +233,16 @@ def test_verify_claim_uses_the_configured_toolkit_llm(monkeypatch):
     result = json.loads(run(_run()))
 
     assert builder.get_llm.await_args.args[0] == "portable_verifier"
-    assert llm.ainvoke.await_count == 1
-    assert llm.ainvoke.await_args.kwargs == {"stream": True}
+    request = llm.client.chat.completions.create
+    request.assert_awaited_once()
+    sent = request.await_args.kwargs
+    assert sent["stream"] is True
+    assert sent["model"] == "fixture"
+    assert [m["role"] for m in sent["messages"]] == ["system", "user"]
     assert result["verdict"] == "supported"
     assert result["source_reachable"] is True
     assert result["source_truncated"] is True
-    verifier_prompt = HumanMessage.call_args.kwargs["content"]
+    verifier_prompt = sent["messages"][1]["content"]
     assert "Tail evidence: the project ships a supported release." in verifier_prompt
     assert "source content omitted" in verifier_prompt
     assert result["critic"] == {
@@ -201,18 +252,23 @@ def test_verify_claim_uses_the_configured_toolkit_llm(monkeypatch):
     }
 
 
-def test_verify_claim_returns_a_structured_error_for_bad_model_output(monkeypatch):
+@pytest.mark.parametrize(
+    ("response", "issue"),
+    [
+        ("I think the claim is true.", "verification_response_error"),
+        ('{"verdict":"PRIVATE_SENTINEL"}', "verification_response_error"),
+        (RuntimeError("PRIVATE_SENTINEL"), "verification_llm_error"),
+    ],
+)
+def test_verify_claim_reports_a_safe_tool_failure(monkeypatch, caplog, response, issue):
     import source_verifier.source_verifier_function as mod
+    from nat_helpers.agent_loop_guard import tool_outcome
 
     config = mod.SourceVerifierConfig(
         enabled_operations=["verify_claim"],
         llm_name="portable_verifier",
     )
-    model_response = MagicMock()
-    model_response.response_metadata = {"finish_reason": "stop"}
-    model_response.content = "I think the claim is true."
-    llm = MagicMock()
-    llm.ainvoke = AsyncMock(return_value=model_response)
+    llm = chat_model(response)
     builder = MagicMock()
     builder.get_llm = AsyncMock(return_value=llm)
     monkeypatch.setattr(
@@ -230,25 +286,43 @@ def test_verify_claim_returns_a_structured_error_for_bad_model_output(monkeypatc
             )
         raise AssertionError("verify_claim was not registered")
 
-    result = json.loads(run(_run()))
-
-    assert result["verdict"] == "error"
-    assert result["claim_issues"] == ["verification_response_error"]
+    receipt = run(_run())
+    assert tool_outcome(receipt).failed
+    assert "PRIVATE_SENTINEL" not in receipt + caplog.text
+    result = json.loads(receipt)
+    assert result["status"] == result["verdict"] == "error"
+    assert result["claim_issues"] == [issue]
     assert result["critic"]["status"] == "error"
 
 
-@pytest.mark.parametrize(
-    "metadata",
-    [{}, {"status": "failed"}, {"status": "incomplete"}, {"finish_reason": "length"}],
-)
-def test_verification_rejects_text_from_an_unsuccessful_stream(metadata):
+@pytest.mark.parametrize("field", ["claim", "source_url"])
+def test_verify_claim_requires_nonblank_inputs_before_fetch(monkeypatch, field):
     import source_verifier.source_verifier_function as mod
 
-    response = MagicMock(
-        response_metadata=metadata,
-        content='{"verdict":"supported"}',
-    )
-    llm = MagicMock(ainvoke=AsyncMock(return_value=response))
+    fetch = AsyncMock()
+    monkeypatch.setattr(mod, "_fetch_source", fetch)
+
+    async def verify():
+        args = {"claim": "Claim", "source_url": "https://sources.test/one"}
+        args[field] = "  "
+        async for item in mod.source_verifier_function(
+            mod.SourceVerifierConfig(), MagicMock()
+        ):
+            return await item.fn(operation="verify_claim", **args)
+
+    result = json.loads(run(verify()))
+    assert result["error"] == "missing_arguments"
+    assert result["required_fields"] == [field]
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "finish_reason", [None, "length", "content_filter", "tool_calls"]
+)
+def test_verification_rejects_text_from_an_unsuccessful_stream(finish_reason):
+    import source_verifier.source_verifier_function as mod
+
+    llm = chat_model('{"verdict":"supported"}', finish_reason=finish_reason)
     registry = MagicMock(get_llm=AsyncMock(return_value=llm))
     with pytest.raises(mod.VerificationLLMError, match="did not complete"):
         run(mod._call_llm(registry, mod.SourceVerifierConfig(), "System", "Claim"))
@@ -357,3 +431,51 @@ def test_verify_claim_selects_evidence_from_the_whole_fetched_source(monkeypatch
     assert scrape._count_tokens(source) <= config.max_fetch_tokens
     assert result["verdict"] == "supported"
     assert result["source_truncated"] is True
+
+
+@pytest.mark.parametrize(
+    "settings,responses",
+    [({}, True), ({"api_type": "responses"}, True), ({"api_type": "chat"}, False)],
+)
+def test_verifier_transport_matches_the_runtime_default(
+    monkeypatch, settings, responses
+):
+    import sys
+
+    import httpx
+    from daedalus_runtime.tools import ToolRegistry
+
+    wrapper = MagicMock()
+    transport = MagicMock(aclose=AsyncMock())
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=wrapper))
+    monkeypatch.setattr(httpx, "AsyncClient", MagicMock(return_value=transport))
+
+    async def check():
+        config = {
+            "model_name": "fixture",
+            "base_url": "https://critic.test/v1",
+            "max_retries": 0,
+            "request_timeout": 12,
+            **settings,
+        }
+        registry = ToolRegistry({"llms": {"critic": config}})
+        try:
+            first, second = await asyncio.gather(
+                registry.get_llm("critic"), registry.get_llm("critic")
+            )
+            assert first is second
+            assert first.api_type == ("responses" if responses else "chat")
+            assert first.model_name == "fixture"
+            assert first.client is wrapper.return_value
+        finally:
+            await registry.close()
+
+    run(check())
+    wrapper.assert_called_once_with(
+        http_client=transport,
+        api_key="unused",
+        base_url="https://critic.test/v1",
+        timeout=12,
+        max_retries=0,
+    )
+    transport.aclose.assert_awaited_once()

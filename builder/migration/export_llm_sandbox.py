@@ -393,7 +393,9 @@ async def export(root):
             "capabilities",
             capabilities(),
             module._validate_capabilities,
-            module._format_commands,
+            lambda raw: module._format_commands(
+                raw, raw["limits"]["maxTimeoutSeconds"]
+            ),
             [[key] for key in capabilities()]
             + [
                 ["limits", "maxTimeoutSeconds"],

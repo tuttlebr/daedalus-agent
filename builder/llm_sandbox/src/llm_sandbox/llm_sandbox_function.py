@@ -493,9 +493,8 @@ def _validate_execute_result(data: Any) -> dict[str, Any]:
     return data
 
 
-def _format_commands(data: dict[str, Any]) -> str:
+def _format_commands(data: dict[str, Any], max_timeout: int) -> str:
     commands = data["commands"]
-    limits = data["limits"]
     workspace_persistence = data.get("workspacePersistence", {})
     lines = [
         "## Sandbox Capabilities",
@@ -505,7 +504,7 @@ def _format_commands(data: dict[str, Any]) -> str:
         f"Shell enabled: {json.dumps(data.get('shellEnabled', False))}",
         f"Stateless: {json.dumps(data.get('stateless', True))}",
         f"Path: {json.dumps(data.get('path', 'unknown'))}",
-        f"Maximum timeout: {limits['maxTimeoutSeconds']} seconds",
+        f"Maximum timeout: {max_timeout} seconds",
         "Conversation workspaces: "
         + json.dumps(
             bool(
@@ -1080,8 +1079,10 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                 capabilities = await _discover(
                     client, force=operation == "list_commands"
                 )
+                discovered_max_timeout = capabilities["limits"]["maxTimeoutSeconds"]
+                max_timeout = min(discovered_max_timeout, config.max_timeout_seconds)
                 if operation == "list_commands":
-                    return _format_commands(capabilities)
+                    return _format_commands(capabilities, max_timeout)
 
                 normalized_command = command.strip()
                 has_command = bool(normalized_command)
@@ -1186,11 +1187,6 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                     or timeout_seconds < 0
                 ):
                     return _error("timeout_seconds must be a non-negative integer.")
-                discovered_max_timeout = capabilities["limits"]["maxTimeoutSeconds"]
-                max_timeout = min(
-                    discovered_max_timeout,
-                    config.max_timeout_seconds,
-                )
                 selected_timeout = timeout_seconds or min(
                     config.default_timeout_seconds, max_timeout
                 )

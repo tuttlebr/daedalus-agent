@@ -152,6 +152,14 @@ pub fn result_payload(raw: &Value) -> Result<Value> {
     )
 }
 
+/// Transport failures use the outer envelope. A completed MCP exchange can
+/// still report a tool error on the CallToolResult inside it.
+pub fn is_error(content: &str) -> bool {
+    serde_json::from_str::<Value>(content).is_ok_and(|value| {
+        crate::config::truthy(&value["error"]) || value["result"]["isError"] == true
+    })
+}
+
 fn arguments(raw: &Value) -> Result<(&str, &str), crate::document_search::Failure> {
     static INPUT: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
         jsonschema::options()
@@ -381,6 +389,15 @@ async fn actual_docs() {
         results.push(json!({"name":case["name"], "result":result, "calls":calls}));
     }
     std::fs::write(output, serde_json::to_vec_pretty(&results).unwrap()).unwrap();
+}
+
+#[test]
+fn docs_errors_follow_the_mcp_result_not_document_content() {
+    assert!(is_error(r#"{"error":"docs_unavailable"}"#));
+    assert!(is_error(r#"{"result":{"content":[],"isError":true}}"#));
+    assert!(!is_error(
+        r#"{"result":{"isError":false,"structuredContent":{"isError":true}}}"#
+    ));
 }
 
 #[test]

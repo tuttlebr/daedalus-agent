@@ -368,8 +368,11 @@ def main(image, redis_image, preparation):
             budget=40,
             allowed_tools=None,
             expected_report_failure=None,
+            state=None,
         ):
             peers.plan, peers.remote, peers.requests = plan, [], []
+            if state is None:
+                state = empty_state()
             timestamp = int(time.time() * 1000)
             task = action(kind, f"fixture:{uuid.uuid4().hex}", timestamp)
             if kind == "calendar_event":
@@ -401,7 +404,7 @@ def main(image, redis_image, preparation):
                     "messages": build_messages(
                         config=config,
                         task=task,
-                        state=empty_state(),
+                        state=state,
                         timestamp=timestamp,
                     ),
                     "autonomy_task": {
@@ -454,7 +457,6 @@ def main(image, redis_image, preparation):
                 f"Charter request failed: {result}",
             )
             # An HTTP success is useful only if the worker can commit it.
-            state = empty_state()
             state["actions"][task["id"]] = task
             finish(
                 state,
@@ -620,6 +622,37 @@ def main(image, redis_image, preparation):
         revision = call(
             "submit_autonomous_result", outcome={"summary": "One game found."}
         )
+        # A full replacement can be valid while silently dropping the game.
+        # Keep the original work even if the first draft had no usable note.
+        missing = copy.deepcopy(valid)
+        del missing["arguments"]["outcome"]["summary"]
+        missing["arguments"]["notes"] = "Schedule verified."
+        blank = copy.deepcopy(missing)
+        blank["arguments"]["outcome"]["summary"] = "   "
+        for draft in (missing, blank):
+            state = empty_state()
+            result = execute(
+                "sports_discovery",
+                [
+                    call("current_datetime_tool"),
+                    draft,
+                    completion(summary="One game found."),
+                ],
+                state=state,
+            )
+            pending = [
+                item["payload"]["sourceKey"]
+                for item in state["actions"].values()
+                if item["kind"] == "game_lighting" and item["status"] == "pending"
+            ]
+            require(
+                pending == [game["sourceKey"]]
+                and result["notes"] == "Schedule verified."
+                and result["outcome"]["summary"] == "One game found."
+                and len(peers.requests) == 3,
+                "Correcting a missing note lost the scheduled game or repeated work",
+            )
+        execute("sports_discovery", [missing, missing], expected_report_failure=False)
         for note in ("One. Two. Three. Four.", "a" * 601):
             original = copy.deepcopy(valid)
             original["arguments"]["outcome"]["summary"] = note

@@ -7,7 +7,6 @@ name = "source_verifier"
 dynamic = ["version"]
 dependencies = [
   "httpx>=0.28",
-  "langchain-core",
   "nat_helpers",
   "pydantic>=2,<2.14",
   "webscrape",

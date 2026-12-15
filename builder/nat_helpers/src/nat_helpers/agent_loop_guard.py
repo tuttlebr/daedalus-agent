@@ -38,7 +38,9 @@ class Outcome:
     failed: bool = False
 
 
-def tool_outcome(content: Any, *, status: str | None = None) -> Outcome:
+def tool_outcome(
+    content: Any, *, status: str | None = None, tool_type: str | None = None
+) -> Outcome:
     """Read explicit failures without judging whether the task is repaired.
 
     Successful polling, changed commands, and truncated previews are not
@@ -73,6 +75,9 @@ def tool_outcome(content: Any, *, status: str | None = None) -> Outcome:
         except (ValueError, TypeError):
             pass
     if isinstance(payload, dict):
+        # NVIDIA Docs wraps the MCP CallToolResult with endpoint metadata.
+        if tool_type == "nvidia_docs" and isinstance(payload.get("result"), dict):
+            outcome.failed |= payload["result"].get("isError") is True
         outcome.failed |= (
             payload.get("passed") is False
             or payload.get("success") is False
@@ -80,7 +85,10 @@ def tool_outcome(content: Any, *, status: str | None = None) -> Outcome:
             or payload.get("status") in ("error", "failed")
             or bool(payload.get("error"))
         )
-    elif text.startswith("Error:"):
+    elif text.startswith("Error:") or (
+        tool_type in ("daedalus_add_memory", "daedalus_get_memory")
+        and text.startswith(("Error adding memory:", "Error retrieving memory:"))
+    ):
         outcome.failed = True
     return outcome
 

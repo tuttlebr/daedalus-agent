@@ -159,7 +159,7 @@ class LeafPeers(Peers):
                     ]
                 self.stream_items(items)
 
-            def stream_items(self, items):
+            def stream_items(self, items, *, provisional=None):
                 self.gateway = False
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -201,7 +201,7 @@ class LeafPeers(Peers):
                                 "output_index": i,
                                 "content_index": 0,
                                 "item_id": item["id"],
-                                "delta": item["content"][0]["text"],
+                                "delta": provisional or item["content"][0]["text"],
                             }
                         )
                     self.event(
@@ -254,6 +254,8 @@ class LeafPeers(Peers):
                     if isinstance(request_text, list):
                         request_text = request_text[0]["text"]
                     request = json.loads(request_text.splitlines()[1])
+                    if "/critic-error/" in request["source_url"]:
+                        return self.reply({"error": {"message": "PRIVATE_CRITIC"}}, 400)
                     index = int(request["source_url"].rsplit("/", 1)[-1])
                     time.sleep([0.24, 0.02, 0.08][index % 3])
                     expected = f"Fixture station {index} measured {index + 10} units."
@@ -266,6 +268,9 @@ class LeafPeers(Peers):
                         "reasoning": "The exact source measurement determines the verdict.",
                         "claim_issues": [],
                     }
+                    provisional = None
+                    if "/corrected/" in request["source_url"]:
+                        provisional = json.dumps({**verdict, "verdict": "supported"})
                     self.stream_items(
                         [
                             {
@@ -281,7 +286,8 @@ class LeafPeers(Peers):
                                     }
                                 ],
                             }
-                        ]
+                        ],
+                        provisional=provisional,
                     )
                 finally:
                     with peers.lock:
@@ -546,6 +552,33 @@ def check(image, redis_image):
                     [e["id"] for e in result["ends"]]
                     != [e["id"] for e in result["starts"]],
                     "Out-of-order results not exercised",
+                )
+                peers.plan = verification_calls(
+                    batch=1, verdict="unsupported", mode="corrected"
+                )
+                before = peers.critic_calls
+                verify(measure(env), peers.plan)
+                continuation = peers.results[-1]
+                require(
+                    len(continuation) == 1
+                    and continuation[0]["call_id"] == "call_0"
+                    and json.loads(continuation[0]["output"])["verdict"]
+                    == "unsupported"
+                    and peers.critic_calls == before + 1,
+                    "The continuation lost a corrected verdict or repeated verification",
+                )
+                peers.plan = verification_calls(batch=1, mode="critic-error")
+                failed = measure(env)
+                continuation = json.loads(peers.results[-1][0]["output"])
+                require(
+                    failed["terminal"] == "stop"
+                    and continuation["status"] == "error"
+                    and json.loads(continuation["content"])["verdict"] == "error"
+                    and "PRIVATE_CRITIC" not in json.dumps([failed, continuation])
+                    and "PRIVATE_CRITIC"
+                    not in (env["root"] / "backend.log").read_text()
+                    and peers.critic_calls == before + 2,
+                    "A critic failure leaked details or appeared as a successful check",
                 )
                 peers.plan = [
                     {"name": name, "arguments": {"label": str(i)}}

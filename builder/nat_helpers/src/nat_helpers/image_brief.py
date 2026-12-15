@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from nat_helpers.communication_style import PROSE_STYLE_GUIDANCE
+from nat_helpers.response_text import completed_response_text
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -255,13 +256,13 @@ async def _plan_brief(
         max_retries=0,
     ) as client:
         async with asyncio.timeout(PREPARATION_TIMEOUT_SECONDS):
-            response = await client.responses.create(
+            raw = await completed_response_text(
+                client,
                 model=model,
                 instructions=instructions,
                 input=json.dumps(payload, ensure_ascii=False),
                 max_output_tokens=3000,
             )
-    raw = response.output_text.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
     return ImageBrief.model_validate_json(raw)

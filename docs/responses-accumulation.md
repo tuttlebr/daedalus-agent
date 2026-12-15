@@ -20,6 +20,24 @@ for continuation. Reasoning and incomplete tool arguments do not enter the chat
 text. Missing terminal events, provider failures, incomplete responses and invalid
 completed function calls cannot produce a successful UI completion.
 
+## Text responses for Python tools
+
+The source verifier and Create's image brief planner read Responses events with
+[`completed_response_text`](../builder/nat_helpers/src/nat_helpers/response_text.py).
+This reader orders text parts and applies the same replacements as the Rust
+runtime. It ignores private reasoning and rejects refusals, empty answers
+and streams that end without a successful completion. A valid JSON fragment
+in a delta cannot establish a verdict or a brief.
+
+The verifier uses Responses when `api_type` is omitted. An explicit `chat`
+client requires `finish_reason: stop`. Both paths check the verdict schema
+before returning the result.
+
+Create uses the [configured text model](../builder/visual_media/README.md)
+only when automatic guidance needs a brief. If the stream fails or the brief
+is invalid, Create keeps the original request and records a warning. The
+image provider receives the same prompt that Create saves with the result.
+
 ## Worker and browser contract
 
 Ordinary backend deltas remain Chat-shaped SSE. A correction emits

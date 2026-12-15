@@ -390,6 +390,11 @@ def scenarios(endpoint):
         ("invalid", {"type": "object"}, {"content": [], "structuredContent": []}),
         ("schema-error", {"type": "invalid"}, {"content": [], "structuredContent": {}}),
         ("error-result", {"type": "object"}, {"content": [], "isError": True}),
+        (
+            "data-error",
+            {"type": "object"},
+            {"content": [], "structuredContent": {"isError": True}},
+        ),
     ]:
         add("output-" + name, peer={"output_schema": schema, "result": result})
     return cases

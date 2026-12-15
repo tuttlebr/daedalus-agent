@@ -66,6 +66,7 @@ class Peers:
         self.image_waiting = threading.Event()
         self.image_disconnected = threading.Event()
         self.image_requests = []
+        self.image_plans = []
         self.direct_requests = []
         self.autonomy_plans = []
 
@@ -340,6 +341,25 @@ class Peers:
                     return
                 if self.path != "/v1/responses":
                     self.reply({"error": "unexpected endpoint"}, 404)
+                    return
+                if body["model"] == "fixture/image-planner":
+                    peers.image_plans.append(body)
+                    self.gateway = True
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    part = {"type": "output_text", "text": '{"subject":"final bird"}'}
+                    self.event(
+                        {
+                            "type": "response.completed",
+                            "response": {
+                                "status": "completed",
+                                "output": [{"type": "message", "content": [part]}],
+                            },
+                        }
+                    )
                     return
                 peers.requests.append(body)
                 peers.routing_sessions.append(
@@ -1499,6 +1519,9 @@ def check(
             "IMAGE_GENERATION_API_KEY": "PRIVATE_IMAGE_CREDENTIAL",
             "IMAGE_GENERATION_MODEL": "gpt-image-2.6-sunburst",
             "IMAGE_GENERATION_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
+            "IMAGE_PROMPT_API_KEY": "PRIVATE_IMAGE_CREDENTIAL",
+            "IMAGE_PROMPT_MODEL": "fixture/image-planner",
+            "IMAGE_PROMPT_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
             "IMAGE_AUGMENTATION_API_KEY": "PRIVATE_IMAGE_CREDENTIAL",
             "IMAGE_AUGMENTATION_MODEL": "gpt-image-2.6-sunburst",
             "IMAGE_AUGMENTATION_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
@@ -2680,6 +2703,7 @@ def check(
                     image_cases = [
                         ("generate", True, 1, {}),
                         ("generate", False, 2, {}),
+                        ("generate", False, 1, {"guidance": "auto"}),
                         (
                             "generate",
                             True,
@@ -2745,9 +2769,10 @@ def check(
                                 },
                             )
                         )
-                    for operation, stream, count, animation in image_cases:
+                    for operation, stream, count, settings in image_cases:
                         peers.image_waiting.clear()
                         peers.image_disconnected.clear()
+                        peers.image_plans.clear()
                         body = json.dumps(
                             {
                                 "prompt": "fixture",
@@ -2755,7 +2780,7 @@ def check(
                                 "stream": stream,
                                 "n": count,
                                 "complexity": "low",
-                                **animation,
+                                **settings,
                             }
                         ).encode()
                         with socket.create_connection(
@@ -2783,7 +2808,15 @@ def check(
                             assert sent["model"] == "gpt-image-2.6-sunburst", sent
                             assert sent["complexity"] == "low", sent
                             assert "extra_body" not in sent, sent
-                            if animation:
+                            if settings.get("guidance") == "auto":
+                                assert len(peers.image_plans) == 1
+                                assert peers.image_plans[0]["stream"] is True
+                                assert "final bird" in sent["prompt"]
+                                assert "fixture" in sent["prompt"]
+                            else:
+                                assert not peers.image_plans
+                                assert sent["prompt"] == "fixture"
+                            if settings.get("output_format") == "gif":
                                 assert sent["output_format"] == "gif", sent
                                 assert sent["frame_count"] == 3, sent
                                 assert sent["frame_duration_ms"] == 130, sent
