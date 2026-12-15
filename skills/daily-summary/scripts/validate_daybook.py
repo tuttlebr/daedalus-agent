@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-_embedded_image_error = runpy.run_path(
-    str(Path(__file__).with_name("edition_contract.py"))
-)["embedded_image_error"]
+_contract = runpy.run_path(str(Path(__file__).with_name("edition_contract.py")))
+_embedded_image_error = _contract["embedded_image_error"]
+_copy_issue = _contract["copy_issue"]
 DAYBOOK_VERSION = "4"
 TEMPLATE_VERSION = "daybook-v4"
 DESK_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -23,10 +23,6 @@ COVERAGE_STATUSES = frozenset({"covered", "quiet", "unavailable"})
 LEAD_LAYOUTS = frozenset({"split"})
 SOURCE_KINDS = frozenset({"tool", "web"})
 TOOL_SOURCE_REF = re.compile(r"^[a-z0-9_-]+(?:\s*,\s*[a-z0-9_-]+)*$")
-PLACEHOLDER_PATTERN = re.compile(
-    r"(?:\bTODO\b|\bTBD\b|lorem ipsum|\[placeholder\]|\{\{[^}]+\}\}|@@[A-Z_]+@@)",
-    re.IGNORECASE,
-)
 BANNED_IMAGE_PATTERN = re.compile(
     r"(?:AI-generated|generated[-_ ]image|/api/generated-image/)",
     re.IGNORECASE,
@@ -136,10 +132,20 @@ class DaybookParser(HTMLParser):
         self.department_count = 0
         self.ids: set[str] = set()
         self.text_chunks: list[str] = []
+        self.copy_error = ""
+
+    def check_copy(self, text: str) -> None:
+        if not self.copy_error and (issue := _copy_issue(text)):
+            self.copy_error = f"HTML line {self.getpos()[0]} {issue}"
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
         values = _attrs(attrs)
+        for attr in ("alt", "title", "aria-label"):
+            if attr in values:
+                self.check_copy(values[attr])
+        if tag == "meta" and values.get("name") == "description":
+            self.check_copy(values.get("content", ""))
         self.stack.append(tag)
         element_id = values.get("id")
         if element_id:
@@ -296,6 +302,7 @@ class DaybookParser(HTMLParser):
         stripped = data.strip()
         if not stripped:
             return
+        self.check_copy(stripped)
         self.text_chunks.append(stripped)
         if "title" in self.stack:
             self.title_text.append(stripped)
@@ -466,8 +473,6 @@ def validate_daybook(
         errors.append("HTML must end with </html>")
     if "```" in document:
         errors.append("raw sandbox HTML must not contain Markdown fences")
-    if PLACEHOLDER_PATTERN.search(document):
-        errors.append("HTML contains a placeholder or unfinished token")
     if BANNED_IMAGE_PATTERN.search(document):
         errors.append("HTML contains generated-image language or an asset URL")
 
@@ -475,6 +480,12 @@ def validate_daybook(
     try:
         parser.feed(document)
         parser.close()
+        # Template syntax is invalid anywhere. Editorial markers apply only
+        # to decoded copy, never to URLs, identifiers or encoded image bytes.
+        if parser.copy_error:
+            errors.append(parser.copy_error)
+        elif _contract["TEMPLATE_TOKEN"].search(document):
+            errors.append("HTML contains an unresolved template token")
     except Exception as exc:  # HTMLParser can surface malformed entities.
         errors.append(f"HTML parsing failed: {exc}")
 

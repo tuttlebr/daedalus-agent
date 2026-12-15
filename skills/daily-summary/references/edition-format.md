@@ -5,6 +5,12 @@ Pass the following **shape** as the value of `briefing_renderer_tool`'s
 from [edition-schema.json](edition-schema.json). No extra keys, wrapper
 strings, markup, template tokens or pre-escaped text.
 
+State what remains unknown in plain language. For example, write “The start
+time has not been announced.” In Sports copy the renderer expands a date
+such as “Jan. (TBD)” to “Jan. (details pending)” without assuming what is
+missing. Other unfinished copy, including a standalone `TBD` or `TODO`,
+returns a field path for correction. Keep source URLs intact.
+
 ## Minimal valid example
 
 This synthetic example shows a single lead with no other stories and two

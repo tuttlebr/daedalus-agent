@@ -35,6 +35,7 @@ RENDERER_WIRE_CASES = (
     "RENDERER_WIRE_REPAIR",
     "RENDERER_WIRE_SCHEMA",
     "RENDERER_WIRE_DUPLICATE",
+    "RENDERER_WIRE_CORRECTIONS",
 )
 
 KUBERNETES_SEQUENCES = {
@@ -436,6 +437,7 @@ class Peers:
                             "APPROVAL",
                             "POLICY_CONFLICT",
                             "RENDERER_FALLBACK",
+                            "RENDERER_EXHAUSTED",
                             "RENDERER_MISSING_FIELDS",
                             *RENDERER_WIRE_CASES,
                             "RENDERER_SUCCESS",
@@ -592,13 +594,15 @@ class Peers:
                     time.sleep(17)
                     text = "Visible answer after a quiet model wait."
                 elif (
-                    scenario == "RENDERER_FALLBACK"
+                    scenario in ("RENDERER_FALLBACK", "RENDERER_EXHAUSTED")
                     and body.get("tool_choice") == "none"
                     and "IGNORE_FALLBACK" not in serialized
                 ):
                     assert not body.get("tools")
-                    # clock, rejected renderer twice, valid sibling
-                    assert result_count == 4
+                    # Clock plus four failed renders, or two schema rejections and a sibling.
+                    assert result_count == (
+                        5 if scenario == "RENDERER_EXHAUSTED" else 4
+                    )
                     assert "HTML edition could not be validated" in serialized
                     assert "function_call_output" in serialized
                     text = "The HTML edition could not be validated. Sourced briefing from retained evidence."
@@ -642,7 +646,7 @@ class Peers:
                         and result_count < 3
                     )
                     or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
-                    or scenario == "RENDERER_FALLBACK"
+                    or scenario in ("RENDERER_FALLBACK", "RENDERER_EXHAUSTED")
                     or scenario in RENDERER_WIRE_CASES
                     or (scenario == "RENDERER_MISSING_FIELDS" and result_count == 1)
                     or (
@@ -750,7 +754,10 @@ class Peers:
                         and result_count >= 3
                     ):
                         names = ["briefing_renderer_tool"]
-                    if scenario in RENDERER_WIRE_CASES and has_result:
+                    if (
+                        scenario in (*RENDERER_WIRE_CASES, "RENDERER_EXHAUSTED")
+                        and has_result
+                    ):
                         names = ["briefing_renderer_tool"]
                     if scenario == "AUTONOMY_OUTPUT" and has_result:
                         names = ["submit_autonomous_result"]
@@ -881,6 +888,7 @@ class Peers:
                             )
                         if name == "briefing_renderer_tool" and scenario in (
                             "RENDERER_SUCCESS",
+                            "RENDERER_EXHAUSTED",
                             "RENDERER_ENCODED",
                             "RENDERER_MISSING_FIELDS",
                             *RENDERER_WIRE_CASES,
@@ -904,6 +912,11 @@ class Peers:
                                     edition["operations_details"],
                                 )
                                 edition["coverage"] = []
+                            if scenario == "RENDERER_EXHAUSTED" or (
+                                scenario == "RENDERER_WIRE_CORRECTIONS"
+                                and result_count < 4
+                            ):
+                                edition["lead"]["dek"] = f"Draft {result_count} TBD"
                             if result_count == 1 and isinstance(
                                 body.get("tool_choice"), dict
                             ):
@@ -2318,14 +2331,17 @@ def check(
                     assert (
                         repaired.count("Function Complete: current_datetime_tool") == 1
                     )
-                    executions = 2 if scenario == "RENDERER_WIRE_DUPLICATE" else 1
+                    executions = {
+                        "RENDERER_WIRE_DUPLICATE": 2,
+                        "RENDERER_WIRE_CORRECTIONS": 4,
+                    }.get(scenario, 1)
                     assert (
                         repaired.count("Function Start: briefing_renderer_tool")
                         == executions
                     )
                     repairs = peers.requests[before + 2 :]
-                    assert len(repairs) == (
-                        1 if scenario == "RENDERER_WIRE_REPAIR" else 2
+                    assert len(repairs) == executions + (
+                        scenario == "RENDERER_WIRE_SCHEMA"
                     )
                     assert "UNFINISHED_FIXTURE" not in json.dumps(repairs) + repaired
                     for repair in repairs:
@@ -2333,11 +2349,11 @@ def check(
                             "briefing_renderer_tool"
                         ]
                         assert repair["tool_choice"]["name"] == "briefing_renderer_tool"
-                    if len(repairs) == 2:
-                        continuation = repairs[-1]["input"]
+                    for index, repair in enumerate(repairs[1:]):
+                        continuation = repair["input"]
                         renderer_id = next(
                             item["call_id"]
-                            for item in continuation
+                            for item in reversed(continuation)
                             if item.get("type") == "function_call"
                             and item["name"] == "briefing_renderer_tool"
                         )
@@ -2353,11 +2369,26 @@ def check(
                             assert "additionalProperties" in rejection["detail"]
                         else:
                             feedback = json.loads(rejection["content"])
-                            assert feedback["attempts_remaining"] == 1
-                            assert any(
-                                "duplicates edition.lead" in error
-                                for error in feedback["errors"]
+                            assert feedback["attempts_remaining"] == 3 - index
+                            expected = (
+                                "edition.lead.dek contains TBD"
+                                if scenario == "RENDERER_WIRE_CORRECTIONS"
+                                else "duplicates edition.lead"
                             )
+                            assert any(
+                                expected in error for error in feedback["errors"]
+                            )
+                before = len(peers.requests)
+                exhausted = chat(
+                    "Run my daily briefing. RENDERER_EXHAUSTED", "renderer-exhausted"
+                )
+                assert '"finish_reason":"stop"' in exhausted
+                assert "Sourced briefing from retained evidence" in exhausted
+                assert "<!doctype html>" not in exhausted.lower()
+                assert exhausted.count("Function Complete: current_datetime_tool") == 1
+                assert exhausted.count("Function Start: briefing_renderer_tool") == 4
+                assert len(peers.requests) == before + 6
+                assert peers.requests[-1]["tool_choice"] == "none"
                 # Compare native decoding with the same edition supplied as
                 # an object to the Python control. Neither needs a repair turn.
                 before = len(peers.requests)

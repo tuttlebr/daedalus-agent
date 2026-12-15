@@ -104,6 +104,55 @@ def _validate(tmp_path, document, manifest):
     return validator["validate_daybook"](html_path, manifest_path, POLICY)
 
 
+def test_pending_sports_date_preserves_copy_and_source_without_guessing(tmp_path):
+    edition = _edition()
+    sports = next(d for d in edition["departments"] if d["desk_key"] == "sports")
+    story = sports["stories"][0]
+    story["blocks"][0]["text"] = "Next games in Jan. (TBD) and February 8 (TBD)."
+    story["source"] = {
+        "kind": "web",
+        "label": "Schedule",
+        "url": "https://example.org/todo/schedule?time=TBD",
+    }
+    original = copy.deepcopy(edition)
+    document, manifest, _ = _render(edition)
+
+    assert edition == original
+    assert (
+        "Next games in Jan. (details pending) and February 8 (details pending)."
+        in document
+    )
+    assert f'href="{story["source"]["url"]}"' in document
+    assert _validate(tmp_path, document, manifest)["passed"]
+
+
+def test_unfinished_copy_reports_original_paths_together_without_private_values():
+    edition = _edition()
+    edition["lead"]["dek"] = "TODO: private note"
+    edition["lead"]["source"]["url"] = "https://example.org/{{id{private}}"
+    edition["departments"][0]["stories"][0]["blocks"][0]["text"] = "Jan. (TBD)"
+    edition["day_ahead"]["email_calendar"]["agenda"][0]["event"] = "{{private}}"
+    sports = next(d for d in edition["departments"] if d["desk_key"] == "sports")
+    sports["stories"][0]["blocks"][1]["rows"][0][0] = "TBD"
+
+    with pytest.raises(renderer.RenderError) as exc:
+        _render(edition)
+
+    errors = exc.value.errors
+    assert errors.error_count == 5
+    assert any(
+        "edition.lead.source.url contains an unresolved template" in e for e in errors
+    )
+    assert any("edition.lead.dek contains TODO" in e for e in errors)
+    assert any(
+        "edition.departments[0].stories[0].blocks[0].text contains TBD" in e
+        for e in errors
+    )
+    assert any("edition.day_ahead.email_calendar.agenda[0].event" in e for e in errors)
+    assert any(".blocks[1].rows[0][0] contains TBD" in e for e in errors)
+    assert "private" not in str(exc.value)
+
+
 def test_bundled_minimal_example_passes_both_publication_gates(tmp_path):
     from jsonschema import validate
     from nat_helpers.briefing_renderer import briefing_input_schema

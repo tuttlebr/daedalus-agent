@@ -1,4 +1,4 @@
-"""Canonical edition schema and aggregate structural checks using only stdlib.
+"""Canonical edition schema and copy checks using only stdlib.
 
 This is deliberately a validator for the keyword subset used by the bundled
 schema, not a general JSON Schema implementation. Unsupported schema keywords
@@ -34,6 +34,14 @@ _KEYWORDS = {
 _TYPES = {"object": dict, "array": list, "string": str, "null": type(None)}
 _MAX_ERRORS = 100
 _MAX_ERROR_JSON_BYTES = 500
+TEMPLATE_TOKEN = re.compile(r"\{\{[^}]+\}\}|@@[A-Z_]+@@|\[placeholder\]", re.I)
+_NON_COPY_FIELDS = {"url", "source_page", "data_url", "refs", "desk_key"}
+_UNFINISHED_COPY = re.compile(r"\bTODO\b|\bTBD\b|lorem\s+ipsum", re.I)
+_PENDING_DATE = re.compile(
+    r"\b((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|"
+    r"Dec(?:ember)?)\.?(?:\s+\d{1,2})?)\s+\(TBD\)"
+)
 
 
 def _bounded_message(message: str) -> str:
@@ -256,6 +264,53 @@ def validate_edition(
         expanded_schema(schema if schema is not None else load_schema()),
         "edition",
     )
+
+
+def copy_issue(text: str, *, field: str = "") -> str:
+    """Describe unfinished copy without quoting personal text or template contents."""
+    if TEMPLATE_TOKEN.search(text):
+        return "contains an unresolved template token or [placeholder]"
+    if field in _NON_COPY_FIELDS:
+        return ""
+    match = _UNFINISHED_COPY.search(text)
+    if not match:
+        return ""
+    marker = match[0].upper()
+    if marker == "TBD":
+        return "contains TBD. Say which detail is unconfirmed or omit it. Do not guess."
+    if marker != "TODO":
+        marker = "lorem ipsum"
+    return f"contains {marker}. Replace it with verified reporting or omit it."
+
+
+def prepare_edition(value: dict[str, Any]) -> tuple[dict[str, Any], ValidationErrors]:
+    """Check copy at its original input paths, before photo removal or layout."""
+    errors = validate_edition(value)
+    if errors:
+        return value, errors
+
+    def prepare(item, path, field="", sports=False):
+        if isinstance(item, dict):
+            sports = sports or item.get("desk_key") == "sports"
+            return {
+                key: prepare(child, f"{path}.{key}", key, sports)
+                for key, child in item.items()
+            }
+        if isinstance(item, list):
+            return [
+                prepare(child, f"{path}[{i}]", field, sports)
+                for i, child in enumerate(item)
+            ]
+        if isinstance(item, str):
+            # A schedule can give the month without confirming the exact date
+            # or time. Preserve that uncertainty without guessing which is missing.
+            if sports and field in {"text", "paragraphs"}:
+                item = _PENDING_DATE.sub(r"\1 (details pending)", item)
+            if issue := copy_issue(item, field=field):
+                errors.append(f"{path} {issue}")
+        return item
+
+    return prepare(value, "edition"), errors
 
 
 def embedded_image_error(value: str) -> str:

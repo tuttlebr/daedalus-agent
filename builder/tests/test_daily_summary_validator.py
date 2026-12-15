@@ -104,6 +104,36 @@ def test_validator_accepts_renderer_output_with_source_image(tmp_path):
     assert report["metrics"]["words"] > 500
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "<p>T&#66;D</p>",
+        '<p title="TODO">Details</p>',
+        '<meta name="description" content="lorem ipsum">',
+        '<p aria-label="[placeholder]">Details</p>',
+        '<img alt="TBD">',
+        "<!-- @@UNRESOLVED@@ -->",
+        '<div data-test="{{unknown}}"></div>',
+    ],
+)
+def test_validator_rechecks_decoded_copy_and_raw_template_tokens(tmp_path, replacement):
+    html, _ = _render()
+    result, report = _run_validator(
+        tmp_path, html.replace("</footer>", replacement + "</footer>")
+    )
+    assert result.returncode == 1
+    assert any("HTML line" in e or "template token" in e for e in report["errors"])
+
+
+def test_validator_ignores_editorial_markers_in_base64_payloads(tmp_path):
+    html, _ = _render()
+    # Preserve the PNG signature and append a valid base64 quartet sequence.
+    html = html.replace("RZkAAAAASUVORK5CYII=", "RZkAAAAASUVORK5CYII/TBD/QUJD")
+    assert "/TBD/" in html
+    result, report = _run_validator(tmp_path, html)
+    assert result.returncode == 0, report["errors"]
+
+
 def test_validator_rejects_desk_coverage_drift(tmp_path):
     html, _ = _render()
     html = html.replace('data-desk-key="culture-leisure"', 'data-desk-key="baseball"')

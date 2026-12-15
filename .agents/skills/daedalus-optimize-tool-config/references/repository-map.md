@@ -47,8 +47,9 @@ For daily summaries, `daily_summary_final_tools` keeps the renderer available
 after research. `builder/runtime/src/agent.rs` controls recovery after unreadable
 arguments. Check the next tool menu as well as the error message. The
 `RENDERER_WIRE_CASES` in `builder/runtime_http_check.py` exercise a fresh
-edition, a schema correction and a duplicate-story correction. Each path must
-deliver validated HTML without repeating a completed lookup.
+edition, a schema correction and successive renderer corrections. Check
+the remaining attempts in the receipts, delivery on the last attempt and
+text fallback after exhaustion. Completed lookups must run only once.
 
 `skills/daily-summary/references/edition-schema.json` supplies the nested
 renderer schema through `builder/nat_helpers/src/nat_helpers/briefing_renderer.py`.

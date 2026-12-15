@@ -169,11 +169,19 @@ proposal in that turn. If the renderer is available and a model round remains,
 the Agent requests a fresh edition using the collected evidence. Only the
 renderer is available during recovery.
 
-The first readable edition can get one correction if a model round remains.
-A schema rejection reports the invalid fields before the renderer runs. A
-renderer validation error, such as a repeated story, permits a correction when
-the renderer reports one attempt left. Both paths keep the original evidence
-and require the corrected edition to pass the sourcing and HTML checks.
+A schema rejection reports the invalid fields before rendering and can get
+one correction. The renderer separately allows four submissions per request,
+including the first draft. Each validation error reports the remaining count.
+The Agent can use those attempts while model rounds remain, including after
+an unreadable response. A successful render ends the request immediately.
+
+The renderer checks copy at the original edition paths before embedding
+photos or arranging departments. In Sports reporting it expands a month
+or date followed by “(TBD)” to “(details pending)”. Other unfinished copy
+comes back with field paths. The independent HTML check inspects decoded
+text, accessible labels and the description. It checks template syntax
+throughout the document. Source links and embedded image bytes keep their
+own checks. Each correction must still pass the sourcing and HTML checks.
 
 If the next response is unreadable again, requests a different tool, or runs
 out of corrections, the Agent asks for a sourced text briefing. This also

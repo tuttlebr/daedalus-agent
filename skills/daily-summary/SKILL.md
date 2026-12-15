@@ -4,7 +4,7 @@ description: Prepare The Daily Daedalus, a personalized morning briefing with ve
 license: Apache-2.0
 metadata:
   author: Brandon Tuttle <tuttlebr@duck.com>
-  version: 5.4.0
+  version: 5.5.0
   tags:
     - daily-briefing
     - html
@@ -104,7 +104,7 @@ and actions. Remove unverified claims, reconcile coverage and omit empty
 departments. Use the same standard for text fallback. If no verified lead
 remains, deliver the supported material as text.
 
-### 5. Render once and handle corrections
+### 5. Render and handle corrections
 
 Submit `briefing_renderer_tool(edition=...)` with one nested JSON object.
 Include `format` set to `daily-daedalus/v1`, the policy version, local
@@ -113,10 +113,11 @@ and coverage. Check the exact keys in the format reference. The tool stages
 `scripts/render_daybook.py`, the template and validator. Leave sandbox files,
 article images and both quality gates to the renderer.
 
-On validation failure with `attempts_remaining=1` and time left, fix **all**
-reported fields together. Rebuild the complete object from the evidence,
-remove duplicates, reconcile desk statuses and resubmit once. Keep the lead
-desk covered. Never resend an unchanged error or restart research.
+If validation fails and `attempts_remaining` is positive, fix all reported
+fields together while time allows. Use the field paths in the errors to
+edit the returned edition. Spell out any uncertainty, remove duplicates and
+reconcile desk statuses. Keep the lead desk covered. Submit the complete
+corrected object. Never resend an unchanged draft or restart research.
 
 The renderer delivers a New York Times-inspired newspaper page with its own
 Daily Daedalus identity. Return its exact standalone HTML document in

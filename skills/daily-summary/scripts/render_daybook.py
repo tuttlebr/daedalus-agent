@@ -28,7 +28,7 @@ STATUSES = frozenset({"covered", "quiet", "unavailable"})
 VERDICT_TONES = frozenset({"stable", "watch", "urgent"})
 BLOCK_TYPES = frozenset({"paragraph", "subhead", "list", "table", "briefs", "figure"})
 _contract = runpy.run_path(str(Path(__file__).with_name("edition_contract.py")))
-_validate_edition = _contract["validate_edition"]
+_prepare_edition = _contract["prepare_edition"]
 _validation_errors = _contract["ValidationErrors"]
 _embedded_image_error = _contract["embedded_image_error"]
 
@@ -959,11 +959,10 @@ def render_daybook(
     policy_value: dict[str, Any],
     template: str,
 ) -> tuple[str, dict[str, Any], dict[str, int]]:
-    structural_errors = _validate_edition(edition_value)
-    if structural_errors:
-        raise RenderError(structural_errors)
+    edition, input_errors = _prepare_edition(edition_value)
+    if input_errors:
+        raise RenderError(input_errors)
     policy = _load_policy(policy_value)
-    edition = _object(edition_value, "edition")
     _keys(
         edition,
         {
@@ -1047,8 +1046,7 @@ def render_daybook(
     manifest, statuses = _coverage_manifest(edition.get("coverage"), policy)
 
     manifest["lead_desk"] = lead_key
-    # There is only one correction turn. Report duplicate and coverage problems
-    # together so a coverage-only repair cannot publish the duplicate.
+    # Report duplicate and coverage problems together.
     errors = _validation_errors()
     if statuses.get(lead_key) != "covered":
         errors.append("the selected lead desk must be covered")

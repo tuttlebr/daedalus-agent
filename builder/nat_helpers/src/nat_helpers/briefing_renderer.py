@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model
 
 logger = logging.getLogger(__name__)
 
+_MAX_RENDER_ATTEMPTS = 4
 _RESOURCES = {
     "edition-policy.json": "references/edition-policy.json",
     "edition-schema.json": "references/edition-schema.json",
@@ -43,10 +44,10 @@ class BriefingRendererConfig(ToolConfig, name="briefing_renderer"):
         "Render and validate the Daily Daedalus from an edition object following "
         "the daily-summary skill. The backend supplies canonical resources and "
         "serializes JSON and embeds linked article photos using source captions, "
-        "without AI image analysis. Submit one corrected object if validation fails. "
-        "A validated edition is delivered directly. If rendering fails, the "
-        "submitted edition is returned so the available research can be delivered "
-        "as text. At most two rendering attempts are allowed per request."
+        "without AI image analysis. A validated edition is delivered directly. "
+        "On validation failure, use the returned edition and field errors to correct "
+        "the draft while attempts_remaining is positive. Otherwise give sourced text. "
+        f"At most {_MAX_RENDER_ATTEMPTS} renders per request."
     )
 
 
@@ -231,7 +232,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                 failure_type="authorization",
                 recovery_reason=None,
             )
-        # Parallel calls share this request's lock and two-attempt budget.
+        # Parallel calls share this request's lock and render budget.
         async with run.artifact_lock:
             if run.terminal_content is not None:
                 return _result(
@@ -248,7 +249,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
             }
 
             def fail(errors, failure_type="validation", *, validation_report=None):
-                remaining = max(0, 2 - run.attempts["briefing"])
+                remaining = max(0, _MAX_RENDER_ATTEMPTS - run.attempts["briefing"])
                 metadata["failure_type"] = failure_type
                 if failure_type != "attempt_limit":
                     run.briefing_execution = dict(metadata)
@@ -270,9 +271,10 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                     edition=retained_edition,
                     **metadata,
                     next_step=(
-                        "Correct all reported validation errors and retry once, or deliver "
-                        "the available sourced research as text with honest source gaps."
-                        if remaining
+                        "Correct all reported fields together and submit the complete "
+                        "edition. If you cannot correct it, give sourced text with gaps. "
+                        "Do not repeat an unchanged draft or restart research."
+                        if remaining and failure_type in {"validation", "input"}
                         else "Do not retry this renderer in this request. Deliver "
                         "the available sourced research as text, retain source gaps, "
                         "and explain that validated HTML rendering failed."
@@ -307,7 +309,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                     "input",
                 )
             retained_edition = input_data.edition
-            if run.attempts["briefing"] >= 2:
+            if run.attempts["briefing"] >= _MAX_RENDER_ATTEMPTS:
                 return fail(
                     ["Briefing rendering attempt limit reached."], "attempt_limit"
                 )
@@ -327,10 +329,9 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
             contract = runpy.run_path(str(root / "scripts/edition_contract.py"))
             # Leave malformed input intact for the canonical aggregate diagnostics;
             # do not make image requests for an edition that needs correction.
+            checked, errors = contract["prepare_edition"](input_data.edition)
             prepared_edition = (
-                input_data.edition
-                if contract["validate_edition"](input_data.edition)
-                else await embed_article_photos(input_data.edition)
+                input_data.edition if errors else await embed_article_photos(checked)
             )
             files["edition.json"] = json.dumps(
                 prepared_edition, ensure_ascii=False, allow_nan=False

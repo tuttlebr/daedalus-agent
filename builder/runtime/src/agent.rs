@@ -83,13 +83,16 @@ enum BriefingRecovery {
     SourcedText,
 }
 
-fn correctable_edition(content: &str) -> bool {
-    serde_json::from_str::<Value>(content).is_ok_and(|report| {
-        report["passed"] == false
-            && report["failure_type"] == "validation"
-            && report["attempts_remaining"] == 1
-            && report["terminal"] == false
-    })
+fn renderer_attempts_remaining(content: &str) -> Option<u64> {
+    let report: Value = serde_json::from_str(content).ok()?;
+    if report["passed"] == false
+        && report["failure_type"] == "validation"
+        && report["terminal"] == false
+    {
+        report["attempts_remaining"].as_u64()
+    } else {
+        None
+    }
 }
 
 fn error_limit() -> usize {
@@ -608,10 +611,9 @@ impl Agent {
                 briefing_recovery,
                 BriefingRecovery::RetryRenderer | BriefingRecovery::CorrectRenderer
             );
-            // A broken wire response has no usable proposal. Give the first
-            // readable edition one correction within the existing run budget.
-            let can_correct = briefing_recovery == BriefingRecovery::RetryRenderer
-                && iterations < prepared.max_iterations;
+            // Schema rejections have their own correction limit. Once a draft
+            // runs, the renderer owns its remaining attempts across turns.
+            let round_available = iterations < prepared.max_iterations;
             let final_synthesis = briefing_recovery != BriefingRecovery::None
                 || (prepared.daily_summary
                     && started.elapsed().as_secs_f64() >= prepared.research_budget_seconds);
@@ -1418,7 +1420,10 @@ impl Agent {
                     .filter(|(_, problem)| !problem.is_empty())
                     .all(|(call, _)| call.function.name.as_str() == BRIEFING_RENDERER);
                 let guidance = if retry_renderer {
-                    if can_correct && !recovery_exhausted {
+                    if briefing_recovery == BriefingRecovery::RetryRenderer
+                        && round_available
+                        && !recovery_exhausted
+                    {
                         briefing_recovery = BriefingRecovery::CorrectRenderer;
                         tracing::info!(
                             event = "briefing_renderer_retry",
@@ -1900,25 +1905,30 @@ impl Agent {
                         failures = repeated_errors
                     );
                 }
-                if retry_renderer && !outcome.terminal {
-                    if can_correct
-                        && !disable
-                        && outcome.is_error
-                        && correctable_edition(&outcome.content)
-                    {
-                        briefing_recovery = BriefingRecovery::CorrectRenderer;
-                        tracing::info!(
-                            event = "briefing_renderer_retry",
-                            model_call,
-                            reason = "renderer_validation"
-                        );
-                    } else {
-                        briefing_recovery = BriefingRecovery::SourcedText;
-                        tracing::info!(
-                            event = "briefing_text_fallback",
-                            model_call,
-                            reason = "renderer_result"
-                        );
+                if prepared.daily_summary && name == BRIEFING_RENDERER && !outcome.terminal {
+                    let remaining = renderer_attempts_remaining(&outcome.content);
+                    // Ordinary drafts can still choose text early. A wire repair
+                    // stays renderer-only until validation succeeds or runs out.
+                    if retry_renderer || (remaining.is_some() && !requirement.pending()) {
+                        if !round_available
+                            || disable
+                            || !outcome.is_error
+                            || remaining.unwrap_or(0) == 0
+                        {
+                            briefing_recovery = BriefingRecovery::SourcedText;
+                            tracing::info!(
+                                event = "briefing_text_fallback",
+                                model_call,
+                                reason = "renderer_result"
+                            );
+                        } else if retry_renderer {
+                            briefing_recovery = BriefingRecovery::CorrectRenderer;
+                            tracing::info!(
+                                event = "briefing_renderer_retry",
+                                model_call,
+                                reason = "renderer_validation"
+                            );
+                        }
                     }
                 }
                 if !outcome.is_error && !outcome.terminal && outcome.loaded_skills.is_empty() {
@@ -4134,21 +4144,30 @@ mod tests {
     }
 
     #[test]
-    fn only_an_actionable_renderer_rejection_allows_a_correction() {
+    fn only_renderer_validation_errors_report_a_correction_budget() {
         let feedback = json!({"passed":false, "terminal":false,
             "attempts_remaining":1, "failure_type":"validation"});
-        assert!(correctable_edition(&feedback.to_string()));
+        for remaining in 0..=3 {
+            let mut actionable = feedback.clone();
+            actionable["attempts_remaining"] = json!(remaining);
+            assert_eq!(
+                renderer_attempts_remaining(&actionable.to_string()),
+                Some(remaining)
+            );
+        }
         for (key, value) in [
-            ("attempts_remaining", json!(0)),
+            ("attempts_remaining", json!(null)),
+            ("attempts_remaining", json!(-1)),
+            ("attempts_remaining", json!("1")),
             ("terminal", json!(true)),
             ("passed", json!(true)),
             ("failure_type", json!("resource")),
         ] {
             let mut other = feedback.clone();
             other[key] = value;
-            assert!(!correctable_edition(&other.to_string()));
+            assert_eq!(renderer_attempts_remaining(&other.to_string()), None);
         }
-        assert!(!correctable_edition("Tool transport failed"));
+        assert_eq!(renderer_attempts_remaining("Tool transport failed"), None);
     }
 
     #[tokio::test]
