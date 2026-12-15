@@ -141,6 +141,10 @@ backend:
         # Hindsight is the sole durable-memory backend. Redis remains available
         # for application state such as sessions, history, and coordination.
         DAEDALUS_MEMORY_MODE: hindsight
+        # Retry a silent model once, well before the 30-minute run deadline.
+        # Each model event resets the timer during an active stream.
+        DAEDALUS_LLM_TIMEOUT: '60'
+        DAEDALUS_LLM_MAX_RETRIES: '1'
         # Trust nginx proxy headers so OAuth callbacks reconstruct the public
         # https://... redirect URI during token exchange.
         FORWARDED_ALLOW_IPS: '*'

@@ -76,3 +76,19 @@ def test_exploration_grant_is_injected_but_optional():
     }
     disabled = render("--set", "exploration.enabled=false")
     assert "EXPLORATION_GRANT_KEY" not in yaml.safe_dump_all(disabled)
+
+
+def test_home_backend_bounds_silent_model_attempts_even_with_an_old_env_secret():
+    documents = render("-f", "custom-values.yaml")
+    backend = next(
+        d
+        for d in documents
+        if d["kind"] == "Deployment"
+        and d["metadata"]["name"] == "fixture-daedalus-backend-default"
+    )
+    container = backend["spec"]["template"]["spec"]["containers"][0]
+    assert {"secretRef": {"name": "daedalus-backend-env"}} in container["envFrom"]
+    # Explicit pod values take precedence over the imported environment.
+    env = {entry["name"]: entry.get("value") for entry in container["env"]}
+    assert env["DAEDALUS_LLM_TIMEOUT"] == "60"
+    assert env["DAEDALUS_LLM_MAX_RETRIES"] == "1"

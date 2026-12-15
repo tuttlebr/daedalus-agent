@@ -288,6 +288,14 @@ failed attempt never run. The daily-briefing text-only synthesis attempt also ha
 a total cap, `workflow.daily_summary_synthesis_retry_timeout_seconds`, and is not
 retried. The runtime enforces a separate 30-minute deadline for the entire agent
 run, including model and tool calls; that deadline bounds total model time.
+
+Keep the inactivity timeout short enough for retries to finish within the
+run deadline. The [home values](../custom-values.yaml) set
+`DAEDALUS_LLM_TIMEOUT=60` and `DAEDALUS_LLM_MAX_RETRIES=1` on the backend
+pod. These settings override the imported environment Secret. Two silent
+attempts take about two minutes including backoff. The retry budget also
+applies to other retryable model errors.
+
 The HTTP response stream sends a keepalive comment after 15 seconds without
 output, including during preparation and quiet model waits. These comments
 keep the stream worker's `STREAM_READ_IDLE_TIMEOUT_MS` transport watchdog from
