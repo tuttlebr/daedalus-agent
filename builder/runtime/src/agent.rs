@@ -3323,6 +3323,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn responses_reasoning_content_parts_stay_out_of_the_answer() {
+        let reasoning = json!({"id":"rs_a","type":"reasoning","status":"completed","summary":[],
+            "content":[{"type":"reasoning_text","text":"private snapshot"}]});
+        let mut envelope = completed(vec![reasoning.clone(), text("Visible.")]).unwrap();
+        let events = vec![
+            envelope.remove(0),
+            json!({"type":"response.output_item.added","output_index":0,
+                "item":{"id":"rs_a","type":"reasoning","status":"in_progress","summary":[],"content":[]}}),
+            json!({"type":"response.content_part.added","output_index":0,"content_index":0,
+                "item_id":"rs_a","part":{"type":"reasoning_text","text":""}}),
+            json!({"type":"response.reasoning_text.delta","output_index":0,"content_index":0,
+                "item_id":"rs_a","delta":"private fragment"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,
+                "item_id":"msg_fixture","delta":"Visible."}),
+            json!({"type":"response.content_part.done","output_index":0,"content_index":0,
+                "item_id":"rs_a","part":{"type":"reasoning_text","text":"private snapshot"}}),
+            json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+            envelope.pop().unwrap(),
+        ];
+        let outcome = run(json!({}), json!({}), "Explain this.", vec![Some(events)]).await;
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert_eq!(visible_content(&outcome.stream), "Visible.");
+        assert!(!outcome.stream.contains("private"));
+        assert!(outcome.stream.contains("\"finish_reason\":\"stop\""));
+    }
+
+    #[tokio::test]
     async fn responses_terminal_only_tools_preserve_reasoning_and_call_identity() {
         let reasoning = json!({"type":"reasoning","id":"rs_fixture","summary":[],"encrypted_content":"opaque-fixture"});
         let mut first = completed(vec![call("from_terminal", "clock", "{}")]).unwrap();

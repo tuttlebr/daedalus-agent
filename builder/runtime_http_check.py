@@ -514,16 +514,27 @@ class Peers:
                     )
                     return
                 elif scenario == "MODEL_PROGRESS":
+                    position = {
+                        "output_index": 0,
+                        "content_index": 0,
+                        "item_id": "rs_progress",
+                    }
+                    self.event(
+                        {
+                            "type": "response.content_part.added",
+                            **position,
+                            "sequence_number": 0,
+                            "part": {"type": "reasoning_text", "text": ""},
+                        }
+                    )
                     for sequence in range(2):
                         if sequence:
                             time.sleep(16)
                         self.event(
                             {
                                 "type": "response.reasoning_text.delta",
-                                "output_index": 0,
-                                "content_index": 0,
-                                "item_id": "rs_progress",
-                                "sequence_number": sequence,
+                                **position,
+                                "sequence_number": sequence + 1,
                                 "delta": "PRIVATE_MODEL_REASONING",
                             }
                         )
@@ -541,9 +552,17 @@ class Peers:
                     }
                     self.event(
                         {
+                            "type": "response.content_part.done",
+                            **position,
+                            "sequence_number": 3,
+                            "part": reasoning["content"][0],
+                        }
+                    )
+                    self.event(
+                        {
                             "type": "response.output_item.done",
                             "output_index": 0,
-                            "sequence_number": 2,
+                            "sequence_number": 4,
                             "item": reasoning,
                         }
                     )

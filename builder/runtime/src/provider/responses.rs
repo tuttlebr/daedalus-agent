@@ -148,6 +148,12 @@ impl Accumulator {
             }
             "response.content_part.added" | "response.content_part.done" => {
                 let at = index(event, "content_index")?;
+                // Reasoning and assistant messages share the content_part
+                // events. Keep reasoning on its own item, even before a delta.
+                if event["part"]["type"] == "reasoning_text" {
+                    *part(self.item(event, "reasoning")?, "content", at)? = event["part"].clone();
+                    return Ok((None, None));
+                }
                 *part(self.item(event, "message")?, "content", at)? = event["part"].clone();
             }
             "response.output_text.delta" | "response.refusal.delta" => {

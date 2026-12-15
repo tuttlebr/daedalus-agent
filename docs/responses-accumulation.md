@@ -7,6 +7,12 @@ output snapshots replace it. Text-only terminal replies and whole-response SSE
 payloads follow the same path. Empty terminal output retains previously received
 items for compatible gateways that omit the repeated output.
 
+Both reasoning and assistant messages can emit `response.content_part.added`
+and `response.content_part.done`. The runtime assigns a `reasoning_text` part
+to the reasoning item at its output index, even if the provider starts the
+answer before closing that part. Only message text and refusals contribute
+to the visible answer.
+
 Visible message parts concatenate within an item; separate message items and
 model/tool rounds have paragraph boundaries. Final function calls are validated
 before execution, and original call IDs and encrypted reasoning remain available
