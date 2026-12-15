@@ -861,11 +861,14 @@ def test_workflow_uses_responses_api_agent_schema():
         assert "instructions" in workflow, path
         assert "system_prompt" not in workflow, path
         assert workflow["parallel_tool_calls"] is True, path
-        # Keep the home workflow's history budget explicit. The runtime also
-        # accepts larger overrides for deployments with room for more input.
-        assert workflow.get("max_history", 0) >= 50, path
-        assert workflow["max_history_tokens"] == 32000, path
         assert not set(removed_agent_names) & set(config["functions"]), path
+
+
+def test_workflow_history_budgets():
+    for path, budget in ((CONFIG, 320_000), (LOCAL_CHAT_CONFIG, 32_000)):
+        workflow = _config(path)["workflow"]
+        assert workflow["max_history"] == 50, path
+        assert workflow["max_history_tokens"] == budget, path
 
 
 def test_routed_llm_uses_builtin_provider_neutral_transport():

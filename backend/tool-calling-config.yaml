@@ -1001,7 +1001,6 @@ llms:
 workflow:
   _type: daedalus_rust_agent
   llm_name: tool_calling_llm
-  # Default custom gateway exposes four distinct DeepSeek settings.
   # Omit model_profile for automatic routing; the gateway owns task classification.
   # Other provider configurations may explicitly add medium/xhigh model_routes.
   model_routes:
@@ -1014,7 +1013,7 @@ workflow:
     enabled: true
     repeated_error_limit: 8
   max_history: 50
-  max_history_tokens: 32000
+  max_history_tokens: 320000
   context_management_enabled: true
   context_model_edits_enabled: false
   # Compact only large JSON-shaped tool results. The exact original remains in

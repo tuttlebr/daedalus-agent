@@ -57,10 +57,12 @@ If a provider omits its capacity, a context-length rejection can trigger one
 archive-and-retry. A failed archive write leaves the evidence inline.
 
 `workflow.max_history` and `workflow.max_history_tokens` govern inbound
-conversation selection. The runtime defaults to 50 messages and 32,000
-estimated tokens. Both preparation modes keep the latest message intact.
-Before raising the budget, check the selected provider's capacity with the
-instructions, tools and output allowance included. `workflow.max_iterations` bounds model rounds
+conversation selection. The home workflow allows 50 messages and 320,000
+estimated tokens. The minimal local workflow uses the runtime defaults of
+50 messages and 32,000 estimated tokens. Both preparation modes keep the
+latest message intact. Check that the selected provider can accommodate the
+history, instructions, tools and output allowance together.
+`workflow.max_iterations` bounds model rounds
 (264 in the home workflow, up to 512 in the runtime). A run has a 30-minute
 deadline. The optional [research mode](research-workflows.md) selects excerpts
 when a source is first read.

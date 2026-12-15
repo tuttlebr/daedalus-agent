@@ -420,10 +420,10 @@ message marked as subordinate to Daedalus policy and the authenticated
 identity, placed directly before the final user turn. They cannot change
 identity, grant tool access or approve actions.
 
-The agent reads the most recent part of a long history: the workflow's inbound
-budget (`max_history`, `max_history_tokens`, by default 50 messages and about
-32,000 estimated tokens) selects messages from the end. Placing the
-instructions next to the final turn keeps them inside that window.
+The agent selects messages from the end of a long history. The home workflow
+sets `max_history` to 50 and `max_history_tokens` to 320,000. The minimal
+local workflow keeps the 32,000-token default. Place instructions near the
+final turn so they stay inside the selected history.
 
 ### Approvals and OAuth
 
