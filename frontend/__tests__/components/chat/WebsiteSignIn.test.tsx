@@ -193,81 +193,128 @@ it('ignores a delayed challenge after close and reopen', async () => {
   expect(document.querySelector('dialog input[type=checkbox]')).not.toBeNull();
 });
 
-it('keeps a pending sign-in private until the owner returns control', async () => {
-  const ops: string[] = [];
-  let token = '';
-  fetchMock
-    .mockResolvedValueOnce(
-      Response.json({ origin, reason: 'private-password' }, { status: 422 }),
-    )
-    .mockResolvedValueOnce(Response.json({ origin, publicKey: site.publicKey }))
-    .mockImplementation(async (_, options) => {
-      const body = JSON.parse(String(options?.body));
-      expect(body.operation).toBe('privateSignIn');
-      const command = JSON.parse(
-        privateDecrypt(
-          {
-            key: privateKey,
-            oaepHash: 'sha256',
-            oaepLabel: Buffer.from('private:' + origin),
-          },
-          Buffer.from(body.ciphertext, 'base64'),
-        ).toString(),
-      );
-      expect(command.token).toBe(token);
-      if (command.op === 'fill') expect(command.text).toBe('private-code');
-      ops.push(command.op);
-      if (command.op === 'finish') return Response.json({ submitted: true });
-      token = randomBytes(16).toString('hex');
-      const iv = randomBytes(12);
-      const cipher = createCipheriv(
-        'aes-256-gcm',
-        Buffer.from(command.key, 'base64'),
-        iv,
-      );
-      const payload = JSON.stringify({
-        token,
-        origin,
-        jpeg: '/9j/',
-        editable: true,
+it.each([
+  ['code', 'Fill selected field', ''],
+  ['matched', 'Fill password', 'Password filled.'],
+  ['cleared', 'Fill password', 'empty after filling'],
+  ['changed', 'Fill password', 'contains a different value'],
+  ['unknown', 'Fill password', 'before the password could be checked'],
+])(
+  'keeps a pending sign-in private and shows the %s outcome',
+  async (outcome, label, message) => {
+    const password = outcome !== 'code';
+    const ops: string[] = [];
+    let token = '';
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({ origin, reason: 'private-password' }, { status: 422 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ origin, publicKey: site.publicKey }),
+      )
+      .mockImplementation(async (_, options) => {
+        const body = JSON.parse(String(options?.body));
+        expect(body.operation).toBe('privateSignIn');
+        const command = JSON.parse(
+          privateDecrypt(
+            {
+              key: privateKey,
+              oaepHash: 'sha256',
+              oaepLabel: Buffer.from('private:' + origin),
+            },
+            Buffer.from(body.ciphertext, 'base64'),
+          ).toString(),
+        );
+        expect(command.token).toBe(token);
+        if (command.op === 'fill') expect(command.text).toBe('private-code');
+        ops.push(command.op);
+        if (command.op === 'finish') return Response.json({ submitted: true });
+        token = randomBytes(16).toString('hex');
+        const iv = randomBytes(12);
+        const cipher = createCipheriv(
+          'aes-256-gcm',
+          Buffer.from(command.key, 'base64'),
+          iv,
+        );
+        const payload = JSON.stringify({
+          token,
+          origin,
+          jpeg: '/9j/',
+          editable: true,
+          passwords: password
+            ? [
+                {
+                  x: 790,
+                  y: 298,
+                  width: 295,
+                  height: 64,
+                  filled:
+                    command.op === 'fill' &&
+                    ['matched', 'changed'].includes(outcome),
+                  selected: true,
+                  disabled: false,
+                },
+              ]
+            : undefined,
+          passwordFill: password && command.op === 'fill' ? outcome : undefined,
+        });
+        const sealed = Buffer.concat([
+          iv,
+          cipher.update(payload),
+          cipher.final(),
+          cipher.getAuthTag(),
+        ]).toString('base64');
+        return Response.json({ sealed });
       });
-      const sealed = Buffer.concat([
-        iv,
-        cipher.update(payload),
-        cipher.final(),
-        cipher.getAuthTag(),
-      ]).toString('base64');
-      return Response.json({ sealed });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     });
-  await act(async () => {
-    document.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-  });
-  expect(document.body.textContent).toContain('password field is still open');
-  expect(document.body.textContent).not.toContain('Check again');
-  const button = (text: string) =>
-    Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent === text,
-    )!;
-  await act(async () => button('Open private view').click());
-  await act(async () => {
-    await vi.waitFor(() => expect(ops).toEqual(['view']));
-  });
-  const field = 'input[aria-label="Value for selected field"]';
-  document.querySelector<HTMLInputElement>(field)!.value = 'private-code';
-  await act(async () => {
-    button('Fill selected field').click();
-    await vi.waitFor(() => expect(ops).toEqual(['view', 'fill']));
-  });
-  expect(document.querySelector<HTMLInputElement>(field)!.value).toBe('');
-  expect(onSend).not.toHaveBeenCalled();
-  await act(async () => {
-    button('Return to agent').click();
-    await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-  });
-  expect(ops).toEqual(['view', 'fill', 'finish']);
-  expect(JSON.stringify([fetchMock.mock.calls, onSend.mock.calls])).not.toMatch(
-    /private-code|test-only-value|user@example/,
-  );
-  expect(document.querySelector('dialog')).toBeNull();
-});
+    expect(document.body.textContent).toContain('password field is still open');
+    expect(document.body.textContent).not.toContain('Check again');
+    const button = (text: string) =>
+      Array.from(document.querySelectorAll('button')).find(
+        (b) => b.textContent === text,
+      )!;
+    await act(async () => button('Open private view').click());
+    await act(async () => {
+      await vi.waitFor(() => expect(ops).toEqual(['view']));
+    });
+    if (password) {
+      expect(document.body.textContent).toContain('Password selected.');
+      expect(document.body.textContent).not.toContain('••••••••');
+      await act(async () => button(label).click());
+      expect(ops).toEqual(['view']);
+    }
+    const field = password
+      ? 'input[aria-label="Password for selected field"]'
+      : 'input[aria-label="Value for selected field"]';
+    document.querySelector<HTMLInputElement>(field)!.value = 'private-code';
+    await act(async () => {
+      button(label).click();
+      await vi.waitFor(() => expect(ops).toEqual(['view', 'fill']));
+    });
+    expect(document.querySelector<HTMLInputElement>(field)!.value).toBe('');
+    if (password) {
+      expect(document.body.textContent).toContain(message);
+      expect(document.body.textContent).not.toContain('private-code');
+      const filled = ['matched', 'changed'].includes(outcome);
+      expect(document.body.textContent?.includes('••••••••')).toBe(filled);
+      expect(
+        button(filled ? 'Replace password' : 'Fill password'),
+      ).toBeTruthy();
+      if (outcome !== 'matched')
+        expect(document.body.textContent).not.toContain('Password filled.');
+    }
+    expect(onSend).not.toHaveBeenCalled();
+    await act(async () => {
+      button('Return to agent').click();
+      await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    });
+    expect(ops).toEqual(['view', 'fill', 'finish']);
+    expect(
+      JSON.stringify([fetchMock.mock.calls, onSend.mock.calls]),
+    ).not.toMatch(/private-code|test-only-value|user@example/);
+    expect(document.querySelector('dialog')).toBeNull();
+  },
+);

@@ -18,12 +18,98 @@ type Command =
   | { op: 'scroll'; y: number }
   | { op: 'press'; code: string };
 
+interface PasswordBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  selected: boolean;
+  disabled: boolean;
+  filled: boolean;
+}
+
 interface Frame {
   origin: string;
   jpeg: string;
   editable: boolean;
   token: string;
   skipped?: boolean;
+  passwords?: PasswordBox[];
+  passwordFill?: 'matched' | 'cleared' | 'changed' | 'unknown';
+}
+
+// The worker masks the page image before sending it. Use the same viewport
+// as the click handler, so zoom and fit keep the marker over its field.
+function PasswordMarker({ box }: { box: PasswordBox }) {
+  const active = box.selected && !box.disabled;
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute flex items-center overflow-hidden whitespace-nowrap rounded text-left"
+      style={{
+        left: (box.x / 1280) * 100 + '%',
+        top: (box.y / 800) * 100 + '%',
+        width: (box.width / 1280) * 100 + '%',
+        height: (box.height / 800) * 100 + '%',
+        background: box.disabled ? '#e2e8f0' : '#fff',
+        color: box.filled ? '#0f172a' : '#475569',
+        border: active ? '2px solid #2563eb' : '1px solid #64748b',
+        boxShadow: active ? '0 0 0 2px #bfdbfe' : undefined,
+        fontSize: 'clamp(7px, 1.35cqw, 18px)',
+      }}
+    >
+      <span style={{ paddingInline: '1cqw' }}>
+        {box.filled
+          ? '••••••••'
+          : box.disabled
+          ? 'Password unavailable'
+          : 'Password'}
+      </span>
+    </span>
+  );
+}
+
+function PasswordFeedback({ frame }: { frame: Frame }) {
+  switch (frame.passwordFill) {
+    case 'matched':
+      return (
+        <p role="status">
+          Password filled. Click the site’s sign-in button when ready.
+        </p>
+      );
+    case 'cleared':
+      return (
+        <p role="alert">
+          The password field is empty after filling. Check the site’s message
+          before trying again.
+        </p>
+      );
+    case 'changed':
+      return (
+        <p role="alert">
+          The password field contains a different value. Check the site’s length
+          and character limits.
+        </p>
+      );
+    case 'unknown':
+      return (
+        <p role="alert">
+          The form changed before the password could be checked. Review the page
+          before trying again.
+        </p>
+      );
+  }
+  const box = frame.passwords?.find((box) => box.selected);
+  if (!box) return null;
+  if (box.disabled)
+    return <p role="status">This password field is unavailable.</p>;
+  return (
+    <p role="status">
+      {box.filled
+        ? 'Password selected. Filling it again replaces the current value.'
+        : 'Password selected. Enter your password below.'}
+    </p>
+  );
 }
 
 async function readFrame(sealed: string, key: Uint8Array): Promise<Frame> {
@@ -90,6 +176,8 @@ export function PrivateBrowserView({
         }
         challenge.current = fresh;
       }
+      if (command.op === 'fill' && command.text.length > 200)
+        throw new RangeError();
       const ciphertext = await encryptCommand(challenge.current!, 'private:', {
         token: frame?.token ?? '',
         key: btoa(String.fromCharCode(...key)),
@@ -146,6 +234,9 @@ export function PrivateBrowserView({
     return () => window.clearTimeout(timer);
   }, [frame, busy]);
 
+  const password = frame?.passwords?.find(
+    (box) => box.selected && !box.disabled,
+  );
   const canFinish = frame && frame.origin === challenge.current?.origin;
   return (
     <div className="mt-2 space-y-3 text-sm">
@@ -171,8 +262,11 @@ export function PrivateBrowserView({
               type="button"
               aria-label="Private website"
               disabled={busy}
-              className="mx-auto block"
-              style={{ width: zoom ? '1280px' : 'min(100%, 88dvh)' }}
+              className="relative mx-auto block overflow-hidden"
+              style={{
+                containerType: 'inline-size',
+                width: zoom ? '1280px' : 'min(100%, 88dvh)',
+              }}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 if (event.detail === 0 || !rect.width || !rect.height) return;
@@ -195,6 +289,9 @@ export function PrivateBrowserView({
                 draggable={false}
                 src={'data:image/jpeg;base64,' + frame.jpeg}
               />
+              {frame.passwords?.map((box, i) => (
+                <PasswordMarker key={i} box={box} />
+              ))}
             </button>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -246,30 +343,45 @@ export function PrivateBrowserView({
               and try again.
             </p>
           )}
+          {!busy && !frame.skipped && <PasswordFeedback frame={frame} />}
           {frame.editable ? (
             <form
               autoComplete="off"
-              className="flex items-center gap-2"
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (field.current && !busy)
+                if (field.current?.value && !busy)
                   void act({ op: 'fill', text: field.current.value });
               }}
             >
               <Input
                 key={frame.token}
-                aria-label="Value for selected field"
-                placeholder="Enter text or a code"
+                aria-label={
+                  password
+                    ? 'Password for selected field'
+                    : 'Value for selected field'
+                }
+                placeholder={
+                  password
+                    ? password.filled
+                      ? 'Enter a replacement password'
+                      : 'Enter password'
+                    : 'Enter text or a code'
+                }
                 ref={field}
                 disabled={busy}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                maxLength={200}
-                wrapperClassName="min-w-0 flex-1"
+                required
+                wrapperClassName="min-w-0 sm:flex-1"
               />
               <Button type="submit" disabled={busy}>
-                Fill selected field
+                {password
+                  ? password.filled
+                    ? 'Replace password'
+                    : 'Fill password'
+                  : 'Fill selected field'}
               </Button>
             </form>
           ) : (

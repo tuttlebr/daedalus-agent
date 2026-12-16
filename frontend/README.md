@@ -81,9 +81,14 @@ after 15 seconds. The agent loses access to the tab while you control it.
 1. Check the address above the page. The site's scripts and sign-in provider
    can read what you enter. Use **Zoom** for small controls.
 2. Click a field on the page. Enter a value below the page and select
-   **Fill selected field**. Password fields appear as solid blocks. Click
-   the site's own buttons to proceed. Use **Refresh** to see delayed changes.
-3. Once you're back on the original site, choose **Return to agent**.
+   **Fill selected field**. For a password, look for the blue outline and
+   **Password selected**. Enter the password below the page and select
+   **Fill password** or **Replace password**.
+3. A fixed row of dots means the password field contains a value. **Password
+   filled** means the worker checked that the field kept exactly what you
+   entered. If the site clears or changes it, Chat warns you. Click the
+   site's own sign-in button and use **Refresh** to see delayed changes.
+4. Once you're back on the original site, choose **Return to agent**.
    The agent checks the account in a clean tab with the site's cookies.
    Signed-in pages can expose account information to the agent.
 
