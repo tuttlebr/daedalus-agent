@@ -144,6 +144,22 @@ Activity text, tool categories and accessibility announcements are scoped to
 their conversation, so background runs cannot replace the selected chat's
 indicator or clear it when another run completes.
 
+### Browser sessions
+
+The Python browser tool checks for a [shared tab](../frontend/README.md#share-a-signed-in-tab)
+in the authenticated conversation before sending an action to the Firefox
+worker. Chat checks conversation ownership on every relay request. The
+`/v1/browser/shared-tab` endpoint and the tool share an in-memory registry
+in one Python process. Keep them together if scaling the backend. A process
+restart ends the share. Each poll delivers a pending command once. A lost
+reply leaves the action outcome unknown.
+
+The extension runs packaged code in the explicitly selected tab. It checks
+the site origin and the current document's control reference again at action
+time. Chat asks the user to approve the label and any search text. Model
+output cannot select tabs, run scripts or read cookies through this relay.
+Treat returned page content as untrusted tool output.
+
 ## Cooperating repositories
 
 The minimal chat setup calls a provider directly. A full installation can

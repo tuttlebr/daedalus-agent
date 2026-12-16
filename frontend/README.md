@@ -55,6 +55,39 @@ Redis store and work on installations without a separate memory service.
 The downloaded observation enters the repository’s skill review process when
 a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/README.md).
 
+### Share a signed-in tab
+
+Chat uses Firefox in the sandbox by default. To work in a tab on your own
+computer, open Chat and the site in the same desktop browser profile. Sign
+in to the site yourself and leave the account page open.
+
+1. In Chat, select **Share browser tab** beside the message box. Expand
+   **Install Daedalus Tab Share**, download the ZIP and unzip it. The package
+   uses the address of this Chat installation.
+2. In Chrome or Edge, open Extensions, enable Developer mode and choose
+   **Load unpacked**. Select the unzipped folder. In Firefox, visit
+   `about:debugging`, select **This Firefox**, choose **Load Temporary Add-on**
+   and open `manifest.json`. Repeat this step after restarting Firefox.
+3. Allow the extension on the Chat site and reload Chat. In a conversation
+   with at least one message, select **Share browser tab** and **Connect this
+   chat**. Within two minutes, switch to the signed-in page, open **Daedalus
+   Tab Share** in the toolbar, check both addresses and choose **Share this tab**.
+4. Ask the agent to use the shared tab. For example, “Use my shared tab to
+   check my membership status.” Approve or deny each click and search.
+   A missed prompt expires. **Stop sharing** leaves your page open.
+
+Share only trusted pages. Visible text and control labels can contain private
+information. They go to the model and can appear in the conversation. Cookies,
+form values and browser storage stay in your browser. The extension can
+scroll and read the main page. It skips frames, refuses pages with visible
+password or one-time code inputs and limits typing to search boxes. If a
+site needs another sign-in, stop sharing and complete it yourself.
+
+Sharing ends when you switch chats, reload Chat, close the tab, change site
+origins or reach 15 minutes. If the browser revokes access on navigation,
+connect again. Download a fresh package when the Chat address changes or
+the extension is updated.
+
 ### Website sign-in
 
 In Chat, ask the agent to open a public HTTPS login page and say what you want

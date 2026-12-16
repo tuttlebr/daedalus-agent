@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Daedalus Tab Share</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #181e27;
+      color: #f4f6fa;
+      font: 14px/1.5 system-ui;
+    }
+    body {
+      width: 290px;
+      padding: 12px;
+      margin: 0;
+    }
+    h1 {
+      font-size: 18px;
+      margin: 0 0 10px;
+    }
+    p {
+      overflow-wrap: anywhere;
+    }
+    button {
+      border: 0;
+      border-radius: 18px;
+      padding: 8px 16px;
+      background: #ffc04e;
+      color: #161d26;
+      font: inherit;
+      font-weight: 600;
+    }
+    button:disabled {
+      opacity: 0.6;
+    }
+  </style>
+  <h1>Daedalus Tab Share</h1>
+  <p id="status">Checking this tab…</p>
+  <p id="details"></p>
+  <button hidden></button>
+  <script src="popup.js"></script>
+</html>

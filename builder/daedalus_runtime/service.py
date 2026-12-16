@@ -500,6 +500,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
         request.app.state.oauth.callback(state, code, error)
         return {"status": "authorization_received"}
 
+    @app.post("/v1/browser/shared-tab")
+    async def browser_shared_tab(request: Request):
+        from llm_sandbox.shared_tab import shared_tabs
+
+        try:
+            if len(await request.body()) > 65536:
+                raise ValueError
+            result = await shared_tabs.exchange(
+                request.app.state.tools.registry, await request.json()
+            )
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(422, "Tab sharing unavailable.") from None
+
     @app.post("/v1/browser/sign-in")
     async def website_sign_in(request: Request):
         from llm_sandbox.browser import browser_sign_in

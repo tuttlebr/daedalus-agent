@@ -33,6 +33,7 @@ from .llm_sandbox_function import (
     _validate_execute_result,
     _workspace_id_from_scope,
 )
+from .shared_tab import shared_tabs
 
 
 class BrowserConfig(ToolConfig, name="browser"):
@@ -262,6 +263,9 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
         workspace = _workspace_id_from_scope(_trusted_scope_from_context())
         if not workspace or is_authenticated_autonomy_request():
             return "Error: browser actions require an authenticated interactive conversation."
+        local = await shared_tabs.route(workspace, action)
+        if local is not None:
+            return local
         try:
             sandbox = _browser_sandbox(config, builder)
         except (KeyError, ValueError):

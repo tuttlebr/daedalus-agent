@@ -99,6 +99,14 @@ inside a visible iframe. A link that would open another tab can supply
 `navigateUrl` for an explicit `navigate` in the current tab. Check that the
 model can distinguish a pending search from a confirmed empty result.
 
+For [a shared local tab](../../../../frontend/README.md#share-a-signed-in-tab),
+trace `frontend/components/chat/sharedTabSession.ts`, `frontend/public/tab-share/`
+and `builder/llm_sandbox/src/llm_sandbox/shared_tab.py`. Exercise the toolbar
+grant, observe, a denied click, an approved click and release. Verify that
+the current conversation receives fresh references and that no action
+reaches the sandbox while sharing. Keep the grant and approval operations
+outside the model schema.
+
 For website sign-in, follow `frontend/components/chat/WebsiteSignIn.tsx` and
 `frontend/pages/api/chat/website-sign-in.ts` to `/v1/browser/sign-in` in
 `builder/daedalus_runtime/service.py`. Only the interactive UI can send the

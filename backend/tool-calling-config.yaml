@@ -785,7 +785,10 @@ functions:
     _type: browser
     description: >-
       Interact with public websites in one private tab per chat. For plain text use
-      webscrape_tool. Start with navigate(url). Follow a control's navigateUrl the
+      webscrape_tool. For a user-shared local tab, start with observe. Use visible
+      text and fresh refs only. Ask before changes. Click and search require user
+      approval. Close ends sharing. Otherwise start with navigate(url).
+      Follow a control's navigateUrl the
       same way. Click by latest ref or viewport x,y. Type replaces a field. Scroll
       by signed pixels. Download by ref to the sandbox (4 MiB limit). Use observe
       for screenshot analysis or add a visual question to an action. Observe again
