@@ -3,21 +3,30 @@
 import { IconKey } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
-
 import type { Message } from '@/types/chat';
 
 import { Button, IconButton, Input } from '@/components/primitives';
 import { ModalSurface } from '@/components/surfaces/ModalSurface';
 
-interface Challenge {
-  origin: string;
-  publicKey: string;
-  mode?: 'site';
-}
+import { PrivateBrowserView } from './PrivateBrowserView';
+import {
+  type Challenge,
+  encryptCommand,
+  signInRequest,
+} from './signInTransport';
 
 function unavailable(reason: string, origin?: string) {
   switch (reason) {
+    case 'private-password':
+      return 'The password field is still open. Check the site’s response in private view.';
+    case 'private-verification':
+      return 'The site is asking for a verification code. Enter it in private view.';
+    case 'private-pending':
+      return 'The site is still signing you in. Check its progress in private view.';
+    case 'private-active':
+      return 'The agent is paused. Reopen private view to finish or discard this tab.';
+    case 'unauthorized':
+      return 'Reopen this chat while signed in to check its browser tab.';
     case 'no-tab':
       return 'This chat has no open tab. Ask the agent to reopen the login page.';
     case 'busy':
@@ -37,33 +46,6 @@ function unavailable(reason: string, origin?: string) {
   }
 }
 
-async function request(conversationId: string, ciphertext?: string) {
-  const response = await fetchWithTimeout(
-    '/api/chat/website-sign-in',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      redirect: 'error',
-      body: JSON.stringify({
-        conversationId,
-        operation: ciphertext ? 'submitSignIn' : 'prepareSignIn',
-        ciphertext,
-      }),
-    },
-    38000,
-  );
-  if (!ciphertext && response.status === 422) {
-    const { reason, origin } = await response.json();
-    return { error: unavailable(reason, origin) };
-  }
-  if (!ciphertext && [401, 403].includes(response.status))
-    return {
-      error: 'Reopen this chat while signed in to check its browser tab.',
-    };
-  if (!response.ok) throw new Error();
-  return response.json();
-}
-
 export function WebsiteSignIn({
   conversationId,
   onSend,
@@ -71,6 +53,9 @@ export function WebsiteSignIn({
   conversationId: string;
   onSend: (message: Message) => void;
 }) {
+  const [privateView, setPrivateView] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [site, setSite] = useState('');
   const [open, setOpen] = useState(false);
   const [challenge, setChallenge] = useState<Challenge>();
   const [error, setError] = useState('');
@@ -99,6 +84,9 @@ export function WebsiteSignIn({
   function close() {
     generation.current++;
     setOpen(false);
+    setPrivateView(false);
+    setSite('');
+    setPaused(false);
     setChallenge(undefined);
     setError('');
   }
@@ -107,6 +95,8 @@ export function WebsiteSignIn({
     const id = ++generation.current;
     setChallenge(undefined);
     setConsent(false);
+    setSite('');
+    setPaused(false);
     setOpen(true);
     setError('');
     if (!window.crypto?.subtle) {
@@ -114,9 +104,11 @@ export function WebsiteSignIn({
       return;
     }
     try {
-      const result = await request(conversationId);
+      const result = await signInRequest(conversationId, 'prepareSignIn');
       if (generation.current !== id) return;
-      if (result.error) setError(result.error);
+      setSite(result.origin || '');
+      setPaused(result.reason === 'private-active');
+      if (result.reason) setError(unavailable(result.reason, result.origin));
       else setChallenge(result);
     } catch {
       if (generation.current === id) setError(unavailable(''));
@@ -132,46 +124,30 @@ export function WebsiteSignIn({
     setError('');
     // Read uncontrolled fields once. Chat drafts, attachments and the stream
     // worker receive only the fixed continuation below.
-    const encoder = new TextEncoder();
-    const bytes = encoder.encode(
-      JSON.stringify({
+    const encrypted = encryptCommand(
+      challenge,
+      challenge.mode === 'site' ? 'site:' : '',
+      {
         username: username.current.value,
         password: password.current.value,
-      }),
+      },
     );
     event.currentTarget.reset();
     try {
-      const key = await crypto.subtle.importKey(
-        'spki',
-        Uint8Array.from(atob(challenge.publicKey), (c) => c.charCodeAt(0)),
-        { name: 'RSA-OAEP', hash: 'SHA-256' },
-        false,
-        ['encrypt'],
+      const ciphertext = await encrypted;
+      if (generation.current !== id) return;
+      const result = await signInRequest(
+        conversationId,
+        'submitSignIn',
+        ciphertext,
       );
-      // RSA-OAEP with a 3072-bit key and SHA-256 holds 318 bytes.
-      if (bytes.length > 318) {
-        setError('These details are too long for website sign-in.');
+      if (generation.current !== id) return;
+      if (result.reason) {
+        setChallenge(undefined);
+        setPaused(true);
+        setError(unavailable(result.reason, result.origin));
         return;
       }
-      const encrypted = await crypto.subtle.encrypt(
-        {
-          name: 'RSA-OAEP',
-          label: encoder.encode(
-            challenge.mode === 'site'
-              ? 'site:' + challenge.origin
-              : challenge.origin,
-          ),
-        },
-        key,
-        bytes,
-      );
-      bytes.fill(0);
-      if (generation.current !== id) return;
-      const result = await request(
-        conversationId,
-        btoa(String.fromCharCode(...new Uint8Array(encrypted))),
-      );
-      if (generation.current !== id) return;
       if (result.submitted !== true) throw new Error();
       close();
       onSend({
@@ -179,15 +155,19 @@ export function WebsiteSignIn({
         content:
           'I submitted the website sign-in form. Check the open tab and continue my request if signed in.',
       });
-    } catch {
+    } catch (cause) {
       if (generation.current === id) {
+        if (cause instanceof RangeError) {
+          setError('These details are too long for website sign-in.');
+          return;
+        }
+        setSite('');
         setChallenge(undefined);
         setError(
           'Sign-in could not be confirmed. Ask the agent to check the site and reopen the login page if needed.',
         );
       }
     } finally {
-      bytes.fill(0);
       setBusy(false);
     }
   }
@@ -208,10 +188,25 @@ export function WebsiteSignIn({
           if (!busy) close();
         }}
         aria-label="Website sign-in"
-        className="w-full max-w-md overflow-y-auto rounded-2xl border border-separator bg-panel p-5 text-primary"
+        className={`w-full ${
+          privateView ? 'max-w-5xl' : 'max-w-md'
+        } overflow-y-auto rounded-2xl border border-separator bg-panel p-5 text-primary`}
       >
         <h2 className="text-lg font-semibold">Website sign-in</h2>
-        {challenge ? (
+        {privateView ? (
+          <PrivateBrowserView
+            conversationId={conversationId}
+            onClose={close}
+            onFinish={() => {
+              close();
+              onSend({
+                role: 'user',
+                content:
+                  'I returned control of the browser. Check the open tab and continue my request if signed in.',
+              });
+            }}
+          />
+        ) : challenge ? (
           <form
             key={challenge.publicKey}
             autoComplete="off"
@@ -298,12 +293,41 @@ export function WebsiteSignIn({
               <Button type="button" variant="secondary" onClick={close}>
                 Close
               </Button>
-              {error && window.crypto?.subtle && (
+              {error && !paused && window.crypto?.subtle && (
                 <Button type="button" onClick={prepare}>
                   Check again
                 </Button>
               )}
             </div>
+          </div>
+        )}
+        {site && !privateView && !busy && (
+          <div className="mt-4 space-y-2 border-t border-separator pt-3 text-sm">
+            {!challenge && (
+              <p className="break-all font-mono" dir="ltr">
+                {site}
+              </p>
+            )}
+            <p>
+              In private view, you control the tab. The site’s scripts and
+              sign-in provider can receive what you enter. The agent can use the
+              account once you return control.
+            </p>
+            <p className="text-secondary">
+              The tab closes after five minutes of inactivity.
+            </p>
+            <Button
+              type="button"
+              variant={paused ? 'primary' : 'secondary'}
+              fullWidth
+              onClick={() => {
+                setChallenge(undefined);
+                setError('');
+                setPrivateView(true);
+              }}
+            >
+              Open private view
+            </Button>
           </div>
         )}
       </ModalSurface>

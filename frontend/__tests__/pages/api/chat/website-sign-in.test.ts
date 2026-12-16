@@ -146,3 +146,45 @@ describe('website sign-in', () => {
     expect((await call(prepare)).json).not.toHaveBeenCalled();
   });
 });
+
+it('relays private control only to the owner and strips diagnostics from frames and pending results', async () => {
+  vi.mocked(requireAuthenticatedUser).mockResolvedValue({
+    username: 'alice',
+  } as Awaited<ReturnType<typeof requireAuthenticatedUser>>);
+  vi.mocked(readConversationForUser).mockResolvedValue({ id: 'chat-1' });
+  const start = { ...prepare, operation: 'preparePrivateSignIn' };
+  const control = { ...submit, operation: 'privateSignIn' };
+  const origin = 'https://example.org';
+  const responses = [
+    [submit, 422, { origin, reason: 'private-verification' }],
+    [prepare, 422, { origin, reason: 'private-active' }],
+    [start, 200, { origin, publicKey: 'a'.repeat(564) }],
+    [control, 200, { sealed: 'a'.repeat(1000) }],
+    [control, 200, { submitted: true }],
+    [control, 200, { discarded: true }],
+  ] as const;
+  for (const [body, status, result] of responses) {
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      Response.json(
+        { ...result, jpeg: 'private', error: 'private' },
+        { status },
+      ),
+    );
+    const res = await call(body);
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(res.json).toHaveBeenCalledWith(result);
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  }
+  for (const body of [
+    { ...control, text: 'clear' },
+    { ...start, origin },
+    { ...control, ciphertext: 'bad' },
+  ])
+    expect((await call(body)).status).toHaveBeenCalledWith(400);
+  vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+    Response.json({ sealed: 'bad' }),
+  );
+  expect((await call(control)).status).toHaveBeenCalledWith(502);
+  vi.mocked(readConversationForUser).mockResolvedValueOnce(null);
+  expect((await call(control)).status).toHaveBeenCalledWith(403);
+});

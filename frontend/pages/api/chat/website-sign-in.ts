@@ -40,13 +40,15 @@ export default async function handler(
     return res.status(403).end();
 
   const { conversationId, operation, ciphertext } = req.body ?? {};
-  const prepare = operation === 'prepareSignIn';
+  const prepare =
+    operation === 'prepareSignIn' || operation === 'preparePrivateSignIn';
+  const control = operation === 'privateSignIn';
   if (
     !isValidConversationId(conversationId) ||
     conversationId === 'autonomous-agent-thoughts' ||
     Object.keys(req.body).length !== (prepare ? 2 : 3) ||
     (!prepare &&
-      (operation !== 'submitSignIn' ||
+      ((operation !== 'submitSignIn' && !control) ||
         typeof ciphertext !== 'string' ||
         !/^[A-Za-z0-9+/]{512}$/.test(ciphertext)))
   )
@@ -79,12 +81,20 @@ export default async function handler(
       },
       35000,
     );
-    if (prepare && response.status === 422) {
+    if (!control && response.status === 422) {
       const { reason, origin } = await response.json();
       if (
-        ['no-tab', 'busy', 'insecure', 'no-form', 'unsupported'].includes(
-          reason,
-        )
+        (prepare
+          ? [
+              'no-tab',
+              'busy',
+              'insecure',
+              'no-form',
+              'unsupported',
+              'private-active',
+            ]
+          : ['private-password', 'private-verification', 'private-pending']
+        ).includes(reason)
       )
         return res.status(422).json({
           reason,
@@ -101,13 +111,24 @@ export default async function handler(
       const { origin, publicKey, mode } = result;
       if (
         isHttpsOrigin(origin) &&
-        (mode === undefined || mode === 'site') &&
+        (mode === undefined ||
+          (operation === 'prepareSignIn' && mode === 'site')) &&
         typeof publicKey === 'string' &&
         /^[a-zA-Z0-9+/=]{500,600}$/.test(publicKey)
       )
         return res
           .status(200)
           .json({ origin, publicKey, ...(mode ? { mode } : {}) });
+    } else if (control && result.discarded === true) {
+      return res.status(200).json({ discarded: true });
+    } else if (
+      control &&
+      typeof result.sealed === 'string' &&
+      result.sealed.length >= 40 &&
+      result.sealed.length <= 2_000_000 &&
+      /^[a-zA-Z0-9+/]+={0,2}$/.test(result.sealed)
+    ) {
+      return res.status(200).json({ sealed: result.sealed });
     } else if (result.submitted === true) {
       return res.status(200).json({ submitted: true });
     }

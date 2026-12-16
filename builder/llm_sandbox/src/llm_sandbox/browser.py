@@ -188,12 +188,17 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
         raise ValueError
     if "browser_tool" not in builder.config["workflow"].get("tools", []):
         raise ValueError
-    if body == {"operation": "prepareSignIn"}:
+    if not isinstance(body, dict):
+        raise ValueError
+    operation = body.get("operation")
+    if set(body) == {"operation"} and operation in (
+        "prepareSignIn",
+        "preparePrivateSignIn",
+    ):
         prepare = True
     elif (
-        isinstance(body, dict)
-        and set(body) == {"operation", "ciphertext"}
-        and body["operation"] == "submitSignIn"
+        set(body) == {"operation", "ciphertext"}
+        and operation in ("submitSignIn", "privateSignIn")
         and isinstance(body["ciphertext"], str)
         and re.fullmatch(r"[A-Za-z0-9+/]{512}", body["ciphertext"])
     ):
@@ -208,7 +213,14 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
     if prepare and response.status_code == 422:
         failure = response.json()
         reason = failure.get("reason") if isinstance(failure, dict) else None
-        if reason in ("no-tab", "busy", "insecure", "no-form", "unsupported"):
+        if reason in (
+            "no-tab",
+            "busy",
+            "insecure",
+            "no-form",
+            "unsupported",
+            "private-active",
+        ):
             return {"reason": reason, "origin": failure.get("origin")}
     response.raise_for_status()
     result = response.json()
@@ -217,10 +229,28 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
     if prepare:
         challenge = {"origin": result["origin"], "publicKey": result["publicKey"]}
         if "mode" in result:
-            if result["mode"] != "site":
+            if operation != "prepareSignIn" or result["mode"] != "site":
                 raise ValueError
             challenge["mode"] = "site"
         return challenge
+    if operation == "submitSignIn" and result.get("reason") in (
+        "private-password",
+        "private-verification",
+        "private-pending",
+    ):
+        return {"reason": result["reason"], "origin": result["origin"]}
+    if operation == "privateSignIn":
+        if result.get("discarded") is True:
+            return {"discarded": True}
+        if "sealed" in result:
+            sealed = result["sealed"]
+            if (
+                not isinstance(sealed, str)
+                or not 40 <= len(sealed) <= 2_000_000
+                or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", sealed)
+            ):
+                raise ValueError
+            return {"sealed": sealed}
     if result.get("submitted") is not True:
         raise ValueError
     return {"submitted": True}

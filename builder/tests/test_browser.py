@@ -100,6 +100,8 @@ def test_browser_contract_and_uncertain_outcome(monkeypatch):
             async with manager as tool:
                 for args in [
                     {"operation": "prepareSignIn"},
+                    {"operation": "preparePrivateSignIn"},
+                    {"operation": "privateSignIn", "ciphertext": "a" * 512},
                     {"operation": "submitSignIn", "ciphertext": "a" * 512},
                     {"operation": "click", "x": 10},
                     {"operation": "observe", "scope": "other"},
@@ -283,5 +285,58 @@ def test_prepare_keeps_site_consent_and_filters_reasons(monkeypatch):
             assert await browser.browser_sign_in(registry, prepare) == challenge
             with pytest.raises(ValueError):
                 await browser.browser_sign_in(registry, prepare)
+
+    asyncio.run(run())
+
+
+def test_private_browser_relays_only_challenges_encrypted_frames_and_status(
+    monkeypatch,
+):
+    async def run():
+        _, post, registry = fixture(monkeypatch)
+        prepare = {"operation": "preparePrivateSignIn"}
+        control = {"operation": "privateSignIn", "ciphertext": "a" * 512}
+        origin = "https://example.org"
+        cases = [
+            (
+                {**control, "operation": "submitSignIn"},
+                200,
+                {"origin": origin, "reason": "private-password"},
+            ),
+            (
+                {"operation": "prepareSignIn"},
+                422,
+                {"origin": origin, "reason": "private-active"},
+            ),
+            (prepare, 200, {"origin": origin, "publicKey": "sample"}),
+            (control, 200, {"sealed": "A" * 1024}),
+            (control, 200, {"discarded": True}),
+            (control, 200, {"submitted": True}),
+        ]
+        with headers():
+            for body in [
+                dict(control, text="clear"),
+                dict(prepare, origin=origin),
+                dict(control, ciphertext="bad"),
+            ]:
+                with pytest.raises(ValueError):
+                    await browser.browser_sign_in(registry, body)
+            post.assert_not_called()
+            for action, status, expected in cases:
+                post.return_value = Mock(
+                    status_code=status,
+                    json=Mock(return_value={**expected, "jpeg": "private"}),
+                )
+                assert await browser.browser_sign_in(registry, action) == expected
+            for result in [
+                {"sealed": "bad"},
+                {"jpeg": "private"},
+                {"sealed": "A" * 2_000_001},
+            ]:
+                post.return_value = Mock(
+                    status_code=200, json=Mock(return_value=result)
+                )
+                with pytest.raises(ValueError):
+                    await browser.browser_sign_in(registry, control)
 
     asyncio.run(run())

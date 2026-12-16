@@ -410,7 +410,7 @@ site-managed form the worker returns `mode: "site"`. Chat requires consent
 for this attempt and prefixes the label with `site:`. Losing the mode in
 transit causes decryption to fail before the worker fills either field. The encoded
 JSON can hold up to 318 bytes. The [Next.js route](../frontend/pages/api/chat/website-sign-in.ts)
-checks the session and conversation ownership on both requests, then calls
+checks the session and conversation ownership on every request, then calls
 `POST /v1/browser/sign-in` through the authenticated backend. The Python
 adapter signs each request for the same tab as `browser_tool`. Only the
 browser worker has the temporary private key. Each check inspects the current
@@ -418,12 +418,22 @@ tab. A failed check can return a known reason and HTTPS origin to Chat.
 
 Direct submission keeps credentials out of page scripts. With separate
 consent the worker fills the site's form, where scripts and identity
-providers can read both fields. It discards that browser context and opens
-the confirmed site's home page with cookies in a clean context. An uncertain
-outcome closes the tab. Checking again never repeats a submission.
+providers can read both fields. If the form stays open, a verification field
+appears or navigation continues after 15 seconds, the worker keeps the
+tab private. Checking again never repeats a submission.
 
-The model cannot call these operations or fill password fields. After the
-worker submits the form, Chat sends a fixed message asking the agent to check
+The owner can also open [private view](../frontend/components/chat/PrivateBrowserView.tsx)
+before submitting. The worker blocks the model's browser actions for that
+conversation. Chat encrypts each command with an origin-bound key and
+supplies a fresh AES-GCM key for the next image. The worker checks a
+single-use token from the previous image. Reconnecting replaces the key.
+Hiding the dialog leaves the tab private. Discard closes the tab. Returning
+control requires the original origin. The worker opens that site's home
+page with its cookies in a clean context, just as it does after a completed
+scripted login.
+
+The model cannot call these operations or fill password fields. After automatic
+submission or an explicit handoff, Chat sends a fixed message asking the agent to check
 the tab and continue. The receipt confirms submission only. Content from
 signed-in pages can reach the model, including the vision model on observation.
 Keep sign-in interactive, treat website content as untrusted and obtain

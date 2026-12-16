@@ -70,18 +70,32 @@ can receive both fields. Only accept if you trust the site. The worker
 keeps cookies and discards the page and its local storage before the
 agent can inspect the account.
 
-The form expires after two minutes. Reopen it if the tab changes. If the
-dialog reports a missing form, ask the agent to open the login form in this
-chat. **Check again** inspects the current page without submitting anything.
-Each attempt starts with empty fields and a fresh key. The agent
-checks the resulting page and can read account information while it works.
-You can ask it to close the tab at any time. Closing the tab clears its
-cookies. The site may still count the session as active.
+The form expires after two minutes. Reopen it if the tab changes. Each
+attempt starts with empty fields and a fresh key. **Check again** checks
+for an open form without submitting it.
 
-Use Chat over HTTPS with the interactive browser worker. Both fields must
-appear together in the main page. Site-managed login requires a session
-that works from cookies. Embedded forms, passkeys, CAPTCHAs and interactive
-verification steps are outside this flow.
+Choose **Open private view** to use the site yourself. You can start here
+or open the view if the site still shows a login or verification prompt
+after 15 seconds. The agent loses access to the tab while you control it.
+
+1. Check the address above the page. The site's scripts and sign-in provider
+   can read what you enter. Use **Zoom** for small controls.
+2. Click a field on the page. Enter a value below the page and select
+   **Fill selected field**. Password fields appear as solid blocks. Click
+   the site's own buttons to proceed. Use **Refresh** to see delayed changes.
+3. Once you're back on the original site, choose **Return to agent**.
+   The agent checks the account in a clean tab with the site's cookies.
+   Signed-in pages can expose account information to the agent.
+
+**Hide** leaves the agent paused. Reopen the key in the same chat to resume.
+**Discard tab** clears the session without sending a message. The worker
+closes idle tabs after five minutes and all tabs after 30 minutes. The site
+may still count a session as active after the tab closes.
+
+Use Chat over HTTPS with the interactive browser worker. Automatic submission
+requires both fields together. Private view supports text fields in the main
+page. Embedded forms, separate windows, passkeys and sites that depend on
+local storage can prevent sign-in or the handoff.
 
 ## Runtime Model
 
