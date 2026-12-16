@@ -99,6 +99,13 @@ inside a visible iframe. A link that would open another tab can supply
 `navigateUrl` for an explicit `navigate` in the current tab. Check that the
 model can distinguish a pending search from a confirmed empty result.
 
+For website sign-in, follow `frontend/components/chat/WebsiteSignIn.tsx` and
+`frontend/pages/api/chat/website-sign-in.ts` to `/v1/browser/sign-in` in
+`builder/daedalus_runtime/service.py`. Only the interactive UI can send the
+encrypted form. Keep the private operations out of `BrowserInput`. Check that
+the assistant leaves the tab open for the user, observes it after submission
+and verifies access before acting. Test the form and an unsupported site.
+
 For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. For a requested standalone page, `sandbox_html_response_tool` reads the final file from that conversation and sends it directly to the chat preview. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
 
 Autonomous completion also has a runtime-owned tool: the worker sends the schema

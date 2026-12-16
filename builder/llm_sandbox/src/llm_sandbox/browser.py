@@ -16,6 +16,7 @@ from daedalus_runtime.tools import (
     register_tool,
 )
 from nat_helpers.autonomous_llm import is_authenticated_autonomy_request
+from nat_helpers.identity import trusted_request_header_from_context
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from visual_media.visual_media_function import (
     VisualMediaFunctionConfig,
@@ -143,6 +144,78 @@ async def _describe(
         )
 
 
+def _browser_sandbox(config: BrowserConfig, builder: ToolRegistry) -> LlmSandboxConfig:
+    sandbox = builder.get_function_config(config.sandbox_tool)
+    if (
+        not isinstance(sandbox, LlmSandboxConfig)
+        or not sandbox.api_key.get_secret_value()
+    ):
+        raise ValueError
+    return sandbox
+
+
+async def _signed_action(
+    config: BrowserConfig, sandbox: LlmSandboxConfig, workspace: str, args: dict
+) -> httpx.Response:
+    key = hmac.digest(
+        sandbox.api_key.get_secret_value().encode(),
+        b"daedalus/browser/v1",
+        "sha256",
+    )
+    raw = json.dumps(
+        {
+            "scope": workspace,
+            "action": args,
+            "nonce": secrets.token_hex(16),
+            "time": time.time_ns() // 1_000_000,
+        },
+        ensure_ascii=False,
+    ).encode()
+    headers = {
+        "Content-Type": "application/json",
+        "X-Browser-Signature": hmac.digest(key, raw, "sha256").hex(),
+    }
+    async with _internal_http_client(base_url=config.base_url) as client:
+        return await client.post("/v1/action", content=raw, headers=headers, timeout=33)
+
+
+async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
+    """Interactive UI only. The model's BrowserInput cannot request a sign-in."""
+    workspace = _workspace_id_from_scope(_trusted_scope_from_context())
+    if not workspace or trusted_request_header_from_context(
+        "x-daedalus-execution-scope"
+    ).lower() not in ("", "chat"):
+        raise ValueError
+    if "browser_tool" not in builder.config["workflow"].get("tools", []):
+        raise ValueError
+    if body == {"operation": "prepareSignIn"}:
+        prepare = True
+    elif (
+        isinstance(body, dict)
+        and set(body) == {"operation", "ciphertext"}
+        and body["operation"] == "submitSignIn"
+        and isinstance(body["ciphertext"], str)
+        and re.fullmatch(r"[A-Za-z0-9+/]{512}", body["ciphertext"])
+    ):
+        prepare = False
+    else:
+        raise ValueError
+    config = builder.get_function_config("browser_tool")
+    if not isinstance(config, BrowserConfig):
+        raise ValueError
+    sandbox = _browser_sandbox(config, builder)
+    response = await _signed_action(config, sandbox, workspace, body)
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict):
+        raise ValueError
+    if prepare:
+        return {"origin": result["origin"], "publicKey": result["publicKey"]}
+    if result.get("submitted") is not True:
+        raise ValueError
+    return {"submitted": True}
+
+
 @register_tool(config_type=BrowserConfig)
 async def browser_function(config: BrowserConfig, builder: ToolRegistry):
     async def browser(action: BrowserInput) -> str:
@@ -150,49 +223,23 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
         if not workspace or is_authenticated_autonomy_request():
             return "Error: browser actions require an authenticated interactive conversation."
         try:
-            sandbox = builder.get_function_config(config.sandbox_tool)
-            if (
-                not isinstance(sandbox, LlmSandboxConfig)
-                or not sandbox.api_key.get_secret_value()
-            ):
-                raise ValueError
+            sandbox = _browser_sandbox(config, builder)
         except (KeyError, ValueError):
             return "Error: browser authentication is unavailable."
-        key = hmac.digest(
-            sandbox.api_key.get_secret_value().encode(),
-            b"daedalus/browser/v1",
-            "sha256",
-        )
         capture = action.operation == "observe" or bool(action.question)
         args = action.model_dump(exclude_none=True, exclude={"question"})
         args["screenshot"] = capture
-        raw = json.dumps(
-            {
-                "scope": workspace,
-                "action": args,
-                "nonce": secrets.token_hex(16),
-                "time": time.time_ns() // 1_000_000,
-            },
-            ensure_ascii=False,
-        ).encode()
-        headers = {
-            "Content-Type": "application/json",
-            "X-Browser-Signature": hmac.digest(key, raw, "sha256").hex(),
-        }
         try:
-            async with _internal_http_client(base_url=config.base_url) as client:
-                response = await client.post(
-                    "/v1/action", content=raw, headers=headers, timeout=33
-                )
-                if response.status_code == 422:
-                    return "Error: " + str(response.json()["error"])[:250]
-                response.raise_for_status()
-                result = response.json()
-                if not isinstance(result, dict) or (
-                    not result.get("closed")
-                    and not isinstance(result.get("controls"), list)
-                ):
-                    raise ValueError
+            response = await _signed_action(config, sandbox, workspace, args)
+            if response.status_code == 422:
+                return "Error: " + str(response.json()["error"])[:250]
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict) or (
+                not result.get("closed")
+                and not isinstance(result.get("controls"), list)
+            ):
+                raise ValueError
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             return "Error: browser outcome unknown. Observe before attempting another action."
         frame = result.pop("jpeg", None)

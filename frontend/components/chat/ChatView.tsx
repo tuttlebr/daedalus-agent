@@ -1711,6 +1711,11 @@ export const ChatView = memo(() => {
           <ChatInput
             key={owner}
             draft={draft}
+            conversationId={
+              selectedConversation?.messages.length
+                ? selectedConversation.id
+                : undefined
+            }
             discussion={selectedConversation?.discussion}
             onSend={handleSend}
             onStop={handleStop}

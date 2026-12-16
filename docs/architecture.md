@@ -402,9 +402,22 @@ screenshot analysis fails. The Agent stages requested downloads up to 4 MiB
 under a unique workspace path. Publication is a separate sandbox action.
 Use `close` to discard the tab, cookies and page state.
 
-The browser is for interactive chat. Keep credentials out of page inputs.
-Treat website content as untrusted and obtain authorization for actions that
-change external state. Use `webscrape_tool` for text retrieval and the
+[Website sign-in](../frontend/README.md#website-sign-in) runs separately from
+the chat queue. The [dialog](../frontend/components/chat/WebsiteSignIn.tsx)
+requests a one-use public key for the open form. It displays the HTTPS origin
+and encrypts both fields with that origin as the RSA-OAEP label. The encoded
+JSON can hold up to 318 bytes. The [Next.js route](../frontend/pages/api/chat/website-sign-in.ts)
+checks the session and conversation ownership on both requests, then calls
+`POST /v1/browser/sign-in` through the authenticated backend. The Python
+adapter signs each request for the same tab as `browser_tool`. Only the
+browser worker has the temporary private key.
+
+The model cannot call these operations or fill password fields. After the
+worker submits the form, Chat sends a fixed message asking the agent to check
+the tab and continue. The receipt confirms submission only. Content from
+signed-in pages can reach the model, including the vision model on observation.
+Keep sign-in interactive, treat website content as untrusted and obtain
+authorization for actions that change external state. Use `webscrape_tool` for text retrieval and the
 [offline renderer](../builder/visual_media/README.md#review-a-sandbox-site)
 for HTML already in the conversation workspace.
 

@@ -42,6 +42,8 @@ import { DropZone } from '@/components/primitives';
 import { ProgressBar } from '@/components/primitives';
 import { GlassToolbar } from '@/components/surfaces';
 
+import { WebsiteSignIn } from './WebsiteSignIn';
+
 import { UPLOAD_LIMITS, validateFileSize } from '@/constants/uploadLimits';
 import { createChatDraft } from '@/state/chatDraft';
 import { useImageChatDraftStore } from '@/state/imageChatDraftStore';
@@ -91,6 +93,7 @@ function describeUploadError(err: unknown, status?: number): string {
 }
 
 interface ChatInputProps {
+  conversationId?: string;
   draft?: ReturnType<typeof createChatDraft>;
   discussion?: Conversation['discussion'];
   onSend: (message: Message) => void;
@@ -118,6 +121,7 @@ function classifyFile(file: File): 'image' | 'document' | 'video' {
 export const ChatInput = memo(
   ({
     draft,
+    conversationId,
     discussion,
     onSend,
     onStop,
@@ -959,6 +963,14 @@ export const ChatInput = memo(
                   onClick={() => fileInputRef.current?.click()}
                   className="chat-input-action flex-shrink-0"
                 />
+
+                {conversationId && !discussion && !isStreaming && (
+                  <WebsiteSignIn
+                    key={conversationId}
+                    conversationId={conversationId}
+                    onSend={onSend}
+                  />
+                )}
 
                 <div className="flex-1 min-w-0">
                   <Textarea

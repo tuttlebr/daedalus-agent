@@ -28,7 +28,7 @@ from daedalus_runtime.mcp import MCPManager
 from daedalus_runtime.oauth import GoogleOAuth
 from daedalus_runtime.tools import ToolRegistry, load_tool_factories
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from nat_helpers.agent_loop_guard import AgentRun, agent_run_scope, tool_outcome
 from nat_helpers.approval_context import approval_marker_scope
 from nat_helpers.history_budget import _select_history_payloads
@@ -499,6 +499,22 @@ def create_app(config_path: str | None = None) -> FastAPI:
     ):
         request.app.state.oauth.callback(state, code, error)
         return {"status": "authorization_received"}
+
+    @app.post("/v1/browser/sign-in")
+    async def website_sign_in(request: Request):
+        from llm_sandbox.browser import browser_sign_in
+
+        # Read only a sealed submission or a challenge request. Avoid validation
+        # errors reflecting the body, and bypass all model and run machinery.
+        try:
+            if len(await request.body()) > 1024:
+                raise ValueError
+            result = await browser_sign_in(
+                request.app.state.tools.registry, await request.json()
+            )
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except (KeyError, ValueError, TypeError, httpx.HTTPError):
+            raise HTTPException(422, "Website sign-in unavailable.") from None
 
     @app.post("/runtime/v1/autonomy/validate")
     async def validate_autonomy(body: dict, task_kind: str | None = None):

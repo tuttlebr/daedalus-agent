@@ -821,6 +821,10 @@ def test_deployed_tool_surface_is_optimized():
         assert config["function_groups"]["k8s_mcp_server"]["defer_discovery"] is True
         # The interactive browser adds a single dispatcher to the chat menu.
         assert functions["browser_tool"]["_type"] == "browser"
+        browser = functions["browser_tool"]["description"]
+        assert (
+            "Website sign-in" in browser and "Never request or type secrets" in browser
+        )
         assert "browser_tool" in static_tools
         assert "browser_tool" not in config["workflow"]["daily_summary_tools"]
         assert _effective_operation_count(config, static_tools) <= 137, path

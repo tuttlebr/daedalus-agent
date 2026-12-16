@@ -14,10 +14,12 @@ from nat_helpers.identity import authenticated_request_headers_scope
 
 
 def fixture(monkeypatch):
+    monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "test-only")
     sandbox = browser.LlmSandboxConfig(api_key="fixture")
     vision = browser.VisualMediaFunctionConfig()
-    registry = Mock()
+    registry = Mock(config={"workflow": {"tools": ["browser_tool"]}})
     registry.get_function_config.side_effect = {
+        "browser_tool": browser.BrowserConfig(),
         "llm_sandbox_tool": sandbox,
         "visual_media_tool": vision,
     }.__getitem__
@@ -28,20 +30,28 @@ def fixture(monkeypatch):
         yield Mock(post=post)
 
     monkeypatch.setattr(browser, "_internal_http_client", client)
-    return asynccontextmanager(browser.browser_function)(
-        browser.BrowserConfig(), registry
-    ), post
+    return (
+        asynccontextmanager(browser.browser_function)(
+            browser.BrowserConfig(), registry
+        ),
+        post,
+        registry,
+    )
 
 
 def headers(conversation="chat", user="user"):
     return authenticated_request_headers_scope(
-        {"x-user-id": user, "x-conversation-id": conversation}
+        {
+            "x-user-id": user,
+            "x-conversation-id": conversation,
+            "x-daedalus-internal-token": "test-only",
+        }
     )
 
 
 def test_browser_scope_and_authentication(monkeypatch):
     async def run():
-        manager, post = fixture(monkeypatch)
+        manager, post, _ = fixture(monkeypatch)
         post.return_value = Mock(status_code=200, json=lambda: {"closed": True})
         async with manager as tool:
             assert "authenticated" in await tool.ainvoke({"operation": "close"})
@@ -85,10 +95,12 @@ def test_browser_scope_and_authentication(monkeypatch):
 
 def test_browser_contract_and_uncertain_outcome(monkeypatch):
     async def run():
-        manager, post = fixture(monkeypatch)
+        manager, post, _ = fixture(monkeypatch)
         with headers():
             async with manager as tool:
                 for args in [
+                    {"operation": "prepareSignIn"},
+                    {"operation": "submitSignIn", "ciphertext": "a" * 512},
                     {"operation": "click", "x": 10},
                     {"operation": "observe", "scope": "other"},
                     {"operation": "type", "text": "a"},
@@ -107,7 +119,7 @@ def test_browser_contract_and_uncertain_outcome(monkeypatch):
 
 def test_visual_result_excludes_pixels_and_question(monkeypatch):
     async def run():
-        manager, post = fixture(monkeypatch)
+        manager, post, _ = fixture(monkeypatch)
         pixels = base64.b64encode(b"\xff\xd8\xffsynthetic\xff\xd9").decode()
         post.return_value = Mock(
             status_code=200, json=lambda: {"controls": [], "jpeg": pixels}
@@ -130,7 +142,7 @@ def test_visual_result_excludes_pixels_and_question(monkeypatch):
 
 def test_stage_download_in_isolated_workspace(monkeypatch):
     async def run():
-        manager, post = fixture(monkeypatch)
+        manager, post, _ = fixture(monkeypatch)
         data = base64.b64encode(b"small sample").decode()
         post.side_effect = [
             Mock(
@@ -186,5 +198,69 @@ def test_stage_download_in_isolated_workspace(monkeypatch):
             await browser._stage_download(
                 browser.LlmSandboxConfig(), "chat", {"content": "!"}
             )
+
+    asyncio.run(run())
+
+
+def test_website_sign_in_requires_an_interactive_enabled_chat(monkeypatch):
+    async def run():
+        _, post, registry = fixture(monkeypatch)
+        prepare = {"operation": "prepareSignIn"}
+        with pytest.raises(ValueError):
+            await browser.browser_sign_in(registry, prepare)
+        with authenticated_request_headers_scope(
+            {
+                "x-user-id": "user",
+                "x-conversation-id": "chat",
+                "x-daedalus-execution-scope": "autonomy",
+                "x-daedalus-internal-token": "test-only",
+            }
+        ):
+            with pytest.raises(ValueError):
+                await browser.browser_sign_in(registry, prepare)
+        with headers():
+            for body in (
+                {"operation": "type"},
+                {**prepare, "scope": "override"},
+                {"operation": "submitSignIn", "password": "dummy"},
+                {"operation": "submitSignIn", "ciphertext": "invalid"},
+            ):
+                with pytest.raises(ValueError):
+                    await browser.browser_sign_in(registry, body)
+            registry.config["workflow"]["tools"] = []
+            with pytest.raises(ValueError):
+                await browser.browser_sign_in(registry, prepare)
+        post.assert_not_called()
+
+    asyncio.run(run())
+
+
+def test_website_sign_in_shares_tab_scope_but_excludes_model_and_retries(monkeypatch):
+    async def run():
+        manager, post, registry = fixture(monkeypatch)
+        prepare = {"operation": "prepareSignIn"}
+        challenge = {"origin": "https://example.org", "publicKey": "sample"}
+        submit = {"operation": "submitSignIn", "ciphertext": "a" * 512}
+        post.side_effect = [
+            Mock(status_code=200, json=lambda: {"controls": []}),
+            Mock(json=lambda: {**challenge, "text": "private"}),
+            Mock(json=lambda: {"submitted": True, "jpeg": "private"}),
+            httpx.ReadTimeout("uncertain"),
+        ]
+        with headers():
+            async with manager as tool:
+                await tool.ainvoke(
+                    {"operation": "navigate", "url": challenge["origin"]}
+                )
+                assert await browser.browser_sign_in(registry, prepare) == challenge
+                assert await browser.browser_sign_in(registry, submit) == {
+                    "submitted": True
+                }
+                with pytest.raises(httpx.ReadTimeout):
+                    await browser.browser_sign_in(registry, submit)
+        calls = [json.loads(call.kwargs["content"]) for call in post.call_args_list]
+        assert [call["action"] for call in calls[1:]] == [prepare, submit, submit]
+        assert len({call["scope"] for call in calls}) == 1
+        assert len({call["nonce"] for call in calls}) == 4
 
     asyncio.run(run())

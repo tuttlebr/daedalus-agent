@@ -1,0 +1,124 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+
+import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
+
+import handler from '@/pages/api/chat/website-sign-in';
+
+import { requireAuthenticatedUser } from '@/server/session/_utils';
+import {
+  readConversationForUser,
+  ConversationWriteError,
+} from '@/server/session/conversationStore';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/server/session/_utils', () => ({
+  requireAuthenticatedUser: vi.fn(),
+}));
+vi.mock('@/server/session/conversationStore', () => ({
+  readConversationForUser: vi.fn(),
+  ConversationWriteError: class extends Error {},
+}));
+vi.mock('@/utils/fetchWithTimeout', () => ({ fetchWithTimeout: vi.fn() }));
+
+const prepare = { operation: 'prepareSignIn', conversationId: 'chat-1' };
+const submit = {
+  ...prepare,
+  operation: 'submitSignIn',
+  ciphertext: 'a'.repeat(512),
+};
+
+async function call(body: object, site = 'same-origin') {
+  const req = {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'sec-fetch-site': site,
+      'x-user-id': 'spoof',
+    },
+    body,
+  } as unknown as NextApiRequest;
+  const res = {
+    setHeader: vi.fn(),
+    status: vi.fn().mockReturnThis(),
+    end: vi.fn(),
+    json: vi.fn(),
+  };
+  await handler(req, res as unknown as NextApiResponse);
+  return res;
+}
+
+describe('website sign-in', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(requireAuthenticatedUser).mockResolvedValue({
+      username: 'alice',
+    } as Awaited<ReturnType<typeof requireAuthenticatedUser>>);
+    vi.mocked(readConversationForUser).mockResolvedValue({ id: 'chat-1' });
+  });
+
+  it('binds both requests to the authenticated owner and relays only the challenge and receipt', async () => {
+    const challenge = {
+      origin: 'https://example.org',
+      publicKey: 'A'.repeat(564),
+    };
+    vi.mocked(fetchWithTimeout)
+      .mockResolvedValueOnce(Response.json({ ...challenge, extra: 'discard' }))
+      .mockResolvedValueOnce(
+        Response.json({ submitted: true, extra: 'discard' }),
+      );
+    const first = await call(prepare);
+    expect(first.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(first.json).toHaveBeenCalledWith(challenge);
+    const second = await call(submit);
+    expect(second.json).toHaveBeenCalledWith({ submitted: true });
+    expect(readConversationForUser).toHaveBeenCalledTimes(2);
+    expect(readConversationForUser).toHaveBeenCalledWith('alice', 'chat-1');
+    for (const [url, options] of vi.mocked(fetchWithTimeout).mock.calls) {
+      expect(url).toMatch(/\/v1\/browser\/sign-in$/);
+      expect(options).toMatchObject({
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'x-user-id': 'alice',
+          'x-conversation-id': 'chat-1',
+        },
+      });
+      expect(options?.body).not.toContain('conversationId');
+    }
+  });
+
+  it('rejects anonymous, cross-site, foreign, deleted and tools-off conversations before forwarding', async () => {
+    vi.mocked(requireAuthenticatedUser).mockResolvedValueOnce(null);
+    await call(prepare);
+    expect((await call(submit, 'cross-site')).status).toHaveBeenCalledWith(403);
+    vi.mocked(readConversationForUser)
+      .mockRejectedValueOnce(new ConversationWriteError('forbidden'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ discussion: {} });
+    for (const body of [prepare, submit, submit])
+      expect((await call(body)).status).toHaveBeenCalledWith(403);
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('rejects arbitrary actions, credentials, invalid scope and caller-provided destinations', async () => {
+    for (const body of [
+      { ...prepare, operation: 'type' },
+      { ...submit, password: 'dummy' },
+      { ...submit, ciphertext: 'invalid' },
+      { ...prepare, conversationId: '../other' },
+      { ...prepare, origin: 'https://example.org' },
+    ])
+      expect((await call(body)).status).toHaveBeenCalledWith(400);
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('never reflects a backend error or retries an uncertain submission', async () => {
+    vi.mocked(fetchWithTimeout).mockResolvedValue(
+      new Response('private', { status: 502 }),
+    );
+    const res = await call(submit);
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).not.toHaveBeenCalled();
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+});

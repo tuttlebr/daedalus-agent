@@ -1,0 +1,98 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+
+import {
+  buildBackendBaseUrlForMode,
+  buildBackendUrlFromBase,
+} from '@/utils/app/backendApi';
+import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
+
+import { isValidConversationId } from '@/server/chat/conversationId';
+import { buildNatRequestHeaders } from '@/server/chat/natMessages';
+import { requireAuthenticatedUser } from '@/server/session/_utils';
+import {
+  ConversationWriteError,
+  readConversationForUser,
+} from '@/server/session/conversationStore';
+
+export const config = { api: { bodyParser: { sizeLimit: '1kb' } } };
+
+// This route never creates a chat job or accepts credentials in clear text.
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse,
+) {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = await requireAuthenticatedUser(req, res);
+  if (!session) return;
+  if (req.method !== 'POST') return res.status(405).end();
+  if (
+    req.headers['sec-fetch-site'] !== 'same-origin' ||
+    req.headers['content-type'] !== 'application/json'
+  )
+    return res.status(403).end();
+
+  const { conversationId, operation, ciphertext } = req.body ?? {};
+  const prepare = operation === 'prepareSignIn';
+  if (
+    !isValidConversationId(conversationId) ||
+    conversationId === 'autonomous-agent-thoughts' ||
+    Object.keys(req.body).length !== (prepare ? 2 : 3) ||
+    (!prepare &&
+      (operation !== 'submitSignIn' ||
+        typeof ciphertext !== 'string' ||
+        !/^[A-Za-z0-9+/]{512}$/.test(ciphertext)))
+  )
+    return res.status(400).end();
+
+  try {
+    const conversation = await readConversationForUser(
+      session.username,
+      conversationId,
+    );
+    if (!conversation || conversation.discussion) return res.status(403).end();
+    const response = await fetchWithTimeout(
+      buildBackendUrlFromBase(
+        buildBackendBaseUrlForMode(),
+        '/v1/browser/sign-in',
+      ),
+      {
+        method: 'POST',
+        headers: buildNatRequestHeaders(
+          session.username,
+          { 'Content-Type': 'application/json' },
+          undefined,
+          undefined,
+          conversationId,
+        ),
+        body: JSON.stringify(
+          prepare ? { operation } : { operation, ciphertext },
+        ),
+        redirect: 'error',
+      },
+      35000,
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return res.status(response.status === 422 ? 422 : 502).end();
+    }
+    const result = await response.json();
+    if (prepare) {
+      const { origin, publicKey } = result;
+      if (
+        typeof origin === 'string' &&
+        new URL(origin).origin === origin &&
+        origin.startsWith('https://') &&
+        typeof publicKey === 'string' &&
+        /^[a-zA-Z0-9+/=]{500,600}$/.test(publicKey)
+      )
+        return res.status(200).json({ origin, publicKey });
+    } else if (result.submitted === true) {
+      return res.status(200).json({ submitted: true });
+    }
+    return res.status(502).end();
+  } catch (error) {
+    return res
+      .status(error instanceof ConversationWriteError ? 403 : 502)
+      .end();
+  }
+}
