@@ -4,6 +4,7 @@ import {
   buildBackendBaseUrlForMode,
   buildBackendUrlFromBase,
 } from '@/utils/app/backendApi';
+import { signInPage } from '@/utils/app/signInPage';
 import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 
 import { isValidConversationId } from '@/server/chat/conversationId';
@@ -39,14 +40,18 @@ export default async function handler(
   )
     return res.status(403).end();
 
-  const { conversationId, operation, ciphertext } = req.body ?? {};
+  const { conversationId, operation, ciphertext, url } = req.body ?? {};
+  const opening = operation === 'openPrivateSignIn';
   const prepare =
-    operation === 'prepareSignIn' || operation === 'preparePrivateSignIn';
+    opening ||
+    operation === 'prepareSignIn' ||
+    operation === 'preparePrivateSignIn';
   const control = operation === 'privateSignIn';
   if (
     !isValidConversationId(conversationId) ||
     conversationId === 'autonomous-agent-thoughts' ||
-    Object.keys(req.body).length !== (prepare ? 2 : 3) ||
+    Object.keys(req.body).length !== (prepare && !opening ? 2 : 3) ||
+    (opening && (typeof url !== 'string' || signInPage(url) !== url)) ||
     (!prepare &&
       ((operation !== 'submitSignIn' && !control) ||
         typeof ciphertext !== 'string' ||
@@ -75,7 +80,11 @@ export default async function handler(
           conversationId,
         ),
         body: JSON.stringify(
-          prepare ? { operation } : { operation, ciphertext },
+          opening
+            ? { operation, url }
+            : prepare
+            ? { operation }
+            : { operation, ciphertext },
         ),
         redirect: 'error',
       },
@@ -87,6 +96,7 @@ export default async function handler(
         (prepare
           ? [
               'no-tab',
+              'open-failed',
               'busy',
               'insecure',
               'no-form',

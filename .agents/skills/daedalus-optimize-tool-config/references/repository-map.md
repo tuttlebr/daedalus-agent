@@ -99,21 +99,14 @@ inside a visible iframe. A link that would open another tab can supply
 `navigateUrl` for an explicit `navigate` in the current tab. Check that the
 model can distinguish a pending search from a confirmed empty result.
 
-For [a shared local tab](../../../../frontend/README.md#share-a-signed-in-tab),
-trace `frontend/components/chat/sharedTabSession.ts`, `frontend/public/tab-share/`
-and `builder/llm_sandbox/src/llm_sandbox/shared_tab.py`. Exercise the toolbar
-grant, observe, a denied click, an approved click and release. Verify that
-the current conversation receives fresh references and that no action
-reaches the sandbox while sharing. Keep the grant and approval operations
-outside the model schema.
-
 For website sign-in, follow `frontend/components/chat/WebsiteSignIn.tsx` and
 `frontend/pages/api/chat/website-sign-in.ts` to `/v1/browser/sign-in` in
 `builder/daedalus_runtime/service.py`. Only the interactive UI can send the
 encrypted form. Keep the private operations out of `BrowserInput`. Check that
-the assistant recommends the key only when the latest `signIn` result offers
-it, leaves the tab open and verifies access after submission. Test a direct
-form, an unsupported site and a site-managed form requiring fresh consent.
+the assistant leaves the login tab open, follows the latest `signIn` guidance
+and verifies access after submission. Test a direct form, a scripted form
+requiring fresh consent, a private verification step and a missing tab.
+Only the owner can open a new private page from the sign-in dialog.
 Reopen the dialog after switching origins and check that the old fields,
 key and consent cannot carry over.
 

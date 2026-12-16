@@ -1,8 +1,16 @@
 'use client';
 
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconKeyboard,
+  IconRefresh,
+  IconZoomIn,
+  IconZoomOut,
+} from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { Button, Input } from '@/components/primitives';
+import { Button, IconButton, Input } from '@/components/primitives';
 
 import {
   type Challenge,
@@ -12,13 +20,13 @@ import {
 } from './signInTransport';
 
 type Command =
-  | { op: 'view' | 'finish' | 'discard' }
+  | { op: 'view' | 'watch' | 'finish' | 'discard' }
   | { op: 'fill'; text: string }
   | { op: 'click'; x: number; y: number }
   | { op: 'scroll'; y: number }
   | { op: 'press'; code: string };
 
-interface PasswordBox {
+interface MaskedBox {
   x: number;
   y: number;
   width: number;
@@ -32,15 +40,23 @@ interface Frame {
   origin: string;
   jpeg: string;
   editable: boolean;
+  field?: 'password' | 'code' | 'username' | 'text';
   token: string;
   skipped?: boolean;
-  passwords?: PasswordBox[];
+  passwords?: MaskedBox[];
+  codes?: MaskedBox[];
   passwordFill?: 'matched' | 'cleared' | 'changed' | 'unknown';
 }
 
 // The worker masks the page image before sending it. Use the same viewport
 // as the click handler, so zoom and fit keep the marker over its field.
-function PasswordMarker({ box }: { box: PasswordBox }) {
+function FieldMarker({
+  box,
+  label,
+}: {
+  box: MaskedBox;
+  label: 'Password' | 'Code';
+}) {
   const active = box.selected && !box.disabled;
   return (
     <span
@@ -62,8 +78,8 @@ function PasswordMarker({ box }: { box: PasswordBox }) {
         {box.filled
           ? '••••••••'
           : box.disabled
-          ? 'Password unavailable'
-          : 'Password'}
+          ? label + ' unavailable'
+          : label}
       </span>
     </span>
   );
@@ -136,19 +152,29 @@ async function readFrame(sealed: string, key: Uint8Array): Promise<Frame> {
 
 export function PrivateBrowserView({
   conversationId,
+  initialChallenge,
+  notice,
   onClose,
   onFinish,
 }: {
   conversationId: string;
+  initialChallenge?: Challenge;
+  notice?: string;
   onClose: () => void;
   onFinish: () => void;
 }) {
   const [frame, setFrame] = useState<Frame>();
   const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState(notice);
+  const [watching, setWatching] = useState(false);
+  const watchUntil = useRef(0);
+  const nextDelay = useRef(1200);
+  const focusAfterClick = useRef(false);
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const challenge = useRef<Challenge | undefined>(undefined);
+  const challenge = useRef<Challenge | undefined>(initialChallenge);
   const active = useRef(false);
   const pending = useRef(false);
 
@@ -156,11 +182,13 @@ export function PrivateBrowserView({
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setWatching(command.op === 'watch');
+    if (command.op !== 'watch' && command.op !== 'view') setHint(undefined);
     setError('');
     if (field.current) field.current.value = '';
     const key = crypto.getRandomValues(new Uint8Array(32));
     try {
-      if (!frame) {
+      if (!challenge.current) {
         const fresh = await signInRequest(
           conversationId,
           'preparePrivateSignIn',
@@ -169,7 +197,7 @@ export function PrivateBrowserView({
         if (fresh.reason) {
           setError(
             fresh.reason === 'no-tab'
-              ? 'This tab has closed. Ask the agent to reopen the site.'
+              ? 'This tab has closed. Open Website sign-in again to start a new one.'
               : 'Couldn’t reach the tab. Try reconnecting in a moment.',
           );
           return;
@@ -195,12 +223,24 @@ export function PrivateBrowserView({
       if (command.op === 'discard' && result.discarded === true)
         return onClose();
       const next = await readFrame(result.sealed, key);
-      if (active.current) setFrame(next);
+      if (!active.current) return;
+      if (command.op !== 'watch') {
+        watchUntil.current = Date.now() + 30000;
+        nextDelay.current = 1200;
+      } else {
+        nextDelay.current = Math.min(5000, nextDelay.current + 800);
+      }
+      focusAfterClick.current =
+        next.editable &&
+        !next.skipped &&
+        (command.op === 'click' || command.op === 'press');
+      setFrame(next);
     } catch (cause) {
       if (!active.current) return;
       if (cause instanceof RangeError && command.op === 'fill') {
         setError('This value is too long. Use a shorter value.');
       } else {
+        challenge.current = undefined;
         setFrame(undefined);
         setError(
           'The view was interrupted. Reconnect to check the page before repeating an action.',
@@ -209,7 +249,10 @@ export function PrivateBrowserView({
     } finally {
       key.fill(0);
       pending.current = false;
-      if (active.current) setBusy(false);
+      if (active.current) {
+        setBusy(false);
+        setWatching(false);
+      }
     }
   }
 
@@ -223,9 +266,36 @@ export function PrivateBrowserView({
     };
   }, []);
 
+  // A site may redirect or finish verification well after the first frame.
+  // Use the same single-use channel. Never refresh over an editable field
+  // or replay a click, and stop when hidden or the short watch window ends.
+  const watch = useRef(() => {});
+  useEffect(() => {
+    watch.current = () => void act({ op: 'watch' });
+  });
+  useEffect(() => {
+    if (!frame || busy) return;
+    if (focusAfterClick.current) {
+      focusAfterClick.current = false;
+      field.current?.focus();
+    }
+    if (
+      frame.editable ||
+      frame.skipped ||
+      frame.passwordFill ||
+      Date.now() >= watchUntil.current
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden && Date.now() < watchUntil.current) watch.current();
+    }, nextDelay.current);
+    return () => window.clearTimeout(timer);
+  }, [frame, busy]);
+
   useEffect(() => {
     if (!frame || busy) return;
     const timer = window.setTimeout(() => {
+      challenge.current = undefined;
       setFrame(undefined);
       setError(
         'This view expired. Reconnect to check whether your tab is still open.',
@@ -238,24 +308,30 @@ export function PrivateBrowserView({
     (box) => box.selected && !box.disabled,
   );
   const canFinish = frame && frame.origin === challenge.current?.origin;
+  const code = frame?.field === 'code';
+  const codeEntered =
+    code && frame?.codes?.some((box) => box.selected && box.filled);
+  const username = frame?.field === 'username';
+  const selectedPassword = password || frame?.field === 'password';
   return (
     <div className="mt-2 space-y-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong className="break-all font-mono" dir="ltr">
           {frame?.origin}
         </strong>
-        <span role="status">
-          {busy
+        <span role="status" className="text-sm text-secondary">
+          {busy && !watching
             ? 'Updating…'
             : frame
-            ? 'Agent paused · Refresh to see changes'
+            ? 'Agent paused'
             : 'Private view'}
         </span>
       </div>
+      {hint && <p role="status">{hint}</p>}
       {frame && (
         <>
           <div
-            className="overflow-auto rounded-lg bg-control"
+            className="overflow-auto rounded-xl border border-separator bg-control"
             style={{ maxHeight: '55dvh' }}
           >
             <button
@@ -290,52 +366,65 @@ export function PrivateBrowserView({
                 src={'data:image/jpeg;base64,' + frame.jpeg}
               />
               {frame.passwords?.map((box, i) => (
-                <PasswordMarker key={i} box={box} />
+                <FieldMarker key={i} box={box} label="Password" />
+              ))}
+              {frame.codes?.map((box, i) => (
+                <FieldMarker key={i} box={box} label="Code" />
               ))}
             </button>
           </div>
-          <div className="flex flex-wrap gap-1">
-            <Button
-              type="button"
+          <div
+            className="flex flex-wrap items-center gap-1"
+            role="group"
+            aria-label="Website controls"
+          >
+            <IconButton
+              variant="ghost"
               size="sm"
-              variant="secondary"
+              aria-label="Refresh"
+              icon={<IconRefresh />}
               disabled={busy}
               onClick={() => act({ op: 'view' })}
-            >
-              Refresh
-            </Button>
-            <Button
-              type="button"
+            />
+            <IconButton
+              variant="ghost"
               size="sm"
-              variant="secondary"
+              aria-label={zoom ? 'Fit' : 'Zoom'}
+              icon={zoom ? <IconZoomOut /> : <IconZoomIn />}
               onClick={() => setZoom(!zoom)}
-            >
-              {zoom ? 'Fit' : 'Zoom'}
-            </Button>
+            />
             {[-500, 500].map((y) => (
-              <Button
-                type="button"
-                key={y}
+              <IconButton
+                variant="ghost"
                 size="sm"
-                variant="secondary"
+                key={y}
+                aria-label={y < 0 ? 'Scroll up' : 'Scroll down'}
+                icon={y < 0 ? <IconArrowUp /> : <IconArrowDown />}
                 disabled={busy}
                 onClick={() => act({ op: 'scroll', y })}
-              >
-                {y < 0 ? 'Scroll up' : 'Scroll down'}
-              </Button>
+              />
             ))}
-            {['Tab', 'Enter', 'Backspace', 'Escape'].map((code) => (
-              <Button
-                type="button"
-                key={code}
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => act({ op: 'press', code })}
-              >
-                {code}
-              </Button>
-            ))}
+            <IconButton
+              variant={keyboard ? 'outline' : 'ghost'}
+              size="sm"
+              aria-label="Keyboard"
+              aria-expanded={keyboard}
+              icon={<IconKeyboard />}
+              onClick={() => setKeyboard(!keyboard)}
+            />
+            {keyboard &&
+              ['Tab', 'Enter', 'Backspace', 'Escape'].map((code) => (
+                <Button
+                  type="button"
+                  key={code}
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => act({ op: 'press', code })}
+                >
+                  {code}
+                </Button>
+              ))}
           </div>
           {frame.skipped && (
             <p role="alert">
@@ -344,6 +433,11 @@ export function PrivateBrowserView({
             </p>
           )}
           {!busy && !frame.skipped && <PasswordFeedback frame={frame} />}
+          {codeEntered && (
+            <p role="status">
+              Code entered. Follow the site’s instructions to finish.
+            </p>
+          )}
           {frame.editable ? (
             <form
               autoComplete="off"
@@ -357,37 +451,52 @@ export function PrivateBrowserView({
               <Input
                 key={frame.token}
                 aria-label={
-                  password
+                  selectedPassword
                     ? 'Password for selected field'
+                    : code
+                    ? 'Verification code'
+                    : username
+                    ? 'Username or email'
                     : 'Value for selected field'
                 }
                 placeholder={
-                  password
-                    ? password.filled
+                  selectedPassword
+                    ? password?.filled
                       ? 'Enter a replacement password'
                       : 'Enter password'
+                    : code
+                    ? 'Verification code'
+                    : username
+                    ? 'Username or email'
                     : 'Enter text or a code'
                 }
                 ref={field}
                 disabled={busy}
-                type="password"
+                type={username ? 'text' : 'password'}
                 autoComplete="off"
+                autoCapitalize="none"
                 spellCheck={false}
                 required
                 wrapperClassName="min-w-0 sm:flex-1"
               />
               <Button type="submit" disabled={busy}>
-                {password
-                  ? password.filled
+                {selectedPassword
+                  ? password?.filled
                     ? 'Replace password'
                     : 'Fill password'
+                  : code
+                  ? codeEntered
+                    ? 'Replace code'
+                    : 'Fill code'
+                  : username
+                  ? 'Fill username'
                   : 'Fill selected field'}
               </Button>
             </form>
           ) : (
             <p>
-              Click a field on the page to enter text. Check the address before
-              filling it.
+              Click a field to type. Check the address before entering anything.
+              Return control when you see your account.
             </p>
           )}
           {!canFinish && (
@@ -411,6 +520,11 @@ export function PrivateBrowserView({
         {frame ? (
           <Button
             type="button"
+            variant={
+              frame.editable || frame.passwords?.length || frame.codes?.length
+                ? 'secondary'
+                : 'primary'
+            }
             disabled={busy || !canFinish}
             onClick={() => act({ op: 'finish' })}
           >

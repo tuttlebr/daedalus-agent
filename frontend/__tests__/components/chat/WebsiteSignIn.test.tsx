@@ -194,7 +194,7 @@ it('ignores a delayed challenge after close and reopen', async () => {
 });
 
 it.each([
-  ['code', 'Fill selected field', ''],
+  ['code', 'Fill code', ''],
   ['matched', 'Fill password', 'Password filled.'],
   ['cleared', 'Fill password', 'empty after filling'],
   ['changed', 'Fill password', 'contains a different value'],
@@ -241,6 +241,7 @@ it.each([
           origin,
           jpeg: '/9j/',
           editable: true,
+          field: password ? 'password' : 'code',
           passwords: password
             ? [
                 {
@@ -256,6 +257,19 @@ it.each([
                 },
               ]
             : undefined,
+          codes: password
+            ? undefined
+            : [
+                {
+                  x: 240,
+                  y: 90,
+                  width: 140,
+                  height: 36,
+                  filled: command.op === 'fill',
+                  selected: true,
+                  disabled: false,
+                },
+              ],
           passwordFill: password && command.op === 'fill' ? outcome : undefined,
         });
         const sealed = Buffer.concat([
@@ -276,7 +290,7 @@ it.each([
       Array.from(document.querySelectorAll('button')).find(
         (b) => b.textContent === text,
       )!;
-    await act(async () => button('Open private view').click());
+    expect(button('Open private view')).toBeUndefined();
     await act(async () => {
       await vi.waitFor(() => expect(ops).toEqual(['view']));
     });
@@ -288,14 +302,26 @@ it.each([
     }
     const field = password
       ? 'input[aria-label="Password for selected field"]'
-      : 'input[aria-label="Value for selected field"]';
+      : 'input[aria-label="Verification code"]';
     document.querySelector<HTMLInputElement>(field)!.value = 'private-code';
     await act(async () => {
       button(label).click();
       await vi.waitFor(() => expect(ops).toEqual(['view', 'fill']));
     });
     expect(document.querySelector<HTMLInputElement>(field)!.value).toBe('');
-    if (password) {
+    if (!password) {
+      expect(document.body.textContent).toContain('Code entered.');
+      expect(document.body.textContent).toContain('••••••••');
+      expect(document.body.textContent).not.toContain('private-code');
+      expect(button('Replace code')).toBeTruthy();
+      const keyboard = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Keyboard"]',
+      )!;
+      expect(button('Enter')).toBeUndefined();
+      await act(async () => keyboard.click());
+      expect(button('Enter')).toBeTruthy();
+      expect(ops).toEqual(['view', 'fill']);
+    } else {
       expect(document.body.textContent).toContain(message);
       expect(document.body.textContent).not.toContain('private-code');
       const filled = ['matched', 'changed'].includes(outcome);
@@ -318,3 +344,53 @@ it.each([
     expect(document.querySelector('dialog')).toBeNull();
   },
 );
+
+it('opens a missing tab through the existing private channel and reopens a paused view directly', async () => {
+  await click('form button[type=button]');
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ reason: 'no-tab' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ origin, publicKey: site.publicKey }))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(
+      Response.json({ reason: 'private-active', origin }, { status: 422 }),
+    )
+    .mockResolvedValueOnce(Response.json({ origin, publicKey: site.publicKey }))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }));
+  await click(launch);
+  const enter = document.querySelector<HTMLInputElement>(
+    'input[inputmode=url]',
+  )!;
+  enter.value = 'https://example.org/login?token=private';
+  await click('form button[type=submit]');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  enter.value = 'example.org/login';
+  await click('form button[type=submit]');
+  await act(async () => {
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+  });
+  const requests = () =>
+    fetchMock.mock.calls.map(([, opts]) => JSON.parse(String(opts?.body)));
+  expect(requests()[2]).toEqual({
+    conversationId: 'chat',
+    operation: 'openPrivateSignIn',
+    url: origin + '/login',
+  });
+  expect(requests()[3].operation).toBe('privateSignIn');
+  const hide = Array.from(document.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Hide',
+  )!;
+  await act(async () => hide.click());
+  await click(launch);
+  await act(async () => {
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
+  });
+  expect(
+    requests()
+      .slice(-3)
+      .map((body) => body.operation),
+  ).toEqual(['prepareSignIn', 'preparePrivateSignIn', 'privateSignIn']);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(JSON.stringify(requests())).not.toMatch(
+    /private diagnostic|token=private|test-only-value/,
+  );
+});

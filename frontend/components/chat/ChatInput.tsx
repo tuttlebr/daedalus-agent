@@ -42,7 +42,6 @@ import { DropZone } from '@/components/primitives';
 import { ProgressBar } from '@/components/primitives';
 import { GlassToolbar } from '@/components/surfaces';
 
-import { SharedTab } from './SharedTab';
 import { WebsiteSignIn } from './WebsiteSignIn';
 
 import { UPLOAD_LIMITS, validateFileSize } from '@/constants/uploadLimits';
@@ -965,18 +964,12 @@ export const ChatInput = memo(
                   className="chat-input-action flex-shrink-0"
                 />
 
-                {!discussion && (
-                  <SharedTab
+                {conversationId && !discussion && !isStreaming && (
+                  <WebsiteSignIn
                     key={conversationId}
                     conversationId={conversationId}
-                  >
-                    {conversationId && !isStreaming && (
-                      <WebsiteSignIn
-                        conversationId={conversationId}
-                        onSend={onSend}
-                      />
-                    )}
-                  </SharedTab>
+                    onSend={onSend}
+                  />
                 )}
 
                 <div className="flex-1 min-w-0">

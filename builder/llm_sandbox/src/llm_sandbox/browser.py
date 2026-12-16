@@ -33,7 +33,6 @@ from .llm_sandbox_function import (
     _validate_execute_result,
     _workspace_id_from_scope,
 )
-from .shared_tab import shared_tabs
 
 
 class BrowserConfig(ToolConfig, name="browser"):
@@ -183,9 +182,12 @@ async def _signed_action(
 async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
     """Interactive UI only. The model's BrowserInput cannot request a sign-in."""
     workspace = _workspace_id_from_scope(_trusted_scope_from_context())
-    if not workspace or trusted_request_header_from_context(
-        "x-daedalus-execution-scope"
-    ).lower() not in ("", "chat"):
+    if (
+        not workspace
+        or is_authenticated_autonomy_request()
+        or trusted_request_header_from_context("x-daedalus-execution-scope").lower()
+        not in ("", "chat")
+    ):
         raise ValueError
     if "browser_tool" not in builder.config["workflow"].get("tools", []):
         raise ValueError
@@ -195,6 +197,16 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
     if set(body) == {"operation"} and operation in (
         "prepareSignIn",
         "preparePrivateSignIn",
+    ):
+        prepare = True
+    elif (
+        operation == "openPrivateSignIn"
+        and set(body) == {"operation", "url"}
+        and isinstance(body["url"], str)
+        and len(body["url"]) <= 512
+        and re.fullmatch(
+            r"https://[a-z0-9.-]+\.[a-z0-9-]+(?:/[a-zA-Z0-9._~/-]*)?", body["url"]
+        )
     ):
         prepare = True
     elif (
@@ -216,6 +228,7 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
         reason = failure.get("reason") if isinstance(failure, dict) else None
         if reason in (
             "no-tab",
+            "open-failed",
             "busy",
             "insecure",
             "no-form",
@@ -263,9 +276,6 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
         workspace = _workspace_id_from_scope(_trusted_scope_from_context())
         if not workspace or is_authenticated_autonomy_request():
             return "Error: browser actions require an authenticated interactive conversation."
-        local = await shared_tabs.route(workspace, action)
-        if local is not None:
-            return local
         try:
             sandbox = _browser_sandbox(config, builder)
         except (KeyError, ValueError):

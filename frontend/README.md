@@ -55,85 +55,57 @@ Redis store and work on installations without a separate memory service.
 The downloaded observation enters the repository’s skill review process when
 a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/README.md).
 
-### Share a signed-in tab
-
-Chat uses Firefox in the sandbox by default. To work in a tab on your own
-computer, open Chat and the site in the same desktop browser profile. Sign
-in to the site yourself and leave the account page open.
-
-1. In Chat, select **Share browser tab** beside the message box. Expand
-   **Install Daedalus Tab Share**, download the ZIP and unzip it. The package
-   uses the address of this Chat installation.
-2. In Chrome or Edge, open Extensions, enable Developer mode and choose
-   **Load unpacked**. Select the unzipped folder. In Firefox, visit
-   `about:debugging`, select **This Firefox**, choose **Load Temporary Add-on**
-   and open `manifest.json`. Repeat this step after restarting Firefox.
-3. Allow the extension on the Chat site and reload Chat. In a conversation
-   with at least one message, select **Share browser tab** and **Connect this
-   chat**. Within two minutes, switch to the signed-in page, open **Daedalus
-   Tab Share** in the toolbar, check both addresses and choose **Share this tab**.
-4. Ask the agent to use the shared tab. For example, “Use my shared tab to
-   check my membership status.” Approve or deny each click and search.
-   A missed prompt expires. **Stop sharing** leaves your page open.
-
-Share only trusted pages. Visible text and control labels can contain private
-information. They go to the model and can appear in the conversation. Cookies,
-form values and browser storage stay in your browser. The extension can
-scroll and read the main page. It skips frames, refuses pages with visible
-password or one-time code inputs and limits typing to search boxes. If a
-site needs another sign-in, stop sharing and complete it yourself.
-
-Sharing ends when you switch chats, reload Chat, close the tab, change site
-origins or reach 15 minutes. If the browser revokes access on navigation,
-connect again. Download a fresh package when the Chat address changes or
-the extension is updated.
-
 ### Website sign-in
 
-In Chat, ask the agent to open a public HTTPS login page and say what you want
-it to do. Once it has opened the page, select **Website sign-in** (the key
-beside the message box). Check the exact site address. Enter your username
-and password in the dialog and select **Sign in and continue**. Keep
-credentials out of ordinary messages, which enter chat history.
+Ask the agent to open the HTTPS login page and say what you want it to
+do after sign-in. Choose **Website sign-in** (the key beside the message
+box). If the chat has no open tab, enter a public address such as
+`example.org/login` to open the site in the sandbox. Leave out query
+parameters, fragments and private login links. Firefox runs in the sandbox.
+You can use your usual browser for Chat.
 
-For a standard HTTPS form, the browser worker posts directly to the displayed
-origin. Some sites handle login with JavaScript. Chat asks for permission
-to use the site's own form on each attempt. Its scripts and identity provider
-can receive both fields. Only accept if you trust the site. The worker
-keeps cookies and discards the page and its local storage before the
-agent can inspect the account.
+Check the displayed site address. Enter your username and password in the
+dialog and choose **Sign in and continue**. Keep passwords and codes out of
+ordinary messages, which enter chat history.
 
-The form expires after two minutes. Reopen it if the tab changes. Each
-attempt starts with empty fields and a fresh key. **Check again** checks
-for an open form without submitting it.
+For a standard HTTPS form, the worker posts directly to the displayed
+origin. Some sites handle sign-in with JavaScript. Chat asks for permission
+to use the site's own form on each attempt. Its scripts and sign-in provider
+can receive both fields. Only accept if you trust the site. Allow 10 to 15
+seconds for the site to respond.
 
-Choose **Open private view** to use the site yourself. You can start here
-or open the view if the site still shows a login or verification prompt
-after 15 seconds. The agent loses access to the tab while you control it.
+The form expires after two minutes. Each attempt starts with empty fields
+and a fresh key. **Check again** checks the current tab without repeating
+a submission.
+
+#### Finish privately
+
+If sign-in needs another step, Chat opens the private view and keeps the
+agent paused. You can also choose **Open private view** from the start.
 
 1. Check the address above the page. The site's scripts and sign-in provider
    can read what you enter. Use **Zoom** for small controls.
-2. Click a field on the page. Enter a value below the page and select
-   **Fill selected field**. For a password, look for the blue outline and
-   **Password selected**. Enter the password below the page and select
-   **Fill password** or **Replace password**.
-3. A fixed row of dots means the password field contains a value. **Password
-   filled** means the worker checked that the field kept exactly what you
-   entered. If the site clears or changes it, Chat warns you. Click the
-   site's own sign-in button and use **Refresh** to see delayed changes.
-4. Once you're back on the original site, choose **Return to agent**.
-   The agent checks the account in a clean tab with the site's cookies.
-   Signed-in pages can expose account information to the agent.
+2. Select a field on the page and enter the value below it. For a password,
+   choose **Fill password**. A fixed row of dots means the field contains
+   something. **Password filled** confirms the field kept exactly what you
+   entered. Click the site's sign-in button.
+3. If the site asks for a code, use **Fill code** and follow the site's
+   instructions. Chat can select a single verification field for you.
+   Use **Keyboard** for Tab or Enter. The page can update while you wait.
+   Choose **Refresh** to check it again.
+4. When you see your account on the original site, choose **Return to agent**.
+   The agent checks access in a clean tab with the site's cookies. It can
+   read account information on signed-in pages.
 
 **Hide** leaves the agent paused. Reopen the key in the same chat to resume.
 **Discard tab** clears the session without sending a message. The worker
 closes idle tabs after five minutes and all tabs after 30 minutes. The site
 may still count a session as active after the tab closes.
 
-Use Chat over HTTPS with the interactive browser worker. Automatic submission
-requires both fields together. Private view supports text fields in the main
-page. Embedded forms, separate windows, passkeys and sites that depend on
-local storage can prevent sign-in or the handoff.
+Use Chat over HTTPS with the interactive browser worker. Private entry
+supports the main page and a selected field embedded by the same origin.
+Cross-origin embeds, separate windows, passkeys and sites that depend on
+local storage can prevent sign-in or handoff.
 
 ## Runtime Model
 

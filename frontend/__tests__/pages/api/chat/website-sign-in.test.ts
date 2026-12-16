@@ -56,6 +56,43 @@ describe('website sign-in', () => {
     vi.mocked(readConversationForUser).mockResolvedValue({ id: 'chat-1' });
   });
 
+  it('only allows an owner to open a plain HTTPS page in the private worker', async () => {
+    const open = {
+      ...prepare,
+      operation: 'openPrivateSignIn',
+      url: 'https://example.org/login',
+    };
+    for (const url of [
+      undefined,
+      'http://example.org',
+      'https://user:pass@example.org/',
+      'https://example.org/?a=b',
+      'https://example.org/#otp',
+      'https://example.org:8100/',
+      'https://example.org/' + 'a'.repeat(512),
+    ]) {
+      expect((await call({ ...open, url })).status).toHaveBeenCalledWith(400);
+    }
+    expect(
+      (await call({ ...open, password: 'forbidden' })).status,
+    ).toHaveBeenCalledWith(400);
+    expect((await call(open, 'cross-site')).status).toHaveBeenCalledWith(403);
+    vi.mocked(readConversationForUser).mockResolvedValueOnce(null);
+    expect((await call(open)).status).toHaveBeenCalledWith(403);
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+    const challenge = {
+      origin: 'https://example.org',
+      publicKey: 'A'.repeat(564),
+    };
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      Response.json({ ...challenge, diagnostic: 'ignored' }),
+    );
+    expect((await call(open)).json).toHaveBeenCalledWith(challenge);
+    expect(
+      JSON.parse(String(vi.mocked(fetchWithTimeout).mock.calls[0][1]?.body)),
+    ).toEqual({ operation: open.operation, url: open.url });
+  });
+
   it('binds both requests to the authenticated owner and relays only the challenge and receipt', async () => {
     const challenge = {
       origin: 'https://example.org',

@@ -11,9 +11,10 @@ export async function signInRequest(
   operation:
     | 'prepareSignIn'
     | 'submitSignIn'
+    | 'openPrivateSignIn'
     | 'preparePrivateSignIn'
     | 'privateSignIn',
-  ciphertext?: string,
+  payload?: string,
 ) {
   const response = await fetchWithTimeout(
     '/api/chat/website-sign-in',
@@ -21,7 +22,13 @@ export async function signInRequest(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       redirect: 'error',
-      body: JSON.stringify({ conversationId, operation, ciphertext }),
+      body: JSON.stringify({
+        conversationId,
+        operation,
+        ...(operation === 'openPrivateSignIn'
+          ? { url: payload }
+          : { ciphertext: payload }),
+      }),
     },
     38000,
   );
@@ -29,8 +36,7 @@ export async function signInRequest(
     const { reason, origin } = await response.json();
     if (reason) return { reason, origin };
   }
-  if (!ciphertext && [401, 403].includes(response.status))
-    return { reason: 'unauthorized' };
+  if ([401, 403].includes(response.status)) return { reason: 'unauthorized' };
   if (!response.ok) throw new Error();
   return response.json();
 }

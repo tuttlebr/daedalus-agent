@@ -101,6 +101,7 @@ def test_browser_contract_and_uncertain_outcome(monkeypatch):
                 for args in [
                     {"operation": "prepareSignIn"},
                     {"operation": "preparePrivateSignIn"},
+                    {"operation": "openPrivateSignIn", "url": "https://example.org"},
                     {"operation": "privateSignIn", "ciphertext": "a" * 512},
                     {"operation": "submitSignIn", "ciphertext": "a" * 512},
                     {"operation": "click", "x": 10},
@@ -309,12 +310,29 @@ def test_private_browser_relays_only_challenges_encrypted_frames_and_status(
                 {"origin": origin, "reason": "private-active"},
             ),
             (prepare, 200, {"origin": origin, "publicKey": "sample"}),
+            (
+                {"operation": "openPrivateSignIn", "url": origin + "/login"},
+                200,
+                {"origin": origin, "publicKey": "sample"},
+            ),
+            (
+                {"operation": "openPrivateSignIn", "url": origin + "/login"},
+                422,
+                {"origin": None, "reason": "open-failed"},
+            ),
             (control, 200, {"sealed": "A" * 1024}),
             (control, 200, {"discarded": True}),
             (control, 200, {"submitted": True}),
         ]
         with headers():
             for body in [
+                {"operation": "openPrivateSignIn", "url": "http://example.org/"},
+                {"operation": "openPrivateSignIn", "url": origin + "/?key=untrusted"},
+                {
+                    "operation": "openPrivateSignIn",
+                    "url": "https://user:pw@example.org/",
+                },
+                {"operation": "openPrivateSignIn", "url": origin, "scope": "other"},
                 dict(control, text="clear"),
                 dict(prepare, origin=origin),
                 dict(control, ciphertext="bad"),
@@ -338,96 +356,5 @@ def test_private_browser_relays_only_challenges_encrypted_frames_and_status(
                 )
                 with pytest.raises(ValueError):
                     await browser.browser_sign_in(registry, control)
-
-    asyncio.run(run())
-
-
-def test_shared_tab_owner_approval_and_release(monkeypatch):
-    from llm_sandbox.shared_tab import shared_tabs
-
-    async def run():
-        manager, post, registry = fixture(monkeypatch)
-        token = "a" * 64
-        origin = "https://example.org"
-
-        async def relay(operation, **fields):
-            return await shared_tabs.exchange(
-                registry, {"operation": operation, "token": token, **fields}
-            )
-
-        async with manager as tool:
-            with headers():
-                for bad in [
-                    "http://example.org",
-                    origin + "/account",
-                    origin + "@other.org",
-                ]:
-                    with pytest.raises(ValueError):
-                        await relay("start", origin=bad)
-                assert await relay("start", origin=origin) == {"active": True}
-                with pytest.raises(ValueError):
-                    await relay("start", origin=origin)
-                with pytest.raises(ValueError):
-                    await relay("poll", token="b" * 64)
-            for conversation, user in [("other", "user"), ("chat", "other")]:
-                with headers(conversation, user), pytest.raises(ValueError):
-                    await relay("stop")
-            with headers():
-                ref = "a1234567-0"
-                assert "observe" in await tool.ainvoke(
-                    {"operation": "click", "ref": ref}
-                )
-                assert "local tab" in await tool.ainvoke(
-                    {"operation": "navigate", "url": origin}
-                )
-                task = asyncio.create_task(tool.ainvoke({"operation": "observe"}))
-                command = (await relay("poll"))["command"]
-                assert (
-                    command["operation"] == "observe"
-                    and 0 < command["remainingMs"] <= 26000
-                )
-                control = {"ref": ref, "label": "Details", "role": "button"}
-                snapshot = {"text": "Account", "controls": [control]}
-                with pytest.raises(ValueError):
-                    await relay(
-                        "reply",
-                        id=command["id"],
-                        snapshot={**snapshot, "cookies": "blocked"},
-                    )
-                await relay("reply", id=command["id"], snapshot=snapshot)
-                assert json.loads(await task) == {
-                    "sharedTab": True,
-                    "origin": origin,
-                    **snapshot,
-                }
-                with pytest.raises(ValueError):
-                    await relay("reply", id=command["id"], snapshot=snapshot)
-                assert "observe" in await tool.ainvoke(
-                    {"operation": "type", "ref": ref, "text": "query"}
-                )
-                click = asyncio.create_task(
-                    tool.ainvoke({"operation": "click", "ref": ref})
-                )
-                command = (await relay("poll"))["command"]
-                assert command["label"] == "Details"
-                await relay("reply", id=command["id"], denied=True)
-                assert "declined" in await click
-                assert "observe" in await tool.ainvoke(
-                    {"operation": "click", "ref": ref}
-                )
-                task = asyncio.create_task(tool.ainvoke({"operation": "observe"}))
-                await relay("poll")
-                await relay("stop")
-                assert "ended" in await task
-                await relay("start", origin=origin)
-                assert json.loads(await tool.ainvoke({"operation": "close"}))[
-                    "sharingEnded"
-                ]
-                await relay("start", origin=origin)
-                tab = next(iter(shared_tabs.tabs.values()))
-                tab.heartbeat -= 45
-                assert await relay("poll") == {"active": False}
-                assert not shared_tabs.tabs
-                post.assert_not_called()
 
     asyncio.run(run())

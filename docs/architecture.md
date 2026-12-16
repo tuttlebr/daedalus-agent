@@ -144,22 +144,6 @@ Activity text, tool categories and accessibility announcements are scoped to
 their conversation, so background runs cannot replace the selected chat's
 indicator or clear it when another run completes.
 
-### Browser sessions
-
-The Python browser tool checks for a [shared tab](../frontend/README.md#share-a-signed-in-tab)
-in the authenticated conversation before sending an action to the Firefox
-worker. Chat checks conversation ownership on every relay request. The
-`/v1/browser/shared-tab` endpoint and the tool share an in-memory registry
-in one Python process. Keep them together if scaling the backend. A process
-restart ends the share. Each poll delivers a pending command once. A lost
-reply leaves the action outcome unknown.
-
-The extension runs packaged code in the explicitly selected tab. It checks
-the site origin and the current document's control reference again at action
-time. Chat asks the user to approve the label and any search text. Model
-output cannot select tabs, run scripts or read cookies through this relay.
-Treat returned page content as untrusted tool output.
-
 ## Cooperating repositories
 
 The minimal chat setup calls a provider directly. A full installation can
@@ -434,21 +418,30 @@ tab. A failed check can return a known reason and HTTPS origin to Chat.
 
 Direct submission keeps credentials out of page scripts. With separate
 consent the worker fills the site's form, where scripts and identity
-providers can read both fields. If the form stays open, a verification field
-appears or navigation continues after 15 seconds, the worker keeps the
-tab private. Checking again never repeats a submission.
+providers can read both fields. The worker checks that the form kept both
+values before it clicks once. A scripted login has 10 to 15 seconds to
+reach a quiet page on the original site with a changed cookie. A remaining
+password field, code prompt or uncertain landing keeps the tab private.
+Chat opens the private view automatically. Checking again never repeats
+a submission.
 
-The owner can also open [private view](../frontend/components/chat/PrivateBrowserView.tsx)
-before submitting. The worker blocks the model's browser actions for that
-conversation. Chat encrypts each command with an origin-bound key and
+The owner can start [private view](../frontend/components/chat/PrivateBrowserView.tsx)
+on the open tab. If there is no tab, `openPrivateSignIn` accepts a public
+HTTPS page without credentials, a query or a fragment. The worker locks
+the conversation's tab before navigation. The model loses access until
+the owner returns control or discards the tab.
+
+Chat encrypts each command with an origin-bound key and
 supplies a fresh AES-GCM key for the next image. The worker checks a
-single-use token from the previous image. Reconnecting replaces the key.
+single-use token from the previous image. A passive update uses a fresh
+token without extending the idle limit. Chat stops automatic updates on
+an editable field or after 30 seconds. Reconnecting replaces the key.
 Hiding the dialog leaves the tab private. Discard closes the tab. Returning
 control requires the original origin. The worker opens that site's home
 page with its cookies in a clean context, just as it does after a completed
 scripted login.
 
-The model cannot call these operations or fill password fields. After automatic
+The model cannot call these operations or fill password or recognized code fields. After automatic
 submission or an explicit handoff, Chat sends a fixed message asking the agent to check
 the tab and continue. The receipt confirms submission only. Content from
 signed-in pages can reach the model, including the vision model on observation.
