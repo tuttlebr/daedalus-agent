@@ -19,6 +19,7 @@ import {
   validateAutomationTools,
 } from '@/server/autonomy/planning';
 import { getConfig, saveAutomationPlan } from '@/server/autonomy/store';
+import { workerPolicy } from '@/server/autonomy/worker';
 import { enforceRateLimit, ruleFromEnv } from '@/server/rateLimit';
 import { requireAuthenticatedUser } from '@/server/session/_utils';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +55,12 @@ async function capabilities(
       result.tools.some((name: unknown) => typeof name !== 'string')
     )
       throw new Error('Invalid automation capabilities');
-    return result.tools;
+    const policy = workerPolicy(username);
+    return policy?.scope === 'personal'
+      ? result.tools.filter((name: string) =>
+          policy.allowedTools.includes(name),
+        )
+      : result.tools;
   } catch (error) {
     if (error instanceof PlanningFailure) throw error;
     throw new PlanningFailure('capabilities_unavailable');
@@ -91,7 +97,16 @@ export default async function handler(
         .status(failure.status)
         .json({ error: failure.message, code: failure.code });
   };
+  const policy = workerPolicy(session.username);
+  const personal = policy?.scope === 'personal' ? policy : undefined;
   if (req.method === 'PUT') {
+    if (
+      personal &&
+      !['automation', 'automation_state', 'remove_automation'].includes(
+        req.body?.type,
+      )
+    )
+      return fail(new PlanningFailure('operation_unavailable'));
     stage = 'save_failed';
     try {
       if (req.body?.type === 'automation') {
@@ -129,6 +144,12 @@ export default async function handler(
   try {
     const current = await getConfig(session.username);
     const { rules, ...lighting } = current.responsibilities.lighting;
+    const automations = {
+      enabled: current.responsibilities.automations.enabled,
+      rules: current.responsibilities.automations.rules.map(
+        ({ id, title, enabled }) => ({ id, title, enabled }),
+      ),
+    };
     stage = 'planning_unreachable';
     const response = await fetch(
       buildBackendUrlFromBase(
@@ -145,27 +166,27 @@ export default async function handler(
         }),
         body: JSON.stringify({
           instructions,
+          ...(personal ? { personal_tools: personal.allowedTools } : {}),
           context: {
-            settings: {
-              ...current.responsibilities,
-              automations: {
-                enabled: current.responsibilities.automations.enabled,
-                rules: current.responsibilities.automations.rules.map(
-                  ({ id, title, enabled }) => ({ id, title, enabled }),
-                ),
-              },
-              lighting: {
-                ...lighting,
-                rules: rules.map(({ id, title, team, scene, enabled }) => ({
-                  id,
-                  title,
-                  team,
-                  scene,
-                  enabled,
-                })),
-              },
-            },
-            schema: contract.schema,
+            settings: personal
+              ? { automations }
+              : {
+                  ...current.responsibilities,
+                  automations,
+                  lighting: {
+                    ...lighting,
+                    rules: rules.map(({ id, title, team, scene, enabled }) => ({
+                      id,
+                      title,
+                      team,
+                      scene,
+                      enabled,
+                    })),
+                  },
+                },
+            schema: personal
+              ? contract.schema.$defs.AutomationRule
+              : contract.schema,
           },
         }),
       },
@@ -235,6 +256,12 @@ export default async function handler(
       instructions,
       available,
     );
+    if (personal && (plan.type === 'settings' || plan.type === 'lighting_rule'))
+      return res.status(200).json({
+        type: 'unsupported',
+        message:
+          'This account can schedule custom automations only. Describe a recurring task using one of your available tools.',
+      });
     return res.status(200).json(plan);
   } catch (error) {
     return fail(timedOut ? new PlanningFailure('planning_timeout') : error);

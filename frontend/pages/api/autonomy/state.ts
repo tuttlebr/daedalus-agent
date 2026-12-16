@@ -4,10 +4,17 @@ import { dashboardState } from '@/server/autonomy/presentation';
 import {
   cancelAction,
   reviewProposal,
+  setResultAlert,
   verifyAutomation,
+  getConfig,
   getState,
   requestResponsibility,
 } from '@/server/autonomy/store';
+import {
+  workerPolicy,
+  workerStatus,
+  setPersonalScheduling,
+} from '@/server/autonomy/worker';
 import { enforceRateLimit, ruleFromEnv } from '@/server/rateLimit';
 import { requireAuthenticatedUser } from '@/server/session/_utils';
 
@@ -18,13 +25,70 @@ export default async function handler(
 ) {
   const session = await requireAuthenticatedUser(req, res);
   if (!session) return;
-  if (req.method === 'GET')
-    return res
-      .status(200)
-      .json(dashboardState(await getState(session.username)));
+  res.setHeader('Cache-Control', 'no-store');
+  const policy = workerPolicy(session.username);
+  if (req.method === 'GET') {
+    const [state, worker] = await Promise.all([
+      getState(session.username),
+      workerStatus(session.username, policy),
+    ]);
+    const rules =
+      state.chatAlerts?.length ||
+      Object.values(state.actions).some(
+        (action) => action.kind === 'automation',
+      )
+        ? (await getConfig(session.username)).responsibilities.automations.rules
+        : [];
+    return res.status(200).json({
+      ...dashboardState(
+        state,
+        Date.now(),
+        new Set(rules.map((rule) => rule.id)),
+      ),
+      ...(worker ? { worker } : {}),
+    });
+  }
   if (req.method === 'POST') {
     if (!(await enforceRateLimit(res, limit, session.username))) return;
     try {
+      if (
+        ['watch', 'unwatch', 'seen'].includes(req.body?.operation) &&
+        typeof req.body.id === 'string'
+      ) {
+        if (
+          !(await setResultAlert(
+            session.username,
+            req.body.id,
+            req.body.operation,
+            req.body.revision,
+          ))
+        )
+          return res.status(409).json({
+            error:
+              'This automation changed. Refresh and check the current result.',
+          });
+        return res.status(200).json({});
+      }
+      if (req.body?.operation === 'personal') {
+        if (req.body.enabled !== false && policy?.scope !== 'personal')
+          return res.status(403).json({
+            error: 'Personal scheduling is unavailable for this account.',
+          });
+        if (!(await setPersonalScheduling(session.username, policy, req.body)))
+          return res.status(409).json({
+            error:
+              'Scheduling settings changed. Refresh Autonomy and review your tasks again.',
+          });
+        return res.status(200).json({});
+      }
+      if (
+        req.body?.operation === 'run' &&
+        policy &&
+        (policy.scope !== 'primary' || policy.suspended)
+      )
+        return res
+          .status(403)
+          .json({ error: 'No worker is available for this check.' });
       if (req.body?.operation === 'run')
         return res.status(202).json({
           id: await requestResponsibility(

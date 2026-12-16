@@ -1722,6 +1722,30 @@ def check(
                     assert sent["stream"] is True and sent["store"] is False
                     assert sent["model"] == "fixture"
                     assert len(peers.calls) == before, "Preview executed a tool"
+                    # A personal scope can remove capabilities, never introduce one.
+                    personal = {
+                        "instructions": "Check the time each hour.",
+                        "context": {},
+                        "personal_tools": ["current_datetime_tool", "not_installed"],
+                    }
+                    response = client.post(plan_url, headers=headers, json=personal)
+                    assert response.status_code == 200
+                    scoped = peers.autonomy_plans[-1]
+                    sent_tools = json.loads(scoped["messages"][1]["content"])[
+                        "capabilities"
+                    ]
+                    assert [tool["name"] for tool in sent_tools] == [
+                        "current_datetime_tool"
+                    ], "Personal preview included a tool outside the account scope"
+                    assert "custom automations only" in scoped["messages"][0]["content"]
+                    assert "tools" not in scoped and "tool_choice" not in scoped
+                    assert len(peers.calls) == before
+                    count = len(peers.autonomy_plans)
+                    for invalid in [None, [], "*", [1]]:
+                        personal["personal_tools"] = invalid
+                        response = client.post(plan_url, headers=headers, json=personal)
+                        assert response.status_code == 400
+                    assert len(peers.autonomy_plans) == count
                     if autonomy_plan_only:
                         assert (
                             client.post(

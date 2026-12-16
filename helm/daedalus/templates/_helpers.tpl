@@ -170,3 +170,43 @@ its consumers without hashing its content.
 {{- end -}}
 {{- $timeout -}}
 {{- end -}}
+
+{{/* The UI and scheduler must agree on who can opt in. Preserve the original
+     primary account override for installations that already set it. */}}
+{{- define "daedalus.autonomousAccounts" -}}
+{{- $settings := .Values.autonomousAgent -}}
+{{- $primary := $settings.userId | toString | trim -}}
+{{- if hasKey $settings.env.overrides "AUTONOMOUS_USER_ID" -}}
+{{- $primary = get $settings.env.overrides "AUTONOMOUS_USER_ID" | toString | trim -}}
+{{- end -}}
+{{- if hasKey $settings.env.overrides "AUTONOMOUS_PERSONAL_USERS" -}}
+{{- fail "Use autonomousAgent.personalUsers to configure additional accounts" -}}
+{{- end -}}
+{{- $accounts := list -}}
+{{- if hasKey $settings "personalUsers" -}}
+{{- $accounts = $settings.personalUsers -}}
+{{- end -}}
+{{- if or (not (kindIs "slice" $accounts)) (gt (len $accounts) 8) (gt (len (toJson $accounts)) 120000) -}}
+{{- fail "autonomousAgent.personalUsers requires a list of up to 8 accounts and at most 120000 JSON bytes" -}}
+{{- end -}}
+{{- $seen := dict $primary true -}}
+{{- range $account := $accounts -}}
+{{- if or (not (kindIs "map" $account)) (ne (len $account) 2) (not (kindIs "string" $account.userId)) (not (regexMatch "^[A-Za-z0-9_.@-]{1,128}$" $account.userId)) (hasKey $seen $account.userId) -}}
+{{- fail "Each personal account needs a distinct userId separate from the primary account" -}}
+{{- end -}}
+{{- $_ := set $seen $account.userId true -}}
+{{- $tools := $account.allowedTools -}}
+{{- if or (not (kindIs "slice" $tools)) (not $tools) (gt (len $tools) 100) (ne (len $tools) (len (uniq $tools))) -}}
+{{- fail "Each personal account needs 1 to 100 distinct allowedTools" -}}
+{{- end -}}
+{{- range $tool := $tools -}}
+{{- if or (not (kindIs "string" $tool)) (not (regexMatch "^[A-Za-z0-9_.:-]{1,200}$" $tool)) -}}
+{{- fail "Use exact tool names in autonomousAgent.personalUsers" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+- name: AUTONOMOUS_USER_ID
+  value: {{ $primary | quote }}
+- name: AUTONOMOUS_PERSONAL_USERS
+  value: {{ $accounts | toJson | quote }}
+{{- end -}}

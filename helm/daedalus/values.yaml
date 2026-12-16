@@ -533,8 +533,7 @@ redis:
     port: 6379
 
 autonomousAgent:
-  # Runs the household calendar, MSU lighting, cluster maintenance, and
-  # improvement charter; publishes daily summaries to the Autonomy dashboard.
+  # Run the primary charter and any opted-in personal checks.
   enabled: true
   # Set suspend: true to pause the worker Deployment without removing it.
   suspend: false
@@ -553,8 +552,11 @@ autonomousAgent:
       drop: [ALL]
   # Use the already-loaded workflow over SSE.
   backendApiPath: '/v1/chat/completions'
-  # User whose memory and conversation history the agent operates on
+  # Only this account runs the built-in responsibilities.
   userId: 'default-user'
+  # Up to eight more accounts can opt in to custom tasks in Autonomy.
+  # Use exact tool names, e.g. [{ userId: alex, allowedTools: [nws_weather_tool] }].
+  personalUsers: []
   worker:
     # Poll interval for charter schedule checks
     pollIntervalSeconds: 10

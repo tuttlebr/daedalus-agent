@@ -5,10 +5,13 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
+import httpx
 import pytest
+from autonomous_agent import worker
 from autonomous_agent.backend_client import BackendRejectedError, InvalidReportError
-from autonomous_agent.charter import CharterConfig, CharterOutput
+from autonomous_agent.charter import AutomationRule, CharterConfig, CharterOutput
 from autonomous_agent.scheduling import action
 from autonomous_agent.store import RedisStore, WorkerLeaseLost, key, now_ms
 from autonomous_agent.worker import run_once
@@ -410,8 +413,6 @@ def test_retired_briefing_cannot_dispatch_or_publish(store_user):
 
 
 def test_custom_automation_claim_forwards_only_its_saved_tools(store_user):
-    from autonomous_agent.charter import AutomationRule
-
     store, user = store_user
     config = CharterConfig()
     for name in ("calendar", "lighting", "cluster", "evolution"):
@@ -449,3 +450,236 @@ def test_custom_automation_claim_forwards_only_its_saved_tools(store_user):
     ]
     assert store.get_state(user)["actions"][item["id"]]["status"] == "completed"
     assert store.prepare(user) is None
+
+
+def personal_config():
+    config = CharterConfig()
+    config.responsibilities.automations.rules = [
+        AutomationRule(
+            id="weather",
+            title="Weather check",
+            instructions="Check tomorrow's forecast.",
+            allowedTools=["nws_weather_tool"],
+        ),
+        AutomationRule(
+            id="other",
+            title="Out of scope",
+            instructions="Check a second service.",
+            allowedTools=["nws_weather_tool", "other_service__list"],
+        ),
+    ]
+    return config
+
+
+@pytest.fixture
+def personal_store():
+    user = f"personal-{uuid.uuid4().hex}"
+    store = RedisStore(
+        os.environ["REDIS_URL"],
+        personal_users={user: frozenset({"nws_weather_tool", "get_memory"})},
+    )
+    assert store.acquire_lease(user)
+    try:
+        store.redis.set(key(user, "config"), personal_config().model_dump_json())
+        store.redis.set(key(user, "personal"), '["get_memory","nws_weather_tool"]')
+        yield store, user
+    finally:
+        for item in store.redis.scan_iter(match=f"autonomy:{user}:*"):
+            store.redis.delete(item)
+        store.redis.close()
+
+
+def test_personal_user_needs_exact_activation_and_keeps_saved_data(personal_store):
+    store, user = personal_store
+    raw_config = store.redis.get(key(user, "config"))
+    # A manually queued built-in is also subject to the operator boundary.
+    builtin = seed(store, user)
+    state = store.get_state(user)
+    state["notes"]["automations:other"] = "Continuity"
+    hold = action("automation", "prior", now_ms(), payload={"ruleId": "other"})
+    hold.update(status="uncertain", runId="held")
+    state["actions"][hold["id"]] = hold
+    store.redis.set(key(user, "state"), json.dumps(state))
+    store.redis.delete(key(user, "personal"))
+    assert store.prepare(user) is None
+    for raw in (
+        "{",
+        "null",
+        "{}",
+        "[{}]",
+        '["get_memory"]',
+        '["get_memory","nws_weather_tool","extra"]',
+        '["get_memory","nws_weather_tool","get_memory"]',
+    ):
+        store.redis.set(key(user, "personal"), raw)
+        assert store.prepare(user) is None
+        assert not store.get_config(user).enabled
+    store.redis.set(key(user, "personal"), '["nws_weather_tool","get_memory"]')
+    store.redis.delete(key(user, "config"))
+    assert store.prepare(user) is None
+    store.redis.set(key(user, "config"), raw_config)
+    assert store.get_config(user).enabled
+    assert not store.get_config(user).responsibilities.automations.rules[1].enabled
+    task = store.prepare(user)
+    assert task["payload"]["ruleId"] == "weather"
+    assert store.claim(user, builtin["id"]) is None
+    assert store.redis.get(key(user, "config")) == raw_config
+    saved = store.get_state(user)
+    assert saved["notes"] == state["notes"]
+    assert saved["actions"][hold["id"]] == hold
+    assert len(saved["actions"]) == 3
+    config = personal_config()
+    config.enabled = False
+    store.redis.set(key(user, "config"), config.model_dump_json())
+    assert store.claim(user, task["id"]) is None
+
+
+def test_personal_revocation_racing_claim_is_rechecked(personal_store, monkeypatch):
+    import autonomous_agent.store as module
+
+    store, user = personal_store
+    task = store.prepare(user)
+    original = module.select_due
+
+    def revoke(*args):
+        selected = original(*args)
+        store.redis.delete(key(user, "personal"))
+        return selected
+
+    monkeypatch.setattr(module, "select_due", revoke)
+    assert store.claim(user, task["id"]) is None
+    assert not store.get_state(user)["runs"]
+
+
+def test_personal_revocation_during_preparation_never_dispatches(
+    personal_store, monkeypatch
+):
+    import autonomous_agent.worker as worker
+
+    store, user = personal_store
+    task = store.prepare(user)
+    build = worker.build_messages
+
+    def revoke(**kwargs):
+        messages = build(**kwargs)
+        store.redis.delete(key(user, "personal"))
+        return messages
+
+    class Backend:
+        def call(self, *_args, **_kwargs):
+            pytest.fail("Revoked before dispatch")
+
+    monkeypatch.setattr(worker, "build_messages", revoke)
+    result = run_once(store=store, user_id=user, task_id=task["id"], backend=Backend())
+    assert result["outcome"]["status"] == "failed"
+    assert result["outcome"]["mutationAttempted"] is False
+
+
+def test_recovery_publishes_once_after_commit_without_new_work(
+    personal_store, monkeypatch
+):
+    store, user = personal_store
+    task = store.prepare(user)
+    assert store.claim(user, task["id"])
+    seen = []
+
+    def notify(account):
+        seen.append(
+            (account, store.get_state(account)["actions"][task["id"]]["status"])
+        )
+
+    monkeypatch.setattr(store, "publish", notify)
+    assert store.prepare(user) is None
+    assert store.prepare(user) is None
+    assert seen == [(user, "uncertain")]
+
+
+def test_personal_revocation_stops_work_without_replay(personal_store):
+    store, user = personal_store
+    task = store.prepare(user)
+    cancelled = []
+
+    class Backend:
+        def call(self, _messages, *, abort, **_kwargs):
+            store.redis.delete(key(user, "personal"))
+            cancelled.append(abort.wait(3))
+            return completed().model_dump_json()
+
+    run_once(store=store, user_id=user, task_id=task["id"], backend=Backend())
+    assert cancelled == [True]
+    assert store.get_state(user)["actions"][task["id"]]["status"] == "uncertain"
+    store.redis.set(key(user, "personal"), '["nws_weather_tool","get_memory"]')
+    assert store.prepare(user) is None
+
+
+def test_daemon_runs_personal_automation_while_owner_is_busy(store_user, monkeypatch):
+    store, owner = store_user
+    store.release_lease(owner)
+    guest = f"personal-{uuid.uuid4().hex}"
+    store.redis.set(key(guest, "config"), personal_config().model_dump_json())
+    allow = ["nws_weather_tool", "get_memory"]
+    store.redis.set(key(guest, "personal"), json.dumps(allow))
+    monkeypatch.setenv("AUTONOMOUS_USER_ID", owner)
+    monkeypatch.setenv(
+        "AUTONOMOUS_PERSONAL_USERS",
+        json.dumps([{"userId": guest, "allowedTools": allow}]),
+    )
+    monkeypatch.setenv("DAEDALUS_INTERNAL_API_TOKEN", "fixture")
+    monkeypatch.setenv("BACKEND_BASE_URL", "https://backend.invalid")
+    monkeypatch.setenv("AUTONOMY_RUN_ONCE", "false")
+    stop = threading.Event()
+    busy = threading.Event()
+    guest_done = threading.Event()
+    calls = {}
+    monkeypatch.setattr(worker, "SHUTDOWN", stop)
+    monkeypatch.setattr(worker.signal, "signal", lambda *_: None)
+
+    def respond(request):
+        user = request.headers["x-user-id"]
+        assert request.headers["x-daedalus-execution-scope"] == "autonomy"
+        assert request.headers["x-daedalus-internal-token"] == "fixture"
+        charter_task = json.loads(request.content)["autonomy_task"]
+        if user == owner:
+            calls[user] = charter_task
+            busy.set()
+            guest_done.wait(2)
+            busy.clear()
+            stop.set()
+        elif busy.wait(2):
+            calls[user] = charter_task
+            guest_done.set()
+        report = completed()
+        report.outcome.summary = f"Result for {user}."
+        choice = {
+            "delta": {"content": report.model_dump_json()},
+            "daedalus_terminal": True,
+        }
+        return httpx.Response(
+            200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n"
+        )
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)),
+    )
+    deadline = threading.Timer(5, stop.set)
+    deadline.start()
+    try:
+        assert worker.main() == 0
+        assert calls.keys() == {owner, guest}
+        assert calls[owner]["kind"] == "sports_discovery"
+        assert calls[guest]["kind"] == "automation"
+        assert calls[guest]["allowed_tools"] == ["nws_weather_tool"]
+        for user in (owner, guest):
+            state = store.get_state(user)
+            assert len(state["runs"]) == 1
+            assert state["runs"][0]["actionId"] == calls[user]["id"]
+            assert state["runs"][0]["status"] == "completed"
+            assert state["runs"][0]["outcome"]["summary"] == f"Result for {user}."
+            assert not store.redis.exists(key(user, "lease"))
+        assert len(store.get_state(guest)["actions"]) == 1
+    finally:
+        deadline.cancel()
+        for item in store.redis.scan_iter(match=f"autonomy:{guest}:*"):
+            store.redis.delete(item)

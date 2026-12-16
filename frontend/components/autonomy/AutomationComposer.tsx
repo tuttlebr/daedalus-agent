@@ -239,6 +239,9 @@ export function AutomationComposer({
             {plan.type === 'automation' ? (
               <div className="space-y-2 text-sm">
                 <p>{plan.rule.instructions}</p>
+                <p className="text-dark-text-secondary">
+                  Requested tools · {plan.rule.allowedTools.join(', ')}
+                </p>
                 <p>
                   {describeWindow(plan.rule.weekdays, plan.rule.months)}{' '}
                   (Eastern)

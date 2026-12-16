@@ -32,6 +32,7 @@ Daedalus is my personal project. It has no company affiliation.
 | You want to...                                    | Read this                                                                                                   |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Run local text chat                               | [Local setup](#local-setup)                                                                                 |
+| Run personal checks while Chat is closed          | [Personal scheduling and Chat notices](docs/autonomy.md#personal-scheduling)                                |
 | Find code or add one integration                  | [Architecture and adaptation](docs/architecture.md)                                                         |
 | Operate an installation or move to Kubernetes     | [Operations](docs/operations.md), [Helm chart](helm/daedalus/README.md)                                     |
 | Develop the UI or run browser tests               | [Frontend](frontend/README.md), [Browser tests](frontend/e2e/README.md)                                     |

@@ -284,11 +284,13 @@ def select_due(state: dict, config: CharterConfig, timestamp: int) -> dict | Non
     )
 
 
-def recover(state: dict, timestamp: int) -> None:
+def recover(state: dict, timestamp: int) -> bool:
     """Dispatched work has unknown effects; never replay it as a new action."""
+    recovered = False
     for item in state["actions"].values():
         if item["status"] != "running":
             continue
+        recovered = True
         item.update(status="uncertain", updatedAt=timestamp)
         item["outcome"] = {
             "status": "uncertain",
@@ -304,6 +306,7 @@ def recover(state: dict, timestamp: int) -> None:
         # Calendar discovery sees this intent and reads remote state before
         # proposing another write. Lighting remains terminal for this game.
         # Cluster maintenance inspects fresh state before deciding on a repair.
+    return recovered
 
 
 def accept_observations(
@@ -509,6 +512,21 @@ def finish(
         }
 
 
+def _last_result(outcome: dict) -> dict:
+    """Keep the public note and effect identity after detailed history expires."""
+    result = {
+        key: outcome[key]
+        for key in ("status", "summary", "reportVersion", "mutationAttempted")
+        if key in outcome
+    }
+    if outcome.get("externalId"):
+        result["externalId"] = outcome["externalId"]
+    # Older dashboards build a handoff from the first recommended step.
+    if not outcome.get("reportVersion") and outcome.get("recommendations"):
+        result["recommendations"] = outcome["recommendations"][:1]
+    return result
+
+
 def prune(state: dict, config: CharterConfig, timestamp: int) -> None:
     # Keep a year's evidence/tombstones, plus future calendar intents and active
     # work. Past uncertain work cannot be replayed: calendar discovery rejects
@@ -525,21 +543,32 @@ def prune(state: dict, config: CharterConfig, timestamp: int) -> None:
         )
         or item["updatedAt"] >= cutoff
     }
-    # Frequent health checks are evidence, not event identities. Bound their
-    # history separately from calendar/game tombstones and active work.
+    # A week's health checks can outnumber the entire history before a weekly
+    # rule runs again. Keep its latest result even after its run record expires.
+    # A missed window without an outcome must not displace a real result.
+    awaiting_result = {rule.id for rule in config.responsibilities.automations.rules}
     history = sorted(
-        (
-            item
-            for item in state["actions"].values()
-            if item["kind"] not in {"calendar_event", "game_lighting"}
-            and not needs_reconciliation(item)
-            and item["status"] not in {"pending", "running"}
-        ),
+        (item for item in state["actions"].values() if item["kind"] not in EVENT_KINDS),
         key=lambda item: item["updatedAt"],
         reverse=True,
     )
-    for item in history[config.maxRunsStored :]:
-        del state["actions"][item["id"]]
+    archived = 0
+    for item in history:
+        latest = False
+        if item["kind"] == "automation" and item.get("outcome"):
+            rule_id = item["payload"].get("ruleId")
+            if rule_id in awaiting_result:
+                awaiting_result.remove(rule_id)
+                latest = True
+        if item["status"] in {"pending", "running"} or needs_reconciliation(item):
+            continue
+        archived += 1
+        if archived <= config.maxRunsStored:
+            continue
+        if latest:
+            item["outcome"] = _last_result(item["outcome"])
+        else:
+            del state["actions"][item["id"]]
     for key, record in list(state["records"].items()):
         if record.get("updatedAt", timestamp) >= cutoff or not record.get("event"):
             continue

@@ -442,3 +442,38 @@ it('reads a fragmented streaming planning response and returns the validated dra
     message: 'Which day? 雪',
   });
 });
+
+it('rejects a connected tool outside the account’s worker scope at save', async () => {
+  vi.stubEnv('AUTONOMOUS_USER_ID', 'owner');
+  vi.stubEnv(
+    'AUTONOMOUS_PERSONAL_USERS',
+    JSON.stringify([{ userId: 'alice', allowedTools: ['weather'] }]),
+  );
+  vi.mocked(fetch).mockResolvedValue(
+    Response.json({ tools: ['weather', 'shared'] }),
+  );
+  const { req, res } = call('PUT', {
+    type: 'automation',
+    rule: { allowedTools: ['weather', 'shared'] },
+  });
+  await handler(req, res);
+  expect(res.status).toHaveBeenCalledWith(422);
+  expect(saveAutomationPlan).not.toHaveBeenCalled();
+});
+
+it('uses the account tool list for planning and omits unrelated settings', async () => {
+  vi.stubEnv('AUTONOMOUS_USER_ID', 'owner');
+  vi.stubEnv(
+    'AUTONOMOUS_PERSONAL_USERS',
+    JSON.stringify([{ userId: 'alice', allowedTools: ['weather'] }]),
+  );
+  const { req, res } = call('POST', {
+    instructions: 'Every morning check for rain.',
+    personal_tools: ['other'],
+  });
+  await handler(req, res);
+  const sent = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+  expect(sent.personal_tools).toEqual(['weather']);
+  expect(Object.keys(sent.context.settings)).toEqual(['automations']);
+  expect(res.status).toHaveBeenCalledWith(200);
+});

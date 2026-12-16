@@ -131,7 +131,8 @@ export function AutonomyJson({
         <div className="mt-4 space-y-3">
           <p className="text-sm font-medium">Ready to apply: {draft.name}</p>
           <p className="text-sm text-dark-text-secondary">
-            Enabled automations start when you apply these settings.
+            Applying these settings can start enabled tasks if your account has
+            an active worker. Review the tools and schedule first.
           </p>
           <pre
             aria-label="JSON changes"

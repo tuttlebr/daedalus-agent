@@ -55,6 +55,7 @@ import { IntermediateStep } from '@/types/intermediateSteps';
 import { useAuth } from '@/components/auth';
 import { IconButton } from '@/components/primitives';
 
+import { AutomationAttention } from './AutomationAttention';
 import { AutomationResult } from './AutomationResult';
 import { ChatInput } from './ChatInput';
 import { ChatTitle, NewChatButton } from './ChatTitle';
@@ -222,6 +223,7 @@ export const ChatView = memo(() => {
     [updateConversation],
   );
 
+  const chatActive = useUISettingsStore((s) => s.activeView === 'chat');
   const toggleChatbar = useUISettingsStore((s) => s.toggleChatbar);
   const enableIntermediateSteps = useUISettingsStore(
     (s) => s.enableIntermediateSteps,
@@ -1648,6 +1650,9 @@ export const ChatView = memo(() => {
       {/* Prompts and the composer travel together; wide windows float them
           over the messages. */}
       <div ref={bottomBarRef} className="chat-bottom-bar flex-shrink-0">
+        {chatActive && user?.username && (
+          <AutomationAttention key={`attention:${user.username}`} />
+        )}
         {selectedOAuthPrompts.length > 0 && (
           <div className="flex-shrink-0 pt-2">
             <div className="chat-content-rail">

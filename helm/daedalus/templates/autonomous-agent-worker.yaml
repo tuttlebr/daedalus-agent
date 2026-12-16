@@ -109,8 +109,7 @@ spec:
               value: {{ ternary (printf "%s/%s" (.Values.redis.tls.mountPath | default "/etc/redis-tls") (.Values.redis.tls.caKey | default "ca.crt")) "" .Values.redis.tls.enabled | quote }}
             - name: REDIS_URL
               value: {{ ternary (printf "%s://$(REDIS_USERNAME):$(REDIS_PASSWORD)@%s-redis:%v%s" (ternary "rediss" "redis" .Values.redis.tls.enabled) (include "daedalus.fullname" .) (.Values.redis.service.port | default 6379) (ternary (printf "?ssl_ca_certs=%s/%s" (.Values.redis.tls.mountPath | default "/etc/redis-tls") (.Values.redis.tls.caKey | default "ca.crt")) "" .Values.redis.tls.enabled)) (printf "%s://%s-redis:%v%s" (ternary "rediss" "redis" .Values.redis.tls.enabled) (include "daedalus.fullname" .) (.Values.redis.service.port | default 6379) (ternary (printf "?ssl_ca_certs=%s/%s" (.Values.redis.tls.mountPath | default "/etc/redis-tls") (.Values.redis.tls.caKey | default "ca.crt")) "" .Values.redis.tls.enabled)) .Values.redis.auth.enabled | quote }}
-            - name: AUTONOMOUS_USER_ID
-              value: {{ .Values.autonomousAgent.userId | quote }}
+            {{- include "daedalus.autonomousAccounts" . | nindent 12 }}
             - name: AUTONOMY_WORKER_POLL_INTERVAL
               value: {{ .Values.autonomousAgent.worker.pollIntervalSeconds | default 10 | quote }}
             - name: AUTONOMY_WORKER_LEASE_TTL
@@ -120,7 +119,7 @@ spec:
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
             {{- range $key, $val := .Values.autonomousAgent.env.overrides }}
-            {{- if and (ne $key "DAEDALUS_INTERNAL_API_TOKEN") (ne $key "REDIS_USERNAME") (ne $key "REDIS_PASSWORD") (ne $key "REDIS_TLS_ENABLED") (ne $key "REDIS_TLS_CA_FILE") (ne $key "REDIS_URL") }}
+            {{- if and (ne $key "AUTONOMOUS_USER_ID") (ne $key "DAEDALUS_INTERNAL_API_TOKEN") (ne $key "REDIS_USERNAME") (ne $key "REDIS_PASSWORD") (ne $key "REDIS_TLS_ENABLED") (ne $key "REDIS_TLS_CA_FILE") (ne $key "REDIS_URL") }}
             - name: {{ $key }}
               value: {{ $val | quote }}
             {{- end }}

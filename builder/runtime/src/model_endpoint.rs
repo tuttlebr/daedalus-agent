@@ -82,7 +82,26 @@ pub async fn autonomy_plan(
     let Some(preparation) = &state.0.preparation else {
         return error(503, "Automation planning requires Rust preparation");
     };
-    let tools = match preparation
+    // The authenticated frontend can narrow a preview to personal tasks. It
+    // cannot introduce a tool or change service or execution permissions.
+    let personal_tools = match body.get("personal_tools") {
+        None => None,
+        Some(Value::Array(names))
+            if (1..=100).contains(&names.len())
+                && names.iter().all(|name| {
+                    name.as_str().is_some_and(|s| {
+                        !s.is_empty()
+                            && s.len() <= 200
+                            && s.bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
+                    })
+                }) =>
+        {
+            Some(names)
+        }
+        _ => return error(400, "Invalid personal tools"),
+    };
+    let mut tools = match preparation
         .automation_catalogue(&state.0.http, &state.0.tools_url, &headers)
         .await
     {
@@ -113,6 +132,11 @@ pub async fn autonomy_plan(
         Use a generic automation for other supported tasks. Settings edits may change documented responsibility fields. \
         Do not approximate missing capabilities or hide unsupported triggers in instructions. Never change budgets, \
         service permissions, unrelated settings, rule IDs or rule lists. Titles under eight words; plain text, no markdown.";
+    let mut prompt = prompt.to_owned();
+    if let Some(names) = personal_tools {
+        tools.retain(|tool| names.iter().any(|name| name.as_str() == Some(&tool.name)));
+        prompt.push_str(" This account supports custom automations only. Return automation, clarify or unsupported. Never return lighting_rule or settings.");
+    }
     let request = json!({
         "model":"daedalus-model", "stream":true, "store":false,
         "response_format":{"type":"json_object"},

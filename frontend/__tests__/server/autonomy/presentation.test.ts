@@ -182,3 +182,18 @@ it('preserves the result time while an automation retries', () => {
   expect(view.actions.retry.status).toBe('running');
   expect(view.actions.retry.outcome?.status).toBe('deferred');
 });
+
+it('keeps a saved weekly result when 50 removed rules have newer outcomes', () => {
+  const state = emptyState();
+  for (let index = 0; index <= 50; index++) {
+    const id = String(index);
+    state.actions[id] = {
+      ...action(id, index),
+      kind: 'automation',
+      responsibility: 'automations',
+      payload: { ruleId: id },
+    };
+  }
+  const view = dashboardState(state, 100, new Set(['0']));
+  expect(Object.keys(view.actions)).toEqual(['0']);
+});

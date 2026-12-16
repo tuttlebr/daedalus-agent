@@ -7,7 +7,10 @@ import os
 import signal
 import threading
 import time
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Annotated, Any
+
+from pydantic import BaseModel, Field, TypeAdapter
 
 from .backend_client import (
     BackendClient,
@@ -17,6 +20,7 @@ from .backend_client import (
 )
 from .charter import (
     ActionOutcome,
+    AutomationTools,
     CharterConfig,
     CharterOutput,
     ObservationError,
@@ -28,6 +32,32 @@ from .store import RedisStore, WorkerLeaseLost, now_ms
 
 SHUTDOWN = threading.Event()
 CANCEL_POLL_SECONDS = 1.0
+
+
+class PersonalUser(BaseModel, extra="forbid", strict=True):
+    userId: str = Field(pattern=r"^[a-zA-Z0-9_.@-]{1,128}$")
+    allowedTools: AutomationTools
+
+
+def personal_users(owner: str) -> dict[str, frozenset[str]]:
+    """Only operator-selected accounts get a worker. Never discover users in Redis."""
+    roster = TypeAdapter(Annotated[list[PersonalUser], Field(max_length=8)])
+    try:
+        entries = roster.validate_json(os.getenv("AUTONOMOUS_PERSONAL_USERS", "[]"))
+        result = {}
+        for entry in entries:
+            tools = frozenset(entry.allowedTools)
+            if (
+                entry.userId == owner
+                or entry.userId in result
+                or len(tools) != len(entry.allowedTools)
+            ):
+                raise ValueError
+            result[entry.userId] = tools
+        return result
+    except ValueError:
+        # Validation errors can contain the full operator configuration.
+        raise ValueError("Invalid AUTONOMOUS_PERSONAL_USERS configuration") from None
 
 
 def log(message: str) -> None:
@@ -72,6 +102,10 @@ def report_failure_note(kind: str, error: InvalidReportError) -> str:
         "automation": "Check the next scheduled result.",
     }.get(kind, "Use Check now to get a fresh result.")
     return f"{detail} for the {label}. No changes were attempted. {step}"
+
+
+class DispatchCancelled(Exception):
+    """The worker stopped before sending any request."""
 
 
 def run_once(
@@ -119,12 +153,22 @@ def run_once(
     thread.start()
     failure = None
     try:
-        if SHUTDOWN.is_set() or not store.owns_lease(user_id):
-            raise RunAbortedError("Execution stopped before dispatch")
         messages = build_messages(
             config=config, task=task, state=claim["state"], timestamp=now_ms()
         )
-        response = (backend or make_backend(user_id, config)).call(
+        client = backend or make_backend(user_id, config)
+        # A user can pause, revoke or edit the rule while we prepare its prompt.
+        if (
+            abort.is_set()
+            or SHUTDOWN.is_set()
+            or not store.owns_lease(user_id)
+            or store.cancel_requested(user_id, run["id"])
+            or not task_enabled(
+                store.get_config(user_id), task["kind"], task["payload"], now_ms()
+            )
+        ):
+            raise DispatchCancelled
+        response = client.call(
             messages,
             execution_id=run["id"],
             abort=abort,
@@ -146,6 +190,14 @@ def run_once(
         if abort.is_set() or store.cancel_requested(user_id, run["id"]):
             raise RunAbortedError("Execution stopped before result commit")
         output = parse_structured_output(response)
+    except DispatchCancelled:
+        output = CharterOutput(
+            outcome=ActionOutcome(
+                status="failed",
+                mutationAttempted=False,
+                summary="This check stopped before it started. Review the schedule before running it again.",
+            )
+        )
     except InvalidReportError as exc:
         failure = {
             "reason": exc.reason,
@@ -216,20 +268,10 @@ def run_once(
     return output.model_dump()
 
 
-def main() -> int:
-    signal.signal(signal.SIGTERM, _handle_signal)
-    signal.signal(signal.SIGINT, _handle_signal)
-    user_id = os.getenv("AUTONOMOUS_USER_ID", "").strip()
-    if not user_id:
-        raise ValueError("AUTONOMOUS_USER_ID must identify the connected user")
-    poll = int(os.getenv("AUTONOMY_WORKER_POLL_INTERVAL", "10"))
-    lease_ttl = int(os.getenv("AUTONOMY_WORKER_LEASE_TTL", "60"))
-    if poll < 1 or lease_ttl < 6:
-        raise ValueError(
-            "Worker poll must be positive and lease must be at least six seconds"
-        )
-    store = RedisStore()
-    store.ping()
+def _serve(
+    store: RedisStore, user_id: str, poll: int, lease_ttl: int, once: bool = False
+) -> None:
+    """One serial queue and independent failure backoff per account."""
     errors = 0
     while not SHUTDOWN.is_set():
         acquired = False
@@ -249,8 +291,8 @@ def main() -> int:
                     # Notification failure must not roll back or replay a result.
                     with contextlib.suppress(Exception):
                         store.publish(user_id)
-                    if os.getenv("AUTONOMY_RUN_ONCE", "false").lower() == "true":
-                        return 0
+                    if once:
+                        return
                 errors = 0
         except WorkerLeaseLost:
             log("worker lease lost; successor will reconcile unfinished work")
@@ -263,6 +305,40 @@ def main() -> int:
                     store.release_lease(user_id)
         if errors or not had_work:
             SHUTDOWN.wait(min(60, poll * 2 ** min(errors, 6)))
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+    owner = os.getenv("AUTONOMOUS_USER_ID", "").strip()
+    if not owner:
+        raise ValueError("AUTONOMOUS_USER_ID must identify the connected user")
+    poll = int(os.getenv("AUTONOMY_WORKER_POLL_INTERVAL", "10"))
+    lease_ttl = int(os.getenv("AUTONOMY_WORKER_LEASE_TTL", "60"))
+    if poll < 1 or lease_ttl < 6:
+        raise ValueError(
+            "Worker poll must be positive and lease must be at least six seconds"
+        )
+    users = personal_users(owner)
+    once = os.getenv("AUTONOMY_RUN_ONCE", "false").lower() == "true"
+    if users and once:
+        raise ValueError("AUTONOMY_RUN_ONCE requires a single account")
+    store = RedisStore(personal_users=users)
+    store.ping()
+    if not users:
+        _serve(store, owner, poll, lease_ttl, once)
+        return 0
+    # An in-flight model call must not make another account miss its window.
+    with ThreadPoolExecutor(max_workers=len(users) + 1) as pool:
+        try:
+            loops = [
+                pool.submit(_serve, store, user_id, poll, lease_ttl)
+                for user_id in (owner, *users)
+            ]
+            for loop in as_completed(loops):
+                loop.result()
+        finally:
+            SHUTDOWN.set()
     return 0
 
 

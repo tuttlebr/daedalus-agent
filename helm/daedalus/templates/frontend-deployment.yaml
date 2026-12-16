@@ -56,6 +56,9 @@ spec:
             - containerPort: 3001
               name: ws
           env:
+            {{- include "daedalus.autonomousAccounts" . | nindent 12 }}
+            - name: AUTONOMY_WORKER_SUSPENDED
+              value: {{ or (not .Values.autonomousAgent.enabled) (.Values.autonomousAgent.suspend | default false) | quote }}
             - name: PORT
               value: {{ .Values.frontend.port | quote }}
             - name: HOME

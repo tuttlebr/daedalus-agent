@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -10,9 +11,23 @@ from collections.abc import Callable
 from typing import Any
 
 import redis
+from pydantic import TypeAdapter, ValidationError
 
-from .charter import CharterConfig, CharterOutput, task_enabled
+from .charter import AutomationTools, CharterConfig, CharterOutput, task_enabled
 from .scheduling import empty_state, finish, recover, schedule, select_due
+
+_ACTIVATION = TypeAdapter(AutomationTools)
+
+
+def _activated(raw: str | None, tools: frozenset[str]) -> bool:
+    """The user must agree to exactly the current operator-selected tools."""
+    if not raw:
+        return False
+    try:
+        granted = _ACTIVATION.validate_json(raw, strict=True)
+    except ValidationError:
+        return False
+    return len(granted) == len(tools) and set(granted) == tools
 
 
 def now_ms() -> int:
@@ -28,19 +43,46 @@ class WorkerLeaseLost(RuntimeError):
 
 
 class RedisStore:
-    def __init__(self, redis_url: str | None = None) -> None:
+    def __init__(
+        self,
+        redis_url: str | None = None,
+        *,
+        personal_users: dict[str, frozenset[str]] | None = None,
+    ) -> None:
         self.redis = redis.from_url(
             redis_url or os.getenv("REDIS_URL", "redis://redis:6379"),
             decode_responses=True,
         )
         self._lease_tokens: dict[str, str] = {}
+        self._personal_users = dict(personal_users or {})
 
     def ping(self) -> None:
         self.redis.ping()
 
     def get_config(self, user_id: str) -> CharterConfig:
-        raw = self.redis.get(key(user_id, "config"))
-        return CharterConfig.model_validate_json(raw) if raw else CharterConfig()
+        return self._read_config(self.redis, user_id)
+
+    def _read_config(self, client: redis.Redis, user_id: str) -> CharterConfig:
+        """Apply the same limits at selection, claim and heartbeat, never on disk."""
+        raw = client.get(key(user_id, "config"))
+        config = CharterConfig.model_validate_json(raw) if raw else CharterConfig()
+        tools = self._personal_users.get(user_id)
+        if tools is None:
+            return config
+        config.enabled = (
+            bool(raw)
+            and config.enabled
+            and _activated(client.get(key(user_id, "personal")), tools)
+        )
+        for area in type(config.responsibilities).model_fields:
+            if area != "automations":
+                getattr(config.responsibilities, area).enabled = False
+        # Keep each rule in place. The scheduler drops continuity notes and
+        # scheduling history when a rule disappears from the configuration.
+        for rule in config.responsibilities.automations.rules:
+            if not tools.issuperset(rule.allowedTools):
+                rule.enabled = False
+        return config
 
     def get_state(self, user_id: str) -> dict:
         raw = self.redis.get(key(user_id, "state"))
@@ -70,29 +112,25 @@ class RedisStore:
         token = self._lease_tokens.get(user_id)
         if not token:
             raise WorkerLeaseLost("No worker lease")
-        state_key, config_key, lease_key = (
-            key(user_id, name) for name in ("state", "config", "lease")
-        )
+        state_key, lease_key = key(user_id, "state"), key(user_id, "lease")
+        watched = [state_key, lease_key, key(user_id, "config")]
+        if user_id in self._personal_users:
+            watched.append(key(user_id, "personal"))
         for _ in range(8):
             with self.redis.pipeline() as pipe:
                 try:
-                    pipe.watch(state_key, config_key, lease_key)
+                    pipe.watch(*watched)
                     if pipe.get(lease_key) != token:
                         raise WorkerLeaseLost("Worker lease expired or transferred")
                     raw_state = pipe.get(state_key)
                     state = self._decode_state(raw_state)
-                    raw_config = pipe.get(config_key)
-                    config = (
-                        CharterConfig.model_validate_json(raw_config)
-                        if raw_config
-                        else CharterConfig()
-                    )
+                    config = self._read_config(pipe, user_id)
                     result = mutate(state, config)
                     encoded_state = json.dumps(state, separators=(",", ":"))
                     pipe.multi()
                     if encoded_state != raw_state:
                         pipe.set(state_key, encoded_state)
-                    # Even an idle poll must EXEC to check all three watches.
+                    # Even an idle poll must EXEC to check all watches.
                     pipe.execute()
                     return result
                 except redis.WatchError:
@@ -115,11 +153,17 @@ class RedisStore:
         timestamp = now_ms()
 
         def mutate(state: dict, config: CharterConfig):
-            recover(state, timestamp)
+            recovered = recover(state, timestamp)
             schedule(state, config, timestamp)
-            return select_due(state, config, timestamp)
+            return select_due(state, config, timestamp), recovered
 
-        return self.update(user_id, mutate)
+        task, recovered = self.update(user_id, mutate)
+        # A new hold can be the only result of a poll after a restart.
+        # Notify once after the transaction succeeds, including on CAS retries.
+        if recovered:
+            with contextlib.suppress(Exception):
+                self.publish(user_id)
+        return task
 
     def claim(self, user_id: str, task_id: str) -> dict | None:
         timestamp = now_ms()

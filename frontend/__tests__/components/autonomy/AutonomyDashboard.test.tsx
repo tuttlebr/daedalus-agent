@@ -697,3 +697,49 @@ it('binds confirmation to the displayed attempt and requires checking again afte
   expect(container.textContent).not.toContain('Clear hold');
   expect(container.textContent).not.toContain('DIAGNOSTIC');
 });
+
+it('lets a personal account review saved tasks before opting in, with no built-in checks', async () => {
+  const rule = automation('weather', 'Morning forecast');
+  config.responsibilities.automations.rules = [rule];
+  const worker = {
+    scope: 'personal',
+    allowedTools: rule.allowedTools,
+    active: false,
+    suspended: false,
+  };
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    response(
+      String(url).endsWith('/config')
+        ? config
+        : { ...dashboardState(state), worker },
+    ),
+  );
+  await render();
+  expect(container.textContent).toContain('Morning forecast');
+  expect(container.textContent).not.toContain('System health');
+  expect(container.textContent).not.toContain('Check now');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => button('Enable my automations').click());
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/autonomy/state',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        operation: 'personal',
+        enabled: true,
+        allowedTools: rule.allowedTools,
+        automations: config.responsibilities.automations,
+      }),
+    }),
+  );
+  worker.active = true;
+  await act(async () => button('Refresh').click());
+  await act(async () => button('Turn off scheduling').click());
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/autonomy/state',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ operation: 'personal', enabled: false }),
+    }),
+  );
+});

@@ -6,7 +6,12 @@ import { enforceRateLimit } from '@/server/rateLimit';
 import { requireAuthenticatedUser } from '@/server/session/_utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+vi.mock('@/server/session/redis', () => ({
+  getRedis: () => ({ get: async () => null }),
+}));
 vi.mock('@/server/autonomy/store', () => ({
+  autonomyKey: vi.fn(),
+  setResultAlert: vi.fn(),
   getState: vi.fn(),
   getConfig: vi.fn(),
   saveConfig: vi.fn(),
@@ -192,4 +197,73 @@ it('requires explicit confirmation and rejects a stale held attempt', async () =
     );
     expect(res.status).toHaveBeenCalledWith(accepted ? 200 : 409);
   }
+});
+
+it('never queues a built-in for a personal account or an unassigned user', async () => {
+  vi.stubEnv('AUTONOMOUS_USER_ID', 'owner');
+  try {
+    for (const users of [
+      [],
+      [{ userId: 'alice', allowedTools: ['weather'] }],
+    ]) {
+      vi.stubEnv('AUTONOMOUS_PERSONAL_USERS', JSON.stringify(users));
+      const { req, res } = request('POST', {
+        operation: 'run',
+        responsibility: 'cluster',
+      });
+      await stateHandler(req, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(store.requestResponsibility).not.toHaveBeenCalled();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('does not expose the roster or take another user’s identity for opt-in', async () => {
+  vi.stubEnv('AUTONOMOUS_USER_ID', 'owner');
+  vi.stubEnv(
+    'AUTONOMOUS_PERSONAL_USERS',
+    JSON.stringify([{ userId: 'victim', allowedTools: ['private_tool'] }]),
+  );
+  try {
+    const read = request('GET');
+    await stateHandler(read.req, read.res);
+    expect(read.res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worker: { scope: 'unassigned', suspended: false },
+      }),
+    );
+    expect(JSON.stringify(read.res.json.mock.calls)).not.toMatch(
+      /victim|private_tool|owner/,
+    );
+    const { req, res } = request('POST', {
+      operation: 'personal',
+      enabled: true,
+      userId: 'victim',
+    });
+    await stateHandler(req, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('scopes alert changes to the session and rejects an old result', async () => {
+  vi.mocked(store.setResultAlert).mockResolvedValueOnce(false);
+  const { req, res } = request('POST', {
+    operation: 'seen',
+    userId: 'other',
+    id: 'forecast',
+    revision: 'old',
+  });
+  await stateHandler(req, res);
+  expect(store.setResultAlert).toHaveBeenCalledWith(
+    'alice',
+    'forecast',
+    'seen',
+    'old',
+  );
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(store.verifyAutomation).not.toHaveBeenCalled();
 });

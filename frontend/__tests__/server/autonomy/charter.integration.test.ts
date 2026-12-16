@@ -25,6 +25,54 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         redis.getRedis().disconnect();
       }
     });
+    it('keeps activation and chat notices separate from config imports and other users', async () => {
+      const { setPersonalScheduling, workerStatus } = await import(
+        '@/server/autonomy/worker'
+      );
+      const user = 'guest-' + crypto.randomUUID(),
+        other = 'other-' + crypto.randomUUID();
+      users.push(user, other);
+      const policy = {
+        scope: 'personal' as const,
+        allowedTools: ['nws_weather_tool'],
+        suspended: false,
+      };
+      const config = await store.saveConfig(user, {
+        responsibilities: {
+          automations: {
+            rules: [
+              {
+                id: 'rain',
+                title: 'Forecast',
+                instructions: 'Forecast',
+                allowedTools: policy.allowedTools,
+              },
+            ],
+          },
+        },
+      });
+      expect(await workerStatus(user, policy)).toMatchObject({ active: false });
+      const optIn = {
+        enabled: true,
+        allowedTools: policy.allowedTools,
+        automations: config.responsibilities.automations,
+      };
+      expect(await setPersonalScheduling(user, policy, optIn)).toBe(true);
+      expect(await workerStatus(user, policy)).toMatchObject({ active: true });
+      expect(await workerStatus(other, policy)).toMatchObject({
+        active: false,
+      });
+      expect(await store.setResultAlert(user, 'rain', 'watch')).toBe(true);
+      expect((await store.getState(user)).chatAlerts).toEqual([
+        { ruleId: 'rain' },
+      ]);
+      expect((await store.getState(other)).chatAlerts).toBeUndefined();
+      expect(await store.getConfig(user)).toEqual(config);
+      expect(
+        await setPersonalScheduling(user, policy, { enabled: false }),
+      ).toBe(true);
+      expect(await workerStatus(user, policy)).toMatchObject({ active: false });
+    });
     it('only one simultaneous acknowledgement clears the hold', async () => {
       const user = 'charter-' + crypto.randomUUID();
       users.push(user);

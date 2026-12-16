@@ -102,6 +102,40 @@ function VerifyResult({ busy, verify }: { busy: boolean; verify: () => void }) {
   );
 }
 
+function ResultAlerts({
+  alert,
+  busy,
+  update,
+}: {
+  alert?: NonNullable<AutonomyView['alerts']>[number];
+  busy: boolean;
+  update: (operation: 'watch' | 'unwatch' | 'seen', revision?: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <label className="flex min-h-touch-min items-center gap-2">
+        <input
+          type="checkbox"
+          checked={!!alert}
+          disabled={busy}
+          onChange={() => update(alert ? 'unwatch' : 'watch')}
+        />
+        Notify me in Chat when the result changes
+      </label>
+      {alert?.changed && (
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={busy}
+          onClick={() => update('seen', alert.revision)}
+        >
+          Mark result as seen
+        </button>
+      )}
+    </div>
+  );
+}
+
 function AutomationResult({
   actions,
   discuss,
@@ -170,7 +204,7 @@ export function AutonomyDashboard() {
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [ideaPage, setIdeaPage] = useState(0);
   const active = useUISettingsStore((s) => s.activeView === 'autonomy');
-  const selectedArea = useUISettingsStore((s) => s.autonomyArea);
+  const preferredArea = useUISettingsStore((s) => s.autonomyArea);
   const setSelectedArea = useUISettingsStore((s) => s.setAutonomyArea);
   const generation = useRef(0);
   const working = useRef(false);
@@ -334,8 +368,13 @@ export function AutonomyDashboard() {
     ideaPage,
     Math.max(0, Math.ceil(proposals.length / 3) - 1),
   );
+  const worker = state?.worker;
+  const personal = worker?.scope === 'personal' ? worker : undefined;
+  const areas: Responsibility[] = personal ? ['automations'] : names;
+  const selectedArea = personal ? 'automations' : preferredArea;
+  const unavailable = worker?.suspended || worker?.scope === 'unassigned';
   const enabledCount = config
-    ? names.filter((name) => config.responsibilities[name].enabled).length
+    ? areas.filter((name) => config.responsibilities[name].enabled).length
     : 0;
 
   return (
@@ -370,7 +409,7 @@ export function AutonomyDashboard() {
                     { enabled: !config.enabled },
                     config.enabled
                       ? 'Autonomy paused. Active work is being stopped.'
-                      : 'Autonomy resumed. Scheduled work can run.',
+                      : 'Autonomy resumed.',
                   )
                 }
               >
@@ -416,6 +455,12 @@ export function AutonomyDashboard() {
               <span>
                 {!state
                   ? 'Activity unavailable'
+                  : worker?.suspended
+                  ? 'Worker paused'
+                  : worker?.scope === 'unassigned'
+                  ? 'No worker assigned'
+                  : personal && !personal.active
+                  ? 'Scheduling off'
                   : !config.enabled || !enabledCount
                   ? 'Autonomy paused'
                   : running.length
@@ -431,6 +476,75 @@ export function AutonomyDashboard() {
                 </span>
               )}
             </div>
+            {unavailable && (
+              <p className="text-sm text-dark-text-secondary">
+                {worker?.suspended
+                  ? 'Scheduled work is off for this installation. You can still edit saved tasks.'
+                  : 'Your tasks are saved here. Ask the operator to assign a worker to this account before they can run.'}
+              </p>
+            )}
+            {worker?.previousOptIn && (
+              <div className="space-y-2 text-sm">
+                <p>
+                  Your previous scheduling permission is inactive. Remove it to
+                  prevent tasks from restarting if the same tools are restored.
+                </p>
+                <button
+                  className={buttonClass}
+                  disabled={busy}
+                  onClick={() =>
+                    void operate(
+                      'personal',
+                      { operation: 'personal', enabled: false },
+                      'Previous permission removed.',
+                    )
+                  }
+                >
+                  Remove previous permission
+                </button>
+              </div>
+            )}
+            {personal && (
+              <section
+                aria-label="Personal scheduling"
+                className="space-y-2 rounded-2xl border border-separator bg-panel p-4 text-sm"
+              >
+                <h2 className="font-semibold">Personal scheduling</h2>
+                <p>
+                  {personal.active
+                    ? 'Your enabled custom tasks can run while chat is closed. Turning off scheduling keeps your saved tasks.'
+                    : 'Review your saved tasks below. Turning on scheduling lets enabled custom tasks run while chat is closed. Existing pauses still apply.'}
+                </p>
+                <p className="text-dark-text-secondary">
+                  Available tools for your tasks ·{' '}
+                  {personal.allowedTools.join(', ')}
+                </p>
+                <button
+                  className={buttonClass}
+                  disabled={busy || (!personal.active && personal.suspended)}
+                  onClick={() =>
+                    void operate(
+                      'personal',
+                      personal.active
+                        ? { operation: 'personal', enabled: false }
+                        : {
+                            operation: 'personal',
+                            enabled: true,
+                            allowedTools: personal.allowedTools,
+                            automations: config.responsibilities.automations,
+                          },
+                      personal.active
+                        ? 'Personal scheduling turned off.'
+                        : 'Personal scheduling enabled. Existing pauses still apply.',
+                    )
+                  }
+                >
+                  {personal.active
+                    ? 'Turn off scheduling'
+                    : 'Enable my automations'}
+                </button>
+              </section>
+            )}
             <details className="rounded-2xl border border-separator bg-panel p-4">
               <summary className="min-h-touch-min cursor-pointer py-2 font-medium">
                 Add automation
@@ -466,7 +580,7 @@ export function AutonomyDashboard() {
                   aria-label="Areas"
                   className="flex flex-wrap gap-2 border-t border-separator px-4 pt-4"
                 >
-                  {names.map((name) => (
+                  {areas.map((name) => (
                     <button
                       key={name}
                       className={`${buttonClass} ${
@@ -487,7 +601,7 @@ export function AutonomyDashboard() {
                     </button>
                   ))}
                 </div>
-                {names
+                {areas
                   .filter((name) => name === selectedArea)
                   .map((name) => {
                     const active = actions.filter(
@@ -563,6 +677,18 @@ export function AutonomyDashboard() {
                                       item.verificationRunId,
                                   )
                                     ? 'On hold until verified'
+                                    : 'allowedTools' in rule &&
+                                      personal &&
+                                      rule.allowedTools.some(
+                                        (tool) =>
+                                          !personal.allowedTools.includes(tool),
+                                      )
+                                    ? 'Tool unavailable'
+                                    : enabled &&
+                                      rule.enabled &&
+                                      (unavailable ||
+                                        (personal && !personal.active))
+                                    ? 'Scheduling off'
                                     : enabled && rule.enabled
                                     ? 'Enabled'
                                     : 'Paused'}
@@ -587,6 +713,11 @@ export function AutonomyDashboard() {
                                           rule.intervalSeconds / 60
                                         } minutes`}
                                   </p>
+                                  {personal && (
+                                    <p className="text-dark-text-secondary">
+                                      Uses {rule.allowedTools.join(', ')}
+                                    </p>
+                                  )}
                                   <AutomationResult
                                     busy={busy}
                                     verify={(id, runId) =>
@@ -608,6 +739,23 @@ export function AutonomyDashboard() {
                                         item.kind === 'automation' &&
                                         item.payload.ruleId === rule.id,
                                     )}
+                                  />
+                                  <ResultAlerts
+                                    busy={busy}
+                                    alert={state?.alerts?.find(
+                                      (alert) => alert.ruleId === rule.id,
+                                    )}
+                                    update={(operation, revision) =>
+                                      void operate(
+                                        'alert:' + rule.id,
+                                        { operation, id: rule.id, revision },
+                                        operation === 'watch'
+                                          ? 'Chat will flag changes to this result.'
+                                          : operation === 'unwatch'
+                                          ? 'Result notifications off.'
+                                          : 'Result marked as seen.',
+                                      )
+                                    }
                                   />
                                 </>
                               )}
@@ -726,7 +874,12 @@ export function AutonomyDashboard() {
                           {name !== 'automations' && (
                             <button
                               className={buttonClass}
-                              disabled={busy || !enabled || !!active.length}
+                              disabled={
+                                busy ||
+                                unavailable ||
+                                !enabled ||
+                                !!active.length
+                              }
                               aria-label={`${
                                 name === 'evolution' ? 'Review' : 'Check'
                               } ${labels[name]} now`}
@@ -795,85 +948,87 @@ export function AutonomyDashboard() {
                     );
                   })}
               </section>
-              <details
-                aria-labelledby="learning-heading"
-                className="min-w-0 space-y-4 rounded-2xl border border-separator bg-panel p-4"
-              >
-                <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                  <h2 id="learning-heading" className="inline font-semibold">
-                    Ideas
-                  </h2>
-                </summary>
-                {!proposals.length && (
-                  <p className="rounded-xl bg-control p-4 text-sm text-dark-text-secondary">
-                    No new ideas.
-                  </p>
-                )}
-                {proposals.slice(page * 3, page * 3 + 3).map((proposal) => (
-                  <article
-                    key={proposal.id}
-                    className="space-y-3 rounded-xl border border-separator p-4"
-                  >
-                    <h3 className="font-medium">
-                      {shortText(proposal.title, 10, 80)}
-                    </h3>
-                    <p className="text-sm leading-relaxed">
-                      {shortText(proposal.benefit, 35, 240)}
+              {!personal && (
+                <details
+                  aria-labelledby="learning-heading"
+                  className="min-w-0 space-y-4 rounded-2xl border border-separator bg-panel p-4"
+                >
+                  <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                    <h2 id="learning-heading" className="inline font-semibold">
+                      Ideas
+                    </h2>
+                  </summary>
+                  {!proposals.length && (
+                    <p className="rounded-xl bg-control p-4 text-sm text-dark-text-secondary">
+                      No new ideas.
                     </p>
-                    <div className="flex flex-wrap gap-2">
-                      {(['accept', 'dismiss'] as const).map((operation) => {
-                        const key = `${operation}:${proposal.id}`;
-                        return (
-                          <button
-                            key={operation}
-                            className={buttonClass}
-                            disabled={busy}
-                            aria-busy={pending === key}
-                            onClick={() =>
-                              void operate(
-                                key,
-                                { operation, id: proposal.id },
-                                operation === 'accept'
-                                  ? 'Saved as useful. No automation enabled.'
-                                  : 'Idea dismissed.',
-                              )
-                            }
-                          >
-                            {pending === key && <Spinner />}
-                            {pending === key
-                              ? 'Saving…'
-                              : operation === 'accept'
-                              ? 'Mark useful'
-                              : 'Dismiss idea'}
-                          </button>
-                        );
-                      })}
+                  )}
+                  {proposals.slice(page * 3, page * 3 + 3).map((proposal) => (
+                    <article
+                      key={proposal.id}
+                      className="space-y-3 rounded-xl border border-separator p-4"
+                    >
+                      <h3 className="font-medium">
+                        {shortText(proposal.title, 10, 80)}
+                      </h3>
+                      <p className="text-sm leading-relaxed">
+                        {shortText(proposal.benefit, 35, 240)}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {(['accept', 'dismiss'] as const).map((operation) => {
+                          const key = `${operation}:${proposal.id}`;
+                          return (
+                            <button
+                              key={operation}
+                              className={buttonClass}
+                              disabled={busy}
+                              aria-busy={pending === key}
+                              onClick={() =>
+                                void operate(
+                                  key,
+                                  { operation, id: proposal.id },
+                                  operation === 'accept'
+                                    ? 'Saved as useful. No automation enabled.'
+                                    : 'Idea dismissed.',
+                                )
+                              }
+                            >
+                              {pending === key && <Spinner />}
+                              {pending === key
+                                ? 'Saving…'
+                                : operation === 'accept'
+                                ? 'Mark useful'
+                                : 'Dismiss idea'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  ))}
+                  {proposals.length > 3 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        className={buttonClass}
+                        disabled={page === 0}
+                        onClick={() => setIdeaPage(page - 1)}
+                      >
+                        Previous ideas
+                      </button>
+                      <span className="text-xs">
+                        {page + 1} / {Math.ceil(proposals.length / 3)}
+                      </span>
+                      <button
+                        className={buttonClass}
+                        disabled={(page + 1) * 3 >= proposals.length}
+                        onClick={() => setIdeaPage(page + 1)}
+                      >
+                        More ideas
+                        <IconArrowRight size={16} aria-hidden="true" />
+                      </button>
                     </div>
-                  </article>
-                ))}
-                {proposals.length > 3 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      className={buttonClass}
-                      disabled={page === 0}
-                      onClick={() => setIdeaPage(page - 1)}
-                    >
-                      Previous ideas
-                    </button>
-                    <span className="text-xs">
-                      {page + 1} / {Math.ceil(proposals.length / 3)}
-                    </span>
-                    <button
-                      className={buttonClass}
-                      disabled={(page + 1) * 3 >= proposals.length}
-                      onClick={() => setIdeaPage(page + 1)}
-                    >
-                      More ideas
-                      <IconArrowRight size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-              </details>
+                  )}
+                </details>
+              )}
             </div>
             <AutonomyJson
               config={config}

@@ -143,6 +143,7 @@ export interface DailySummary {
   }[];
 }
 export interface AutonomyState {
+  chatAlerts?: { ruleId: string; seen?: string }[];
   version: 2;
   actions: Record<string, AutonomyAction>;
   schedules: Record<string, number | string>;
@@ -154,7 +155,18 @@ export interface AutonomyState {
   reported: Record<string, { signature: string; updatedAt: number }>;
 }
 
+export type WorkerPolicy = { suspended: boolean } & (
+  | { scope: 'primary' | 'unassigned' }
+  | { scope: 'personal'; allowedTools: string[] }
+);
+export type WorkerStatus = { previousOptIn?: boolean } & (
+  | Exclude<WorkerPolicy, { scope: 'personal' }>
+  | (Extract<WorkerPolicy, { scope: 'personal' }> & { active: boolean })
+);
+
 export interface AutonomyView {
+  worker?: WorkerStatus;
+  alerts?: { ruleId: string; changed: boolean; revision?: string }[];
   version: 2;
   actions: Record<
     string,

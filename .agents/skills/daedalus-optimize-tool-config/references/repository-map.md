@@ -160,6 +160,15 @@ overlapping interactive stream. See [Autonomy](../../../../docs/autonomy.md#vali
 Evolution still samples six actions per responsibility and respects task scope;
 feedback is preference data, never permission for self-deployment or new actions.
 
+For [personal scheduling](../../../../docs/autonomy.md#personal-scheduling),
+compare the operator list in Helm with the [session policy](../../../../frontend/server/autonomy/worker.ts)
+used by `frontend/pages/api/autonomy/state.ts`. Verify the restricted `personal_tools`
+catalog at `/internal/autonomy/plan`, then check the actual dispatch in
+`builder/autonomous_agent/src/autonomous_agent/store.py`. Include an imported
+rule outside the list and a revocation. The [Chat notice](../../../../frontend/pages/api/autonomy/attention.ts)
+uses `frontend/server/autonomy/presentation.ts`. Check the closed-browser
+result, the account that sees it and the state after acknowledgement.
+
 Natural-language automation authoring uses
 `frontend/components/autonomy/AutomationComposer.tsx`,
 `frontend/pages/api/autonomy/plan.ts` and

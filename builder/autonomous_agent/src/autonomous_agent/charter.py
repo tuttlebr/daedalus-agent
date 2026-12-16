@@ -124,18 +124,24 @@ class LightingConfig(GameLightingConfig):
         return rules
 
 
-class AutomationRule(ResponsibilityConfig):
-    id: Identifier
-    title: Annotated[str, StringConstraints(min_length=1, max_length=80)]
-    instructions: Text
-    allowedTools: list[
+AutomationTools = Annotated[
+    list[
         Annotated[
             str,
             StringConstraints(
                 min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9_.:-]+$"
             ),
         ]
-    ] = Field(min_length=1, max_length=100)
+    ],
+    Field(min_length=1, max_length=100),
+]
+
+
+class AutomationRule(ResponsibilityConfig):
+    id: Identifier
+    title: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    instructions: Text
+    allowedTools: AutomationTools
     # Empty means interval-based checks. Otherwise run at these local times.
     dailyTimes: list[
         Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]

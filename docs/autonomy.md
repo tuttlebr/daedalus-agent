@@ -203,6 +203,91 @@ questions use the saved snapshot. The stream worker sends `tool_choice: "none"`
 on every turn. **Open Autonomy** returns to the controls for that area without
 starting a check. For older notes without an area, it opens the last area viewed.
 
+## Personal scheduling
+
+The primary account keeps its existing schedule and built-in responsibilities.
+An operator can also assign the worker to other accounts for custom tasks.
+A saved task alone cannot start a personal schedule.
+
+1. In **Autonomy**, check the available tools under **Personal scheduling**.
+   If no worker is assigned, you can still save a draft or a task.
+2. Open **Add automation**. For example, ask “Every weekday at 7 AM Eastern,
+   check the forecast for Ann Arbor. Mention whether I need a raincoat.”
+   Review the schedule, instructions and tools, then choose **Save automation**.
+3. Review all the saved tasks. **Enable my automations** lets the worker run
+   enabled custom tasks while the browser is closed. This covers future tasks
+   saved within the same tool list. Pauses still apply. If another tab edits
+   the list during confirmation, refresh and review it again.
+4. Select **Notify me in Chat when the result changes** on any task you want
+   to follow. **Turn off scheduling** stops future checks and keeps your tasks.
+   Cancellation of in-flight work is best effort. Check the connected service
+   if an action might already have happened.
+
+### Chat notices
+
+Chat shows counts for custom tasks that need verification and for changed
+results you follow. Choose **Review in Autonomy** to read the latest note.
+You can discuss a retained run in Chat. **Mark result as seen** acknowledges
+only the version you read. If a task needs verification, confirm the actual
+outcome using its verification controls. Turning off notices cannot release a
+hold.
+
+Following a task starts with its current result marked seen. If the task has
+never run, its first result counts as a change. The comparison uses the status
+and the public note. A new timestamp alone stays quiet, but different wording
+can trigger a notice. Multiple changes between visits collapse to the current
+result. The worker preserves the latest short note for each saved rule beyond
+the detailed history limit, subject to the one-year cutoff. Once the full run
+expires, the note remains readable but cannot start a new discussion.
+
+Chat reads `GET /api/autonomy/attention` when opened, on return to the tab,
+on socket connection and after `autonomy_status` events. It receives counts
+only. A disconnected browser catches up on return. This sends no external
+messages and makes no extra model calls. Per-rule preferences and the digest
+of the last seen result live in the account's `chatAlerts` state.
+
+### Assigning the worker
+
+Keep `autonomousAgent.userId` set to the existing primary login. Add the
+following list under the existing `autonomousAgent` section of the site values.
+Use exact, case-sensitive login names and tool names from this installation.
+
+```yaml
+personalUsers:
+  - userId: 'alex'
+    allowedTools: ['nws_weather_tool']
+```
+
+The default list is empty. The chart accepts up to eight distinct extra
+accounts, each with 1–100 unique tools. Start with a single read-only check.
+Each account gets its own lease, polling loop and failure backoff. They share
+backend and inference capacity. The assignment displayed in Autonomy reflects
+deployment settings. Verify operation with a completed check. Avoid promoting
+a personal login to primary as a workaround. The primary runs the full charter
+and does not require personal activation.
+
+The frontend derives the account from the session. It sends the personal tool
+list to the private planner, which filters the discovered catalog. The frontend
+checks the plan again on save. The worker masks built-ins and rules outside
+that list even for imported JSON. The runtime still enforces its own tool
+policy, service permissions and required approvals. Its internal scheduling
+helpers remain available.
+
+The chart gives the frontend and worker the same `AUTONOMOUS_USER_ID` and
+`AUTONOMOUS_PERSONAL_USERS` (JSON). Standalone operators should set both on
+both processes. The frontend also reads `AUTONOMY_WORKER_SUSPENDED`. Without
+account settings a legacy standalone frontend cannot display assignments.
+`AUTONOMY_RUN_ONCE` supports the single-account setup only.
+
+The signed-in account enables personal scheduling separately from config
+imports. The frontend checks the reviewed custom settings and stores the exact
+tool set in `autonomy:<user>:charter:personal`. A missing permission or a
+different set blocks scheduling. Removing a login from the deployment leaves
+its data intact. Restoring the same login and tools can reactivate its prior
+permission. Use **Turn off scheduling** before removal, or **Remove previous
+permission** afterward, to require a fresh confirmation. Allow old workers to
+exit before relying on a changed policy.
+
 ## Configuration and identity
 
 Set `autonomousAgent.userId` in the Helm chart to the actual account that owns the
@@ -352,6 +437,13 @@ code does not delete user history. No compatibility switch activates the retired
 worker.
 
 ## Rollout compatibility
+
+For personal scheduling, roll out matching runtime, worker and frontend
+versions with `personalUsers: []` first. Verify the primary account, then add
+a personal login. For rollback, turn off personal schedules, let active work
+finish and restore the prior roster and release. Keep the Redis state for
+reconciliation. Never move a personal account into the primary slot to retry
+a failed run.
 
 Deploy the updated backend/runtime and autonomous worker before the frontend.
 The new worker reads existing version-2 configurations with an empty custom-rule

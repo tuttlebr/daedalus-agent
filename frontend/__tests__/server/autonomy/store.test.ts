@@ -296,3 +296,81 @@ it.each(['uncertain', 'failed'] as const)(
     expect(mock.publish).toHaveBeenCalledTimes(1);
   },
 );
+
+it('follows a saved result until seen and ignores repeated checks, private evidence and removed rules', async () => {
+  const { setResultAlert } = await import('@/server/autonomy/store');
+  const { dashboardState } = await import('@/server/autonomy/presentation');
+  const user = 'alex';
+  const key = autonomyKey(user, 'state');
+  const config = await saveConfig(user, {
+    responsibilities: {
+      automations: {
+        rules: [
+          {
+            id: 'rain',
+            title: 'Forecast',
+            instructions: 'Check weather',
+            allowedTools: ['weather'],
+          },
+        ],
+      },
+    },
+  });
+  const ids = new Set(
+    config.responsibilities.automations.rules.map((r) => r.id),
+  );
+  const view = async () =>
+    dashboardState(await getState(user), Date.now(), ids);
+  expect(await setResultAlert(user, 'rain', 'watch')).toBe(true);
+  expect(await setResultAlert('sam', 'rain', 'watch')).toBe(false);
+  expect((await view()).alerts).toEqual([{ ruleId: 'rain', changed: false }]);
+  const state = await getState(user);
+  const check = (state.actions.check = {
+    id: 'check',
+    kind: 'automation' as const,
+    responsibility: 'automations' as const,
+    status: 'completed',
+    dueAt: 1,
+    attempts: 1,
+    createdAt: 1,
+    updatedAt: 2,
+    payload: { ruleId: 'rain' },
+    outcome: {
+      status: 'completed' as const,
+      summary: 'Dry today.',
+      evidence: [{ description: 'private' }],
+    },
+  });
+  mock.data.set(key, JSON.stringify(state));
+  const notice = (await view()).alerts![0];
+  expect(notice.changed).toBe(true);
+  check.outcome.summary = 'Rain after lunch.';
+  check.updatedAt = 3;
+  mock.data.set(key, JSON.stringify(state));
+  expect(await setResultAlert(user, 'rain', 'seen', notice.revision)).toBe(
+    false,
+  );
+  expect(
+    await setResultAlert(
+      user,
+      'rain',
+      'seen',
+      (
+        await view()
+      ).alerts![0].revision,
+    ),
+  ).toBe(true);
+  const next = await getState(user);
+  next.actions.check.updatedAt = 4;
+  next.actions.check.outcome!.evidence = [
+    { description: 'A different private receipt.' },
+  ];
+  mock.data.set(key, JSON.stringify(next));
+  expect((await view()).alerts![0].changed).toBe(false);
+  next.actions.check.outcome!.status = 'failed';
+  mock.data.set(key, JSON.stringify(next));
+  expect((await view()).alerts![0].changed).toBe(true);
+  expect(dashboardState(next, 10, new Set()).alerts).toBeUndefined();
+  expect(await setResultAlert(user, 'rain', 'unwatch')).toBe(true);
+  expect((await view()).alerts).toBeUndefined();
+});

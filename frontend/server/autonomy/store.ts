@@ -9,7 +9,7 @@ import type {
 
 import { applyConfigPatch, defaultConfig } from './config';
 import { applyAutomationPlan } from './planning';
-import { needsVerification } from './presentation';
+import { dashboardState, needsVerification } from './presentation';
 
 import { updateJsonAtomically } from '@/server/atomicJson';
 import { getRedis } from '@/server/session/redis';
@@ -178,6 +178,47 @@ export async function requestResponsibility(
   await notify(userId);
   return selectedId;
 }
+// These preferences affect only the in-app notice. Never edit a task, its
+// acknowledgement of remote effects, or a user's permission to run work.
+export async function setResultAlert(
+  userId: string,
+  ruleId: string,
+  operation: 'watch' | 'unwatch' | 'seen',
+  revision?: string,
+) {
+  const updated = await updateJsonAtomically<AutonomyState>(
+    autonomyKey(userId, 'state'),
+    async (current) => {
+      const state = current ?? emptyState();
+      const config = await getConfig(userId);
+      const rules = new Set(
+        config.responsibilities.automations.rules.map((rule) => rule.id),
+      );
+      if (!rules.has(ruleId)) return null;
+      const prior = state.chatAlerts?.find((alert) => alert.ruleId === ruleId);
+      if (operation === 'watch' && prior) return state;
+      if (operation === 'seen' && !prior) return null;
+      state.chatAlerts = (state.chatAlerts ?? []).filter(
+        (alert) => rules.has(alert.ruleId) && alert.ruleId !== ruleId,
+      );
+      if (operation !== 'unwatch') {
+        const entry = { ruleId, seen: undefined as string | undefined };
+        state.chatAlerts.push(entry);
+        const result = dashboardState(state, Date.now(), rules).alerts!.find(
+          (alert) => alert.ruleId === ruleId,
+        )!;
+        if (operation === 'seen' && (!revision || result.revision !== revision))
+          return null;
+        entry.seen = result.revision;
+      }
+      return state;
+    },
+  );
+  if (!updated) return false;
+  await notify(userId);
+  return true;
+}
+
 /** Acknowledge one specific attempt. Never dispatch or enable work here. */
 export async function verifyAutomation(
   userId: string,

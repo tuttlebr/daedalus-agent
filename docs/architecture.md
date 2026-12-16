@@ -85,10 +85,12 @@ profile imports. The runtime waits for retention before removing those
 imports. The authenticated session determines the account. After an
 unconfirmed response, check Memory before submitting the file again.
 
-The autonomous worker serves one configured account (`autonomousAgent.userId` in
-the chart). It schedules independent calendar, game lighting, cluster maintenance,
-and continual-improvement responsibilities in `autonomy:<user>:charter:*` Redis
-state. It never consumes the retired research queue, feed or workspace notes.
+The autonomous worker schedules calendar, game lighting, cluster maintenance,
+continual improvement and custom checks for the primary account
+(`autonomousAgent.userId`). Additional accounts in `autonomousAgent.personalUsers`
+can opt into custom checks with operator-selected tools. Each account has its
+own serial loop, lease and `autonomy:<user>:charter:*` Redis state. The worker
+never consumes the retired research queue, feed or workspace notes.
 A fenced transaction reserves each action before backend dispatch; unknown remote
 outcomes are recorded for reconciliation. Game activations are not replayed.
 The dashboard shows current work and a short result per area or custom task.

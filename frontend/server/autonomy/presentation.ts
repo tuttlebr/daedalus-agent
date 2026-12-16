@@ -7,6 +7,8 @@ import type {
   AutonomyView,
 } from '@/types/autonomy';
 
+import { createHash } from 'node:crypto';
+
 const areas = [
   'calendar',
   'lighting',
@@ -30,6 +32,7 @@ export function needsVerification(item: AutonomyAction): boolean {
 export function dashboardState(
   state: AutonomyState,
   now = Date.now(),
+  savedRules?: ReadonlySet<string>,
 ): AutonomyView {
   const actions: AutonomyView['actions'] = {};
   // Retrying or cancelling an action changes updatedAt. Keep its last result
@@ -45,8 +48,14 @@ export function dashboardState(
   }
   const lastRunAt = (item: AutonomyAction) =>
     latestRuns.get(item.id)?.completedAt ?? item.updatedAt;
-  const visible = Object.values(state.actions).filter((item) =>
-    areas.includes(item.responsibility as (typeof areas)[number]),
+  const visible = Object.values(state.actions).filter(
+    (item) =>
+      areas.includes(item.responsibility as (typeof areas)[number]) &&
+      (item.kind !== 'automation' ||
+        !savedRules ||
+        savedRules.has(String(item.payload.ruleId)) ||
+        item.status === 'running' ||
+        item.status === 'pending'),
   );
   const running = visible.filter((item) => item.status === 'running');
   const queued = visible.filter(
@@ -95,30 +104,30 @@ export function dashboardState(
         : null,
     };
   };
-  const ruleIds = [
-    ...new Set(
-      visible
-        .filter((item) => item.kind === 'automation' && item.outcome)
-        .sort((a, b) => lastRunAt(b) - lastRunAt(a))
-        .map((item) => item.payload.ruleId),
-    ),
-  ].slice(0, 50);
-  for (const id of ruleIds) {
-    const latest = visible
-      .filter(
-        (item) =>
-          item.kind === 'automation' &&
-          item.payload.ruleId === id &&
-          item.outcome,
-      )
-      .sort((a, b) => lastRunAt(b) - lastRunAt(a))[0];
-    if (latest) add(latest);
+  // Keep the most recent result for each saved task. Removed rules can
+  // otherwise displace a weekly check from the bounded dashboard.
+  const latestRules = new Map<string, AutonomyAction>();
+  for (const item of visible) {
+    const id = String(item.payload.ruleId);
+    if (
+      item.kind !== 'automation' ||
+      !item.outcome ||
+      (savedRules && !savedRules.has(id))
+    )
+      continue;
+    const current = latestRules.get(id);
+    if (!current || lastRunAt(item) > lastRunAt(current))
+      latestRules.set(id, item);
   }
+  Array.from(latestRules.values())
+    .sort((a, b) => lastRunAt(b) - lastRunAt(a))
+    .slice(0, 50)
+    .forEach(add);
   for (const area of areas) {
     const latest = visible
       .filter((item) => item.responsibility === area && item.outcome)
       .sort((a, b) => lastRunAt(b) - lastRunAt(a))[0];
-    if (latest) add(latest);
+    if (latest && area !== 'automations') add(latest);
     // Keep every running action stoppable, plus a bounded sample of queued work.
     running.filter((item) => item.responsibility === area).forEach(add);
     queued
@@ -127,6 +136,19 @@ export function dashboardState(
       .slice(0, 3)
       .forEach(add);
   }
+  // Compare only the result the person can read. A later timestamp, new
+  // receipt or regenerated run ID should never be a reason to interrupt them.
+  const alerts = (state.chatAlerts ?? [])
+    .filter((alert) => !savedRules || savedRules.has(alert.ruleId))
+    .map(({ ruleId, seen }) => {
+      const item = latestRules.get(ruleId);
+      const result = item && actions[item.id]?.outcome;
+      if (!result) return { ruleId, changed: false };
+      const revision = createHash('sha256')
+        .update(JSON.stringify([result.status, result.summary]))
+        .digest('hex');
+      return { ruleId, changed: seen !== revision, revision };
+    });
   const proposals: AutonomyView['proposals'] = {};
   const seen = new Set<string>();
   for (const idea of Object.values(state.proposals)
@@ -148,6 +170,7 @@ export function dashboardState(
   }
   return {
     version: 2,
+    ...(alerts.length ? { alerts } : {}),
     actions,
     proposals,
     runningCount: running.length,
