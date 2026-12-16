@@ -205,12 +205,22 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
         raise ValueError
     sandbox = _browser_sandbox(config, builder)
     response = await _signed_action(config, sandbox, workspace, body)
+    if prepare and response.status_code == 422:
+        failure = response.json()
+        reason = failure.get("reason") if isinstance(failure, dict) else None
+        if reason in ("no-tab", "busy", "insecure", "no-form", "unsupported"):
+            return {"reason": reason, "origin": failure.get("origin")}
     response.raise_for_status()
     result = response.json()
     if not isinstance(result, dict):
         raise ValueError
     if prepare:
-        return {"origin": result["origin"], "publicKey": result["publicKey"]}
+        challenge = {"origin": result["origin"], "publicKey": result["publicKey"]}
+        if "mode" in result:
+            if result["mode"] != "site":
+                raise ValueError
+            challenge["mode"] = "site"
+        return challenge
     if result.get("submitted") is not True:
         raise ValueError
     return {"submitted": True}

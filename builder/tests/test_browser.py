@@ -264,3 +264,24 @@ def test_website_sign_in_shares_tab_scope_but_excludes_model_and_retries(monkeyp
         assert len({call["nonce"] for call in calls}) == 4
 
     asyncio.run(run())
+
+
+def test_prepare_keeps_site_consent_and_filters_reasons(monkeypatch):
+    async def run():
+        _, post, registry = fixture(monkeypatch)
+        prepare = {"operation": "prepareSignIn"}
+        origin = "https://example.org"
+        challenge = {"origin": origin, "publicKey": "sample", "mode": "site"}
+        reason = {"origin": origin, "reason": "no-form"}
+        post.side_effect = [
+            Mock(status_code=422, json=lambda: {**reason, "error": "private"}),
+            Mock(status_code=200, json=lambda: {**challenge, "text": "private"}),
+            Mock(status_code=200, json=lambda: {**challenge, "mode": "unknown"}),
+        ]
+        with headers():
+            assert await browser.browser_sign_in(registry, prepare) == reason
+            assert await browser.browser_sign_in(registry, prepare) == challenge
+            with pytest.raises(ValueError):
+                await browser.browser_sign_in(registry, prepare)
+
+    asyncio.run(run())

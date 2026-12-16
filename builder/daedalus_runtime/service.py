@@ -512,7 +512,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
             result = await browser_sign_in(
                 request.app.state.tools.registry, await request.json()
             )
-            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                result,
+                status_code=422 if "reason" in result else 200,
+                headers={"Cache-Control": "no-store"},
+            )
         except (KeyError, ValueError, TypeError, httpx.HTTPError):
             raise HTTPException(422, "Website sign-in unavailable.") from None
 

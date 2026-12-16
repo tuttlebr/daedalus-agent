@@ -103,3 +103,86 @@ it('clears the form and stops on uncertain outcome', async () => {
   expect(document.body.textContent).not.toContain('private diagnostic');
   expect(onSend).not.toHaveBeenCalled();
 });
+
+const launch = 'button[aria-label="Website sign-in"]';
+const site = {
+  origin: 'https://other.example.org',
+  mode: 'site',
+  publicKey: publicKey
+    .export({ type: 'spki', format: 'der' })
+    .toString('base64'),
+};
+
+it('checks the current tab again and requires fresh consent for each site form', async () => {
+  await click('form button[type=button]');
+  fetchMock
+    .mockResolvedValueOnce(
+      Response.json({ reason: 'no-form', origin }, { status: 422 }),
+    )
+    .mockResolvedValueOnce(Response.json(site))
+    .mockResolvedValueOnce(Response.json(site))
+    .mockResolvedValueOnce(Response.json({ submitted: true }));
+  await click(launch);
+  expect(document.body.textContent).toContain(
+    'No login form is open on ' + origin,
+  );
+  await click('dialog button:last-child');
+  expect(document.querySelector('dialog')?.textContent).toContain(site.origin);
+  const consent = 'dialog input[type=checkbox]';
+  const submit = 'form button[type=submit]';
+  const password = 'dialog input[type=password]';
+  expect(document.querySelector<HTMLInputElement>(password)?.value).toBe('');
+  expect(document.querySelector<HTMLButtonElement>(submit)?.disabled).toBe(
+    true,
+  );
+  await click(consent);
+  document.querySelector<HTMLInputElement>(password)!.value = 'do-not-reuse';
+  await click('form button[type=button]');
+  await click(launch);
+  expect(document.querySelector<HTMLInputElement>(consent)?.checked).toBe(
+    false,
+  );
+  expect(document.querySelector<HTMLInputElement>(password)?.value).toBe('');
+  await click(consent);
+  document.querySelector<HTMLInputElement>('dialog input:not([type])')!.value =
+    'sample';
+  document.querySelector<HTMLInputElement>(password)!.value = 'test-only-value';
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>(submit)!.click();
+    await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+  });
+  const request = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body));
+  const clear = privateDecrypt(
+    {
+      key: privateKey,
+      oaepHash: 'sha256',
+      oaepLabel: Buffer.from('site:' + site.origin),
+    },
+    Buffer.from(request.ciphertext, 'base64'),
+  );
+  expect(JSON.parse(clear.toString())).toEqual({
+    username: 'sample',
+    password: 'test-only-value',
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+
+it('ignores a delayed challenge after close and reopen', async () => {
+  await click('form button[type=button]');
+  let resolve!: (response: Response) => void;
+  fetchMock
+    .mockReturnValueOnce(
+      new Promise<Response>((done) => {
+        resolve = done;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(site));
+  await click(launch);
+  await click('dialog button');
+  await click(launch);
+  await act(async () =>
+    resolve(Response.json({ origin, publicKey: site.publicKey })),
+  );
+  expect(document.querySelector('dialog')?.textContent).toContain(site.origin);
+  expect(document.querySelector('dialog input[type=checkbox]')).not.toBeNull();
+});

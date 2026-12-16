@@ -16,6 +16,14 @@ import {
 
 export const config = { api: { bodyParser: { sizeLimit: '1kb' } } };
 
+function isHttpsOrigin(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith('https://') &&
+    new URL(value).origin === value
+  );
+}
+
 // This route never creates a chat job or accepts credentials in clear text.
 export default async function handler(
   req: NextApiRequest,
@@ -71,21 +79,35 @@ export default async function handler(
       },
       35000,
     );
+    if (prepare && response.status === 422) {
+      const { reason, origin } = await response.json();
+      if (
+        ['no-tab', 'busy', 'insecure', 'no-form', 'unsupported'].includes(
+          reason,
+        )
+      )
+        return res.status(422).json({
+          reason,
+          ...(isHttpsOrigin(origin) ? { origin } : {}),
+        });
+      return res.status(422).end();
+    }
     if (!response.ok) {
       await response.body?.cancel();
       return res.status(response.status === 422 ? 422 : 502).end();
     }
     const result = await response.json();
     if (prepare) {
-      const { origin, publicKey } = result;
+      const { origin, publicKey, mode } = result;
       if (
-        typeof origin === 'string' &&
-        new URL(origin).origin === origin &&
-        origin.startsWith('https://') &&
+        isHttpsOrigin(origin) &&
+        (mode === undefined || mode === 'site') &&
         typeof publicKey === 'string' &&
         /^[a-zA-Z0-9+/=]{500,600}$/.test(publicKey)
       )
-        return res.status(200).json({ origin, publicKey });
+        return res
+          .status(200)
+          .json({ origin, publicKey, ...(mode ? { mode } : {}) });
     } else if (result.submitted === true) {
       return res.status(200).json({ submitted: true });
     }

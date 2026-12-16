@@ -405,12 +405,22 @@ Use `close` to discard the tab, cookies and page state.
 [Website sign-in](../frontend/README.md#website-sign-in) runs separately from
 the chat queue. The [dialog](../frontend/components/chat/WebsiteSignIn.tsx)
 requests a one-use public key for the open form. It displays the HTTPS origin
-and encrypts both fields with that origin as the RSA-OAEP label. The encoded
+and encrypts both fields with that origin as the RSA-OAEP label. For a
+site-managed form the worker returns `mode: "site"`. Chat requires consent
+for this attempt and prefixes the label with `site:`. Losing the mode in
+transit causes decryption to fail before the worker fills either field. The encoded
 JSON can hold up to 318 bytes. The [Next.js route](../frontend/pages/api/chat/website-sign-in.ts)
 checks the session and conversation ownership on both requests, then calls
 `POST /v1/browser/sign-in` through the authenticated backend. The Python
 adapter signs each request for the same tab as `browser_tool`. Only the
-browser worker has the temporary private key.
+browser worker has the temporary private key. Each check inspects the current
+tab. A failed check can return a known reason and HTTPS origin to Chat.
+
+Direct submission keeps credentials out of page scripts. With separate
+consent the worker fills the site's form, where scripts and identity
+providers can read both fields. It discards that browser context and opens
+the confirmed site's home page with cookies in a clean context. An uncertain
+outcome closes the tab. Checking again never repeats a submission.
 
 The model cannot call these operations or fill password fields. After the
 worker submits the form, Chat sends a fixed message asking the agent to check

@@ -13,6 +13,28 @@ import { ModalSurface } from '@/components/surfaces/ModalSurface';
 interface Challenge {
   origin: string;
   publicKey: string;
+  mode?: 'site';
+}
+
+function unavailable(reason: string, origin?: string) {
+  switch (reason) {
+    case 'no-tab':
+      return 'This chat has no open tab. Ask the agent to reopen the login page.';
+    case 'busy':
+      return 'The browser is busy. Check again when the agent finishes.';
+    case 'insecure':
+      return 'Ask the agent to open the HTTPS version of the login page.';
+    case 'no-form':
+      return `No login form is open on ${
+        origin || 'this page'
+      }. Ask the agent to open the form or check whether you’re already signed in.`;
+    case 'unsupported':
+      return `Website sign-in can’t use this form on ${
+        origin || 'this page'
+      }. Ask the agent to look for a separate HTTPS login page.`;
+    default:
+      return 'Couldn’t check the open tab. Try again in a moment.';
+  }
 }
 
 async function request(conversationId: string, ciphertext?: string) {
@@ -30,6 +52,14 @@ async function request(conversationId: string, ciphertext?: string) {
     },
     38000,
   );
+  if (!ciphertext && response.status === 422) {
+    const { reason, origin } = await response.json();
+    return { error: unavailable(reason, origin) };
+  }
+  if (!ciphertext && [401, 403].includes(response.status))
+    return {
+      error: 'Reopen this chat while signed in to check its browser tab.',
+    };
   if (!response.ok) throw new Error();
   return response.json();
 }
@@ -45,6 +75,7 @@ export function WebsiteSignIn({
   const [challenge, setChallenge] = useState<Challenge>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [consent, setConsent] = useState(false);
   const username = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
@@ -74,6 +105,8 @@ export function WebsiteSignIn({
 
   async function prepare() {
     const id = ++generation.current;
+    setChallenge(undefined);
+    setConsent(false);
     setOpen(true);
     setError('');
     if (!window.crypto?.subtle) {
@@ -82,18 +115,18 @@ export function WebsiteSignIn({
     }
     try {
       const result = await request(conversationId);
-      if (generation.current === id) setChallenge(result);
+      if (generation.current !== id) return;
+      if (result.error) setError(result.error);
+      else setChallenge(result);
     } catch {
-      if (generation.current === id)
-        setError(
-          'Ask the agent to open the site’s HTTPS login page in this chat. Website sign-in needs a username and password on the same form.',
-        );
+      if (generation.current === id) setError(unavailable(''));
     }
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!challenge || busy || !username.current || !password.current) return;
+    if (challenge.mode === 'site' && !consent) return;
     const id = generation.current;
     setBusy(true);
     setError('');
@@ -121,7 +154,14 @@ export function WebsiteSignIn({
         return;
       }
       const encrypted = await crypto.subtle.encrypt(
-        { name: 'RSA-OAEP', label: encoder.encode(challenge.origin) },
+        {
+          name: 'RSA-OAEP',
+          label: encoder.encode(
+            challenge.mode === 'site'
+              ? 'site:' + challenge.origin
+              : challenge.origin,
+          ),
+        },
         key,
         bytes,
       );
@@ -143,7 +183,7 @@ export function WebsiteSignIn({
       if (generation.current === id) {
         setChallenge(undefined);
         setError(
-          'Sign-in could not be confirmed. Ask the agent to check the site before you try again.',
+          'Sign-in could not be confirmed. Ask the agent to check the site and reopen the login page if needed.',
         );
       }
     } finally {
@@ -173,6 +213,7 @@ export function WebsiteSignIn({
         <h2 className="text-lg font-semibold">Website sign-in</h2>
         {challenge ? (
           <form
+            key={challenge.publicKey}
             autoComplete="off"
             className="mt-3 space-y-4 text-sm"
             onSubmit={submit}
@@ -187,10 +228,27 @@ export function WebsiteSignIn({
             >
               {challenge.origin}
             </p>
+            {challenge.mode === 'site' ? (
+              <label className="flex items-start gap-3 rounded-xl bg-control p-3">
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={consent}
+                  required
+                  disabled={busy}
+                  onChange={(event) => setConsent(event.target.checked)}
+                />
+                <span>
+                  Use this site’s own form for this attempt. Its scripts and
+                  sign-in provider can receive my username and password.
+                </span>
+              </label>
+            ) : (
+              <p>The sandbox sends your details directly to this site.</p>
+            )}
             <p className="text-secondary">
-              The sandbox sends your details to this site. The agent can read
-              account pages and act on your request. Keep passwords out of
-              messages.
+              The agent can read account pages and act on your request. Keep
+              passwords out of messages.
             </p>
             <label className="block">
               Username or email
@@ -225,7 +283,10 @@ export function WebsiteSignIn({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button
+                type="submit"
+                disabled={busy || (challenge.mode === 'site' && !consent)}
+              >
                 {busy ? 'Submitting…' : 'Sign in and continue'}
               </Button>
             </div>
@@ -233,10 +294,15 @@ export function WebsiteSignIn({
         ) : (
           <div className="mt-3 space-y-4 text-sm">
             <p role="status">{error || 'Checking the open tab…'}</p>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={close}>
                 Close
               </Button>
+              {error && window.crypto?.subtle && (
+                <Button type="button" onClick={prepare}>
+                  Check again
+                </Button>
+              )}
             </div>
           </div>
         )}

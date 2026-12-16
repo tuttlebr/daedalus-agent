@@ -121,4 +121,28 @@ describe('website sign-in', () => {
     expect(res.json).not.toHaveBeenCalled();
     expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps site consent explicit and only exposes known preparation errors', async () => {
+    const origin = 'https://example.org';
+    const site = { origin, mode: 'site', publicKey: 'A'.repeat(564) };
+    vi.mocked(fetchWithTimeout)
+      .mockResolvedValueOnce(Response.json(site))
+      .mockResolvedValueOnce(Response.json({ ...site, mode: 'unknown' }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { reason: 'no-form', origin, error: 'private' },
+          { status: 422 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ reason: 'unknown', error: 'private' }, { status: 422 }),
+      );
+    expect((await call(prepare)).json).toHaveBeenCalledWith(site);
+    expect((await call(prepare)).status).toHaveBeenCalledWith(502);
+    expect((await call(prepare)).json).toHaveBeenCalledWith({
+      origin,
+      reason: 'no-form',
+    });
+    expect((await call(prepare)).json).not.toHaveBeenCalled();
+  });
 });

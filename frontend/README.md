@@ -60,18 +60,28 @@ a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/
 In Chat, ask the agent to open a public HTTPS login page and say what you want
 it to do. Once it has opened the page, select **Website sign-in** (the key
 beside the message box). Check the exact site address. Enter your username
-and password there and select **Sign in and continue**. Keep credentials out
-of ordinary messages, which enter chat history.
+and password in the dialog and select **Sign in and continue**. Keep
+credentials out of ordinary messages, which enter chat history.
 
-The form expires after two minutes. Reopen it if the tab changes. The agent
+For a standard HTTPS form, the browser worker posts directly to the displayed
+origin. Some sites handle login with JavaScript. Chat asks for permission
+to use the site's own form on each attempt. Its scripts and identity provider
+can receive both fields. Only accept if you trust the site. The worker
+keeps cookies and discards the page and its local storage before the
+agent can inspect the account.
+
+The form expires after two minutes. Reopen it if the tab changes. If the
+dialog reports a missing form, ask the agent to open the login form in this
+chat. **Check again** inspects the current page without submitting anything.
+Each attempt starts with empty fields and a fresh key. The agent
 checks the resulting page and can read account information while it works.
 You can ask it to close the tab at any time. Closing the tab clears its
 cookies. The site may still count the session as active.
 
-This works with standard, single-page username and password forms that post
-to the same HTTPS origin. It requires Chat over HTTPS and the interactive
-browser worker. Separate identity providers, embedded or script-only forms,
-passkeys, CAPTCHAs and additional verification steps are outside this flow.
+Use Chat over HTTPS with the interactive browser worker. Both fields must
+appear together in the main page. Site-managed login requires a session
+that works from cookies. Embedded forms, passkeys, CAPTCHAs and interactive
+verification steps are outside this flow.
 
 ## Runtime Model
 
