@@ -515,9 +515,27 @@ fn daily_clock(policy: &str, now: DateTime<Utc>) -> Result<Value> {
     } else {
         "%Y-%m-%dT%H:%M:%S%.6f%:z"
     };
-    Ok(
-        json!({"source":"daily_summary_runtime_clock","utc":now.format(format).to_string(),"local":now.with_timezone(&zone).format(format).to_string(),"timezone":name}),
-    )
+    let local = now.with_timezone(&zone);
+    // Eight local dates include the same weekday next week across a DST change.
+    let start = local
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_local_timezone(zone)
+        .earliest()
+        .ok_or_else(invalid)?;
+    let end = start
+        .checked_add_days(chrono::Days::new(8))
+        .ok_or_else(invalid)?;
+    Ok(json!({
+        "source": "daily_summary_runtime_clock",
+        "utc": now.format(format).to_string(),
+        "local": local.format(format).to_string(),
+        "timezone": name,
+        "calendar_start": start.to_rfc3339(),
+        "calendar_end_exclusive": end.to_rfc3339(),
+        "occasion_date": (start.date_naive() + chrono::Days::new(7)).to_string(),
+    }))
 }
 
 pub struct Tool {
@@ -558,6 +576,23 @@ impl Tool {
         self.parser()?;
         self.settings.schema(name)
     }
+    /// Read the same private identity section as the ESPN skill. Keep the
+    /// mappings in one place and exclude unrelated fantasy advice.
+    pub fn briefing_teams(&self) -> Option<String> {
+        if !self.settings.exposes_loading() {
+            return None;
+        }
+        let text = self
+            .parser()
+            .ok()?
+            .instructions("espn-fantasy-football")
+            .ok()?;
+        let (_, rest) = text.split_once("\n## Resolve identity once\n")?;
+        let (section, _) = rest.split_once("\n## ")?;
+        (section.len() <= 4096 && section.contains("`league_id`") && section.contains("`team_id`"))
+            .then(|| format!("Private espn-fantasy-football mappings for authorized ESPN reads only. Use the current period in each league. Keep identifiers out of searches and the edition.\n{}",section.trim()))
+    }
+
     pub async fn call(&self, raw: &Value) -> Result<(String, Vec<String>)> {
         let parser = self.parser()?;
         let input = self.settings.arguments(raw)?;
@@ -850,6 +885,39 @@ async fn actual_processes() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn briefing_teams_require_load_permission_and_exclude_other_sections() {
+        let root = std::env::temp_dir().join(format!("briefing-teams-{}", uuid::Uuid::new_v4()));
+        let skill = root.join("espn-fantasy-football");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: espn-fantasy-football\ndescription: Fixture\n---\n# Fixture\n## Resolve identity once\n`league_id` `team_id` SAVED_TEAMS\n## Drafts\nEXCLUDED").unwrap();
+        for op in ["list_skills", "load_skill"] {
+            let tool = Tool::new(
+                &json!({"skills_directory":root,"enabled_operations":[op]}),
+                &HashMap::new(),
+            )
+            .unwrap();
+            let section = tool.briefing_teams();
+            if op == "load_skill" {
+                let section = section.unwrap();
+                assert!(section.contains("SAVED_TEAMS"));
+                assert!(!section.contains("EXCLUDED"));
+            } else {
+                assert!(section.is_none());
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn daily_window_includes_next_week_across_dst() {
+        let now = "2026-10-29T15:00:00Z".parse().unwrap();
+        let clock = daily_clock(r#"{"edition":{"timezone":"America/Detroit"}}"#, now).unwrap();
+        assert_eq!(clock["calendar_start"], "2026-10-29T00:00:00-04:00");
+        assert_eq!(clock["occasion_date"], "2026-11-05");
+        assert_eq!(clock["calendar_end_exclusive"], "2026-11-06T00:00:00-05:00");
+    }
 
     fn fixture() -> Value {
         let mut value =

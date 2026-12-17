@@ -1049,6 +1049,15 @@ def test_daily_summary_uses_a_narrow_catalog_and_reserved_synthesis_phase():
         "visual_media_tool",
     }.isdisjoint(daily_tools)
     assert workflow["daily_summary_final_tools"] == ["briefing_renderer_tool"]
+    queries = workflow["daily_summary_discovery_queries"]
+    assert len(queries) == 5
+    for query, topic in zip(
+        queries,
+        ["Ann Arbor", "bird", "music", "science fiction", "engineering"],
+        strict=True,
+    ):
+        assert topic in query
+        assert "NVIDIA" not in query
     assert workflow["daily_summary_research_budget_seconds"] < 1800
     assert workflow["daily_summary_synthesis_retry_timeout_seconds"] <= 75
     assert (

@@ -21,6 +21,36 @@ ROOT = Path(__file__).resolve().parents[1]
 ADDED = "Memory added successfully. You can continue. Please respond to the user."
 AMBIGUOUS = "Memory write wasn't repeated because the same autonomous operation has an existing or ambiguous execution record."
 NAMESPACE = uuid.UUID("21b4c9b7-39a3-4c5e-8e31-66e2223e5040")
+# The migration baseline (7dc4e1d) expanded daily recalls with this exact suffix.
+BASELINE_DAILY_TERMS = (
+    "daily summary daily briefing complete user profile complete interest inventory "
+    "weather locale location timezone commute calendar commitments email work "
+    "projects AI infrastructure NVIDIA LLM inference optimization robotics "
+    "Kubernetes cluster status k8s_mcp_server read-only operations status sports "
+    "teams leagues hobbies music culture media reading sources preferences routines "
+    "priorities recommendations required live desks coverage ledger quiet unavailable "
+    "fenced HTML code block standalone HTML skill resources validator llm_sandbox_tool "
+    "load_skill agent_skills_tool"
+)
+DAILY_TERMS = json.loads((ROOT / "runtime/resources/memory-tools.json").read_text())[
+    "daily_terms"
+]
+
+
+def baseline_requests(calls):
+    """Keep the original query, bank, budgets and all other fields under comparison."""
+    expected = copy.deepcopy(calls)
+    for call in expected:
+        body = call["body"]
+        query = body.get("query", "")
+        if call["path"].endswith("/memories/recall") and query.endswith(
+            " " + DAILY_TERMS
+        ):
+            body["query"] = query.removesuffix(DAILY_TERMS) + BASELINE_DAILY_TERMS
+        for item in body.get("items", []):
+            if item["metadata"].get("number") == str(10**30):
+                item["metadata"]["number"] = json.dumps(float(10**30))
+    return expected
 
 
 def fixture():
@@ -284,11 +314,9 @@ def exercise(
                 name += "_" + str(case["config"]["top_k"])
             result = call(name, case["arguments"], request=case["request_id"])
             require(result == case["expected"], "Frozen memory output changed")
-            expected_calls = copy.deepcopy(case["calls"])
-            if legacy and case["arguments"].get("metadata", {}).get("number") == 10**30:
-                expected_calls[0]["body"]["items"][0]["metadata"]["number"] = (
-                    json.dumps(float(10**30))
-                )
+            expected_calls = (
+                baseline_requests(case["calls"]) if legacy else case["calls"]
+            )
             require(
                 records[-1]["calls"] == expected_calls,
                 "Frozen Hindsight request changed",
@@ -617,13 +645,9 @@ if __name__ == "__main__":
     )
     require(old["tools"] == expected["tools"], "Baseline memory catalog changed")
     for first, current in zip(old["results"], expected["results"], strict=True):
-        old_calls = copy.deepcopy(first["calls"])
-        for call in old_calls:
-            for item in call["body"].get("items", []):
-                if item["metadata"].get("number") == json.dumps(float(10**30)):
-                    item["metadata"]["number"] = str(10**30)
         require(
-            first["payload"] == current["payload"] and old_calls == current["calls"],
+            first["payload"] == current["payload"]
+            and first["calls"] == baseline_requests(current["calls"]),
             "Baseline memory/service payload changed",
         )
         if first["payload"].startswith(

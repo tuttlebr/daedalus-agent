@@ -42,7 +42,9 @@ class BriefingRendererConfig(ToolConfig, name="briefing_renderer"):
     max_edition_bytes: int = Field(default=200_000, ge=10_000, le=1_000_000)
     description: str = (
         "Render and validate the Daily Daedalus from an edition object following "
-        "the daily-summary skill. The backend supplies canonical resources and "
+        "the daily-summary skill. Use generated_at.issue_label for the edition name. "
+        "Omit edition.title. Put day_ahead.follow_ups beside email_calendar, "
+        "and scoreboard beside day_ahead. The backend supplies canonical resources and "
         "serializes JSON and embeds linked article photos using source captions, "
         "without AI image analysis. A validated edition is delivered directly. "
         "On validation failure, use the returned edition and field errors to correct "

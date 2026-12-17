@@ -22,14 +22,11 @@ logger = logging.getLogger(__name__)
 
 DAILY_BRIEFING_MIN_TOP_K = 24
 DAILY_BRIEFING_QUERY_TERMS = (
-    "daily summary daily briefing complete user profile complete interest inventory "
-    "weather locale location timezone commute calendar commitments email work "
-    "projects AI infrastructure NVIDIA LLM inference optimization robotics "
-    "Kubernetes cluster status k8s_mcp_server read-only operations status sports "
-    "teams leagues hobbies music culture media reading sources preferences routines "
-    "priorities recommendations required live desks coverage ledger quiet unavailable "
-    "fenced HTML code block standalone HTML skill resources validator llm_sandbox_tool "
-    "load_skill agent_skills_tool"
+    "daily summary reader preferences recent changes interests Saline Ann Arbor "
+    "birding photography outings science fiction music concerts local news "
+    "technical deep dives sports teams fantasy leagues birthdays holidays "
+    "upcoming and active travel conferences tickets plans cancellations "
+    "recent reminders already reported updates relevant safety alerts"
 )
 DAILY_BRIEFING_TRIGGERS = (
     "daily summary",

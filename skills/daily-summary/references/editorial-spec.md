@@ -2,12 +2,17 @@
 
 ## Choose the front page
 
-Rank verified developments by consequence for the reader and time left to act.
-Follow the priorities and topics in `edition-policy.json`. Technology, Business
-and Health come first, with Sports taking priority for live fantasy decisions
-during football season. A consequential World or U.S. story can lead. Only a
-verified, material operational incident can displace the news. Healthy counts,
-old incidents and access failures never justify an operations package.
+Choose the development most worth opening after a quick skim. Rank by
+consequence, freshness, personal relevance and time left to act. A useful
+field window, a local closure, a release or a concert can lead. Give the
+reader a mix across interests when evidence supports it. No routine stock,
+industry or vendor rotation. Keep strong engineering stories and their
+technical depth. Only verified material incidents merit operations coverage.
+
+Each headline states what happened. Its required dek is one short sentence
+adding a consequence, comparison or concrete reason to read. Never repeat
+the headline. Put methods and qualifications in the article. Use the same
+two-line opening in text fallback. Sports belongs entirely in tables.
 
 Give each development one home. Compare who did what, when, and what changed.
 A launch and its benchmark belong together. A customer deciding to deploy it
@@ -49,10 +54,10 @@ photography and print. Keep **The Daily Daedalus** identity and original prose.
 Do not copy a publisher's nameplate, logo or article composition.
 
 The lead opens the main column. Order remaining departments by consequence.
-The personal rail starts with weather, Health when covered, today's agenda,
-actionable mail and the three-day look-ahead, then Opinion and other selected
-rail desks. Operational exceptions follow the grid. Give each team in season
-a sourced entry under Sports, counting a Sports lead once.
+The personal rail starts with weather, a confirmed Health alert when present, today’s agenda,
+actionable mail, timely follow-ups and the three-day look-ahead, then Opinion and other selected
+rail desks. Operational exceptions follow the grid. Use one sourced scoreboard row per in-season team. Include fantasy scores,
+projections and only actionable alerts.
 
 Cite public reporting inline and credit photos in captions. Keep meaningful
 source limitations beside the affected story. Omit the Editor's Note, Sources

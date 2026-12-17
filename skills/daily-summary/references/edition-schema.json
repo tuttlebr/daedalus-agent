@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Daily Daedalus edition",
-  "description": "Structured reporting for the canonical renderer. Text is escaped; source URLs must be HTTPS and tool refs must identify connected tools. Canonical semantic, source-policy, and HTML checks remain required.",
+  "description": "Use HTTPS for web links and safe tool names for private evidence.",
   "type": "object",
   "properties": {
     "format": {
@@ -41,6 +41,51 @@
         },
         "email_calendar": {
           "$ref": "#/$defs/email_calendar"
+        },
+        "follow_ups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "birthday",
+                  "holiday",
+                  "travel",
+                  "conference",
+                  "outdoor",
+                  "ticket",
+                  "plan"
+                ]
+              },
+              "date": {
+                "type": "string",
+                "description": "Local event or departure date YYYY-MM-DD"
+              },
+              "end_date": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/source"
+                },
+                "minItems": 1,
+                "maxItems": 4
+              }
+            },
+            "required": ["kind", "date", "title", "body", "sources"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 8
         }
       },
       "required": ["weather", "email_calendar"],
@@ -69,6 +114,70 @@
       },
       "minItems": 1,
       "maxItems": 40
+    },
+    "scoreboard": {
+      "type": "object",
+      "properties": {
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "team": {
+                "type": "string"
+              },
+              "last": {
+                "type": "string"
+              },
+              "record": {
+                "type": "string"
+              },
+              "next": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/$defs/web_source"
+              },
+              "live": {
+                "type": "string"
+              }
+            },
+            "required": ["team", "last", "record", "next", "source"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "fantasy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "league": {
+                "type": "string"
+              },
+              "score": {
+                "type": "string"
+              },
+              "projected": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/$defs/tool_source"
+              },
+              "alert": {
+                "type": "string"
+              }
+            },
+            "required": ["league", "score", "projected", "source"],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 2
+        }
+      },
+      "required": ["teams", "fantasy"],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -87,63 +196,10 @@
     "source": {
       "anyOf": [
         {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": ["web"]
-            },
-            "label": {
-              "type": "string"
-            },
-            "url": {
-              "type": "string"
-            },
-            "detail": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": ["kind", "label", "url"],
-          "additionalProperties": false
+          "$ref": "#/$defs/web_source"
         },
         {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": ["tool"]
-            },
-            "label": {
-              "type": "string"
-            },
-            "refs": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1,
-              "maxItems": 12
-            },
-            "detail": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": ["kind", "label", "refs"],
-          "additionalProperties": false
+          "$ref": "#/$defs/tool_source"
         }
       ]
     },
@@ -368,9 +424,7 @@
             },
             "rows": {
               "type": "array",
-              "items": {
-                "$ref": "#/$defs/weather_row"
-              },
+              "items": {},
               "minItems": 0,
               "maxItems": 0
             },
@@ -378,14 +432,7 @@
               "type": "string"
             },
             "source": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/source"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "null"
             }
           },
           "required": ["status", "title", "rows", "note"],
@@ -465,60 +512,24 @@
             },
             "agenda": {
               "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "time": {
-                    "type": "string"
-                  },
-                  "event": {
-                    "type": "string"
-                  },
-                  "location": {
-                    "type": "string"
-                  }
-                },
-                "required": ["time", "event", "location"],
-                "additionalProperties": false
-              },
+              "items": {},
               "minItems": 0,
               "maxItems": 0
             },
             "actions": {
               "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "title": {
-                    "type": "string"
-                  },
-                  "body": {
-                    "type": "string"
-                  }
-                },
-                "required": ["title", "body"],
-                "additionalProperties": false
-              },
+              "items": {},
               "minItems": 0,
               "maxItems": 0
             },
             "lookahead": {
               "type": "array",
-              "items": {
-                "type": "string"
-              },
+              "items": {},
               "minItems": 0,
               "maxItems": 0
             },
             "source": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/source"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "null"
             }
           },
           "required": ["status", "agenda", "actions", "lookahead"],
@@ -551,7 +562,7 @@
         },
         "paragraphs": {
           "type": "array",
-          "description": "One or two lead paragraphs. Aim for about 220 words total; length is an editorial target, not a validation limit. Preserve useful reporting rather than requesting a rewrite solely to shorten it.",
+          "description": "One or two paragraphs, about 220 words total.",
           "items": {
             "type": "string"
           },
@@ -634,14 +645,8 @@
           "type": "string"
         },
         "dek": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "description": "One short takeaway adding the consequence or reason to read."
         },
         "source": {
           "$ref": "#/$defs/source"
@@ -655,7 +660,7 @@
           "maxItems": 20
         }
       },
-      "required": ["headline", "source", "blocks"],
+      "required": ["headline", "dek", "source", "blocks"],
       "additionalProperties": false
     },
     "department": {
@@ -691,6 +696,11 @@
         "status": {
           "type": "string",
           "enum": ["covered", "quiet", "unavailable"]
+        },
+        "personal_alert": {
+          "type": "string",
+          "enum": ["confirmed"],
+          "description": "Only for covered Health. Confirmed private match to a verified alert. Never include private details."
         }
       },
       "required": ["desk_key", "status"],
@@ -720,10 +730,69 @@
         },
         "data_url": {
           "type": "string",
-          "description": "Optional already-embedded raster bytes; normally omit so the briefing tool fetches the linked photo."
+          "description": "Omit. The renderer embeds photos."
         }
       },
       "required": ["type", "url", "source_page", "credit"],
+      "additionalProperties": false
+    },
+    "web_source": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["web"]
+        },
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "label", "url"],
+      "additionalProperties": false
+    },
+    "tool_source": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["tool"]
+        },
+        "label": {
+          "type": "string"
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 12
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "label", "refs"],
       "additionalProperties": false
     }
   }

@@ -75,6 +75,7 @@ class _Anchors(HTMLParser):
 def _append_department(edition, key):
     story = {
         "headline": f"Synthetic reporting for {key}",
+        "dek": f"New information on {key}.",
         "source": {
             "kind": "web",
             "label": "Fixture",
@@ -106,9 +107,8 @@ def _validate(tmp_path, document, manifest):
 
 def test_pending_sports_date_preserves_copy_and_source_without_guessing(tmp_path):
     edition = _edition()
-    sports = next(d for d in edition["departments"] if d["desk_key"] == "sports")
-    story = sports["stories"][0]
-    story["blocks"][0]["text"] = "Next games in Jan. (TBD) and February 8 (TBD)."
+    story = edition["scoreboard"]["teams"][0]
+    story["next"] = "Next games in Jan. (TBD) and February 8 (TBD)."
     story["source"] = {
         "kind": "web",
         "label": "Schedule",
@@ -132,8 +132,7 @@ def test_unfinished_copy_reports_original_paths_together_without_private_values(
     edition["lead"]["source"]["url"] = "https://example.org/{{id{private}}"
     edition["departments"][0]["stories"][0]["blocks"][0]["text"] = "Jan. (TBD)"
     edition["day_ahead"]["email_calendar"]["agenda"][0]["event"] = "{{private}}"
-    sports = next(d for d in edition["departments"] if d["desk_key"] == "sports")
-    sports["stories"][0]["blocks"][1]["rows"][0][0] = "TBD"
+    edition["scoreboard"]["teams"][0]["next"] = "TBD"
 
     with pytest.raises(renderer.RenderError) as exc:
         _render(edition)
@@ -149,11 +148,11 @@ def test_unfinished_copy_reports_original_paths_together_without_private_values(
         for e in errors
     )
     assert any("edition.day_ahead.email_calendar.agenda[0].event" in e for e in errors)
-    assert any(".blocks[1].rows[0][0] contains TBD" in e for e in errors)
+    assert any(".scoreboard.teams[0].next contains TBD" in e for e in errors)
     assert "private" not in str(exc.value)
 
 
-def test_bundled_minimal_example_passes_both_publication_gates(tmp_path):
+def test_bundled_personal_example_passes_both_publication_gates(tmp_path):
     from jsonschema import validate
     from nat_helpers.briefing_renderer import briefing_input_schema
 
@@ -166,6 +165,21 @@ def test_bundled_minimal_example_passes_both_publication_gates(tmp_path):
     assert report["passed"], report["errors"]
     assert report["metrics"]["stories"] == 1
     assert document.count(example["lead"]["headline"]) == 1
+    assert "Holiday next Friday" in document
+    assert "Next game (ET)" in document and "Projected final" in document
+    assert document.count('data-score-row="fantasy"') == 2
+    assert "Example league A" in document and "Example league B" in document
+    assert "No matchup" in document and 'class="fantasy-alert"' not in document
+    assert "figure" not in example["lead"]
+    assert "title" not in example
+    misplaced = copy.deepcopy(example)
+    day = misplaced["day_ahead"]
+    day["email_calendar"]["follow_ups"] = day.pop("follow_ups")
+    with pytest.raises(renderer.RenderError, match="follow_ups"):
+        _render(misplaced)
+    example["title"] = "Not an edition key"
+    with pytest.raises(renderer.RenderError, match="unsupported field"):
+        _render(example)
     assert "No scheduled items." not in document
     assert "No action-needed mail." not in document
 
@@ -399,7 +413,7 @@ def test_same_article_reworded_across_desks_but_distinct_updates_are_allowed():
     story = edition["departments"][1]["stories"][0]
     story.update(
         headline="Funding secured for Oak Street branch",
-        dek=None,
+        dek="The vote unlocks county construction funds.",
         blocks=[
             {"type": "paragraph", "text": "Council members agreed to build a library."}
         ],
@@ -431,7 +445,7 @@ def test_similar_reporting_on_different_pages_cannot_move_to_a_rail_or_brief():
     edition = _edition()
     story = edition["departments"][1]["stories"][0]
     story["headline"] = "Pine Valley adds a Saturday bus"
-    story["dek"] = None
+    story["dek"] = "The service begins in May."
     story["blocks"] = [
         {
             "type": "paragraph",
@@ -444,7 +458,7 @@ def test_similar_reporting_on_different_pages_cannot_move_to_a_rail_or_brief():
     health = edition["departments"][2]["stories"][0]
     assert edition["departments"][2]["desk_key"] == "health"
     health["headline"] = "Free trips to the county clinic"
-    health["dek"] = None
+    health["dek"] = "The service begins in May."
     health["blocks"] = [
         {
             "type": "paragraph",
@@ -521,7 +535,11 @@ def test_renderer_builds_v4_split_layout_and_derived_manifest():
 
 def test_renderer_omits_sources_and_ledger_with_compact_internal_coverage():
     edition = _edition()
-    assert all(set(item) == {"desk_key", "status"} for item in edition["coverage"])
+    assert all(
+        set(item) == {"desk_key", "status"}
+        for item in edition["coverage"]
+        if item["desk_key"] != "health"
+    )
 
     document, manifest, _ = _render(edition)
 
@@ -743,7 +761,17 @@ def test_renderer_rejects_coverage_and_department_drift():
 
 
 @pytest.mark.parametrize(
-    "desk", ["technology", "business", "health", "sports", "world", "us"]
+    "desk",
+    [
+        "technology",
+        "business",
+        "health",
+        "outdoors-field",
+        "culture-leisure",
+        "michigan-region",
+        "world",
+        "us",
+    ],
 )
 def test_editor_selects_lead_and_omits_routine_operations(desk):
     edition = _edition()
@@ -762,7 +790,7 @@ def test_editor_selects_lead_and_omits_routine_operations(desk):
     assert "<link" not in document
 
 
-@pytest.mark.parametrize("desk", ["opinion", "unknown", "email-calendar"])
+@pytest.mark.parametrize("desk", ["opinion", "unknown", "email-calendar", "sports"])
 def test_non_news_lead_is_rejected(desk):
     edition = _edition()
     edition["lead"]["desk_key"] = desk
@@ -802,3 +830,126 @@ def test_figure_without_source_description_uses_neutral_credit_label():
     document, _, _ = _render(value)
     assert 'alt="Photo from Publisher"' in document
     assert "</figcaption>" in document
+
+
+def _plan(kind="birthday", day="2026-10-09", **extra):
+    return {
+        "kind": kind,
+        "date": day,
+        "title": "A date to remember",
+        "body": "One idea for the occasion.",
+        "sources": [
+            {"kind": "tool", "label": "Calendar", "refs": ["calendar_mcp_server"]}
+        ],
+        **extra,
+    }
+
+
+@pytest.mark.parametrize("kind", ["birthday", "holiday"])
+@pytest.mark.parametrize("day", ["2026-10-02", "2026-10-09"])
+def test_occasion_reminders_use_local_day_and_seven_day_milestones(tmp_path, kind, day):
+    edition = _edition()
+    edition["day_ahead"]["follow_ups"] = [_plan(kind, day)]
+    document, manifest, _ = _render(edition)
+    assert _validate(tmp_path, document, manifest)["passed"]
+    assert document.count("A date to remember") == 1
+    assert 'href="#follow-ups"' in document
+    assert document.index("A date to remember") < document.index("Three-day look-ahead")
+
+
+@pytest.mark.parametrize("kind", ["conference", "travel", "outdoor", "ticket", "plan"])
+def test_upcoming_or_ongoing_plans_keep_each_source_with_the_item(tmp_path, kind):
+    edition = _edition()
+    row = _plan(
+        kind, "2026-09-30", end_date="2026-10-04", body="Hall <B> & a rainy walk"
+    )
+    row["sources"] += [
+        {"kind": "web", "url": "https://example.org/venue", "label": "Organizer"},
+        {"kind": "web", "url": "https://example.org/forecast", "label": "Forecast"},
+    ]
+    edition["day_ahead"]["follow_ups"] = [row]
+    document, manifest, _ = _render(edition)
+    section = document.split('id="follow-ups"', 1)[1].split("</section>", 1)[0]
+    assert "Hall &lt;B&gt; &amp; a rainy walk" in section
+    assert 'href="https://example.org/venue"' in section
+    assert 'href="https://example.org/forecast"' in section
+    assert _validate(tmp_path, document, manifest)["passed"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _plan(day="2026-10-06"),
+        _plan("travel", "2026-10-10"),
+        _plan("conference", "2026-09-28", end_date="2026-10-01"),
+        _plan("plan", end_date="2026-10-03"),
+        _plan(sources=[{"kind": "tool", "refs": ["get_memory"], "label": "Memory"}]),
+        _plan("ticket", "2026-10-32"),
+    ],
+)
+def test_stale_mistimed_or_unconfirmed_follow_ups_fail_closed(row):
+    edition = _edition()
+    edition["day_ahead"]["follow_ups"] = [row]
+    with pytest.raises(renderer.RenderError, match="follow_ups"):
+        _render(edition)
+
+
+def test_plan_cannot_cite_unavailable_calendar():
+    edition = _edition()
+    personal = edition["day_ahead"]["email_calendar"]
+    personal.update(agenda=[], lookahead=[])
+    personal["source"]["refs"] = ["gmail_mcp_server"]
+    edition["day_ahead"]["follow_ups"] = [_plan()]
+    with pytest.raises(renderer.RenderError, match="checked Gmail or Calendar"):
+        _render(edition)
+    edition["day_ahead"]["follow_ups"][0]["sources"] = [personal["source"]]
+    assert "A date to remember" in _render(edition)[0]
+
+
+def test_scoreboard_links_teams_and_separates_fantasy_action_from_scores(tmp_path):
+    edition = _edition()
+    edition["scoreboard"]["teams"][0]["live"] = "vs. Jets 10–7, Q2 · 1:42 p.m. ET"
+    document, manifest, _ = _render(edition)
+    assert document.count('data-score-row="teams"') == 2
+    assert document.count('data-score-row="fantasy"') == 2
+    assert document.count('class="fantasy-alert"') == 1
+    assert 'href="https://example.org/steelers"' in document
+    assert "Live · vs. Jets 10–7" in document
+    assert "Next game (ET)" in document and "Projected final" in document
+    assert _validate(tmp_path, document, manifest)["passed"]
+    forged = document.replace(
+        'data-source-ref="espn_mcp_server"', 'data-source-ref="other_tool"'
+    )
+    assert not _validate(tmp_path, forged, manifest)["passed"]
+    edition["scoreboard"]["fantasy"] = []
+    assert "Projected final" not in _render(edition)[0]
+    edition["scoreboard"]["teams"] = []
+    with pytest.raises(renderer.RenderError, match="both arrays"):
+        _render(edition)
+
+
+def test_rejects_unrelated_health_missing_takeaway_and_unsupported_score():
+    edition = _edition()
+    health = next(x for x in edition["coverage"] if x["desk_key"] == "health")
+    del health["personal_alert"]
+    with pytest.raises(renderer.RenderError, match="personal_alert"):
+        _render(edition)
+    health["status"] = "quiet"
+    edition["departments"].pop(2)
+    assert 'data-department="health"' not in _render(edition)[0]
+    edition["scoreboard"]["fantasy"][0]["source"]["refs"] = ["get_memory"]
+    with pytest.raises(renderer.RenderError, match="espn_mcp_server"):
+        _render(edition)
+    edition["scoreboard"]["fantasy"] = []
+    del edition["departments"][0]["stories"][0]["dek"]
+    with pytest.raises(renderer.RenderError, match="dek is required"):
+        _render(edition)
+
+
+def test_daily_discovery_covers_interests_without_routine_market_or_health_checks():
+    policy = {desk["key"]: desk for desk in _policy()["desks"]}
+    for key in ("technology", "michigan-region", "outdoors-field", "culture-leisure"):
+        assert policy[key]["cadence"] == "daily-signal-check"
+        assert policy[key]["priority"] == "high"
+    for key in ("business", "health", "cluster-infrastructure"):
+        assert policy[key]["cadence"] == "conditional"

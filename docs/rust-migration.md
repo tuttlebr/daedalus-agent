@@ -136,6 +136,11 @@ script (`export_baseline.py` writes `contracts.json`); each file records the
 change, from that script, and review the resulting diff as a behavior change
 rather than accepting a candidate's output as the new expectation.
 
+The [memory comparison](../builder/migration/memory_tools_check.py) checks
+the daily recall query against each version's exact expansion. The retained
+image uses the suffix from `7dc4e1d`. Current Python and Rust must agree on
+the current fixture, including the original user query, bank and limits.
+
 Retired model-profile preparation fixtures remain frozen as historical evidence;
 the Rust migration test asserts their configuration is rejected. Current effort
 selection is covered by preparation unit tests and `runtime_http_check.py`.

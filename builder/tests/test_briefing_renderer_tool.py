@@ -317,6 +317,7 @@ def test_repeated_lead_never_reaches_terminal_html(tmp_path, sandbox_python):
         0,
         {
             "headline": lead["headline"],
+            "dek": lead["dek"],
             "source": lead["source"],
             "blocks": [{"type": "paragraph", "text": "A differently worded recap."}],
         },

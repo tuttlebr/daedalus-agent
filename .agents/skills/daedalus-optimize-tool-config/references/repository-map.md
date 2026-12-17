@@ -43,13 +43,35 @@ when aligning a tool; `builder/tests/test_tool_skill_alignment.py` checks severa
 cross-surface contracts. A source-planning result does not prove its tools are
 reachable, and a read-only label does not override the execution gate.
 
+Check `daily_summary_discovery_queries` against both feed discovery
+and the array input of Perplexity Search. The interactive Agent applies the
+public batch in `builder/runtime/src/briefing.rs`. Test a scoped request,
+the first batch, exact MCP duplicates and a schedule excerpt. In
+`builder/runtime/src/agent.rs` check a long gap after the first event,
+a fully silent retry and a stalled text fallback with current weather.
+With ESPN connected, check the standard edition prompts for two distinct
+league reads. A bye counts for one league. Scoped requests, steering and the
+renderer-only phase must stay free of matchup prompts.
+Use fictional IDs to test `Tool::briefing_teams` in
+`builder/runtime/src/agent_skills.rs`. Check the mapping is confined to
+requests where both skill loading and the ESPN lookup are available.
+
 For daily summaries, `daily_summary_final_tools` keeps the renderer available
 after research. `builder/runtime/src/agent.rs` controls recovery after unreadable
 arguments. Check the next tool menu as well as the error message. The
 `RENDERER_WIRE_CASES` in `builder/runtime_http_check.py` exercise a fresh
 edition, a schema correction and successive renderer corrections. Check
 the remaining attempts in the receipts, delivery on the last attempt and
-text fallback after exhaustion. Completed lookups must run only once.
+text fallback after exhaustion. Verify that a forced repair names only the
+renderer and disables parallel calls. Keep parallel research as a control.
+Test a final successful read, a final rejected batch and a delayed text
+response under the same synthesis limit in both preparation modes.
+`RENDERER_WRAPPER` exercises a valid draft
+with unrelated outer metadata. `RENDERER_OPTIONALS` checks a null lead
+image, redundant masthead and two misplaced fantasy rows through both
+preparation modes. Count the model calls and check both league names, the
+projection and the action in the HTML. Check that conflicting fields fail in
+`builder/runtime/src/tool_contracts.rs`. Completed lookups must run only once.
 
 `skills/daily-summary/references/edition-schema.json` supplies the nested
 renderer schema through `builder/nat_helpers/src/nat_helpers/briefing_renderer.py`.
@@ -57,6 +79,17 @@ An unavailable personal section requires empty agenda, actions and lookahead
 arrays. For partial coverage, test each source alone as well as both together
 in `builder/tests/test_daily_summary_renderer.py`. The renderer uses the cited
 Gmail and Calendar group IDs to distinguish missing access from empty results.
+
+The daily-summary clock in `builder/runtime/src/agent_skills.rs` and
+`builder/agent_skills/src/agent_skills/agent_skills_function.py` supplies
+the calendar bounds and next week's occasion date. Match the memory query
+expansion in `builder/nat_helpers/src/nat_helpers/daedalus_memory_tools.py`
+and `builder/runtime/resources/memory-tools.json`. Run
+`builder/migration/memory_tools_check.py` against the retained migration
+baseline and both current images. Preserve the baseline's query suffix
+when updating the current recall terms. Keep the displayed agenda
+separate from the longer research window. Exercise sourced follow-ups, the
+Health confirmation and team and fantasy score rows through both HTML gates.
 
 Google Docs waits for discovery, so document tasks connect first. Gmail and
 Calendar send their schemas on every request. The shared tool policy tells the

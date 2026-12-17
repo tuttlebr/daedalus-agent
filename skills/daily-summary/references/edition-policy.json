@@ -1,5 +1,5 @@
 {
-  "policy_version": "2026-10-02",
+  "policy_version": "2026-12-17",
   "edition": {
     "title": "The Daily Daedalus",
     "tagline": "One reader. One editor. No filler.",
@@ -15,21 +15,22 @@
     "home": "Saline, Michigan, in the Ann Arbor orbit",
     "work": "NVIDIA AI-infrastructure engineer; Dynamo and Model Express component-level familiarity",
     "holdings_watchlist": ["NVDA", "DPZ", "IBM", "CRWV"],
-    "context_rule": "Watchlist and preferences guide relevance, not a claim about current holdings. Refresh volatile portfolio, medical, travel, and fantasy facts from current authorized private context; never hard-code an old quote, roster, medication schedule, or trip as current."
+    "context_rule": "Use current authorized context to guide research. Treat the watchlist as background, never evidence of holdings. Reconfirm plans, alerts and team information. Never print private health details or send personal context to public sources."
   },
   "selection_rules": [
-    "Choose the lead by verified consequence and deadline. Technology, Business, Health, and in-season Sports receive first research attention; an exceptional World or U.S. development can lead.",
-    "During football season, fantasy football is a first-class Sports beat and the highest priority when lineup, waiver, or injury deadlines are live.",
+    "Research engineering, Michigan / Region, Outdoors & Field and Culture & Leisure in the first discovery round every day. Search science fiction and music separately. Choose the lead across interests by usefulness, novelty and time to act. A closing opportunity can outrank a release.",
+    "Keep technical depth. No standing vendor, stock or industry roundup. Merge related releases, benchmarks and market stories. Avoid a run of same-company headlines. A short issue is fine.",
+    "Use recent mail, Calendar, relevant memory and public evidence together for timely follow-ups. Check confirmed plans even on busy news days. The visible agenda stays today plus three days.",
+    "Sports is a scoreboard. Health requires a verified personally applicable alert. Never use either for filler.",
     "Cluster health is exception-only. No routine fleet survey, mandatory health headline, or healthy-count filler. An explicitly requested check or a current material incident can justify a bounded read and brief; only a consequential verified incident can lead.",
     "Quiet means the cadence-appropriate signal check found no material story, or a conditional desk had no trigger. It never asserts that an unchecked system is healthy. Mark a due check unavailable when its evidence could not be obtained.",
-    "Do not fill every desk with a story. Preserve mechanism and evidence in important reporting; compress or omit low-relevance desks before cutting that substance.",
-    "Do not let older remembered preferences reinstate the superseded mandatory operations lead or ban daily market reporting."
+    "Do not fill every desk with a story. Preserve mechanism and evidence in important reporting; compress or omit low-relevance desks before cutting that substance."
   ],
   "desks": [
     {
       "key": "technology",
       "label": "Technology",
-      "priority": "highest",
+      "priority": "high",
       "cadence": "daily-signal-check",
       "placement": "ranked",
       "topics": [
@@ -39,22 +40,21 @@
       ],
       "rules": [
         "Name the capability, workload, constraint, version and comparison conditions; explain what the system does and what it costs.",
-        "Attribute vendor speedups and separate controlled benchmarks from production evidence. A claimed 70x or 10–30% gain is not an independently established result. Never call a product revolutionary."
+        "Attribute vendor speedups and separate controlled benchmarks from production evidence. A claimed 70x or 10–30% gain is not an independently established result. Never call a product revolutionary.",
+        "Select for engineering substance across vendors, open source and systems. No mandatory NVIDIA lookup. Preserve technical deep dives."
       ]
     },
     {
       "key": "business",
       "label": "Business",
-      "priority": "high",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "ranked",
       "topics": [
-        "NVDA closes, earnings, buyback authorizations versus actual repurchases, demand and production evidence, compared with semiconductor and broad-market benchmarks",
-        "AMD, Qualcomm licensing with Apple and Snapdragon launches, TSMC, Intel, Samsung, SK Hynix, CXMT and YMTC; HBM4 plans versus shipped supply",
-        "Cloud capex, data-center financing, debt-funded AI buildout concentration and customer or counterparty exposure; material DPZ, IBM and CRWV developments"
+        "Exceptional earnings, financing, supply or customer developments with material consequences for the reader"
       ],
       "rules": [
-        "Check all three beats: NVDA, the semiconductor complex, and AI-infrastructure economics. A quiet beat need not produce filler.",
+        "Omit routine stock moves, buyback updates and industry recaps. No standing tickers or daily market checks.",
         "Date every quote, financial period and estimate; state currency, exchange/session, close versus intraday, and same-session benchmark changes. Preserve source precision.",
         "Name sources. Separate analyst speculation, announced capacity, signed financing, capex commitments and observed production or revenue. Report mechanisms and exposures without inventing buy/sell advice."
       ]
@@ -62,25 +62,21 @@
     {
       "key": "health",
       "label": "Health",
-      "priority": "high",
-      "cadence": "daily-signal-check",
+      "priority": "personal-alert-only",
+      "cadence": "conditional",
       "placement": "rail",
       "topics": [
-        "FDA approvals, withdrawals, safety warnings; drug shortages, pricing, pharmacy access and formulation-specific availability",
-        "Medication interactions, adverse effects and treatment-guideline changes relevant to working-age adults; personalize from current authorized private context",
-        "Evidence relevant to conditions managed by working-age adults; sleep, sedentary tech work, long working hours and travel"
+        "Verified safety notices, shortages, withdrawals or access changes that directly affect the reader"
       ],
       "rules": [
-        "Health is a priority desk even on days with no personal medical news. Never infer a diagnosis or current regimen from a general interest.",
-        "For quantitative study claims give effect size, absolute and relative risk when reported or calculable, denominator, time horizon, study design, population, uncertainty and major limitations. Say when absolute risk cannot be computed; never invent it.",
-        "Distinguish observational association, randomized evidence, preprints, guidelines and regulatory notices. Do not force study statistics onto an approval or shortage notice.",
-        "Use private health context to select relevant reporting; do not print a medication roster or give dosing changes. Check original research, current labels and official notices before making interaction or safety claims."
+        "Require current private evidence of applicability and a current authoritative notice. If either is absent or uncertain, omit. No general studies or unrelated FDA bulletins.",
+        "Report only the relevant alert and supported next step. Never expose the private match, infer a diagnosis or recommend dosing."
       ]
     },
     {
       "key": "sports",
       "label": "Sports",
-      "priority": "highest-in-football-season",
+      "priority": "scoreboard",
       "cadence": "in-season-and-game-day",
       "placement": "ranked",
       "team_schedules": {
@@ -90,28 +86,22 @@
         "Michigan State University football": "https://msuspartans.com/sports/football/schedule"
       },
       "topics": [
-        "Regular-season and postseason results, upcoming games and standings for each team in team_schedules",
-        "Fantasy football: Jenkins in Fowling Friends and Triskelion Gamesters in Driveway Tailgaters; refresh league identity, scoring, standings, rosters, byes, waiver rules and deadlines from connected ESPN evidence",
-        "Practice DNP/Limited/Full by day, official game status, snap counts, routes, targets and target share, touches, coaching/usage changes and waiver-relevant breakouts"
+        "Followed teams in season including byes and off days",
+        "Fantasy football during the season for Jenkins in Fowling Friends and Triskelion Gamesters in Driveway Tailgaters"
       ],
       "rules": [
-        "Check each team's schedule every edition. Give each in-season team a sourced entry in Sports, including on off days and byes. Omit offseason teams.",
-        "Load espn-fantasy-football for in-season fantasy reporting. Treat each league independently, including odd-team byes, waiver priority and lineup holes. Never suggest a player already rostered as a waiver pickup.",
-        "Give the specific usage, eligibility and timing that change a lineup decision, with source dates and scoring period. A practice absence is not a game designation; an IR slot is not proof of current injury status.",
-        "Refresh records, injuries, availability and alternatives every edition. The supplied October 2026 Week 4 examples are transient context, not recurring facts.",
-        "Separate live estimates from final scores; replace superseded numbers and record a dated correction. No roster or waiver transactions."
+        "Check official schedules. One sourced row per in-season team with last score, record and next game in ET. Keep the two Michigan State sports distinct.",
+        "Show current matchup and projected final per verified league. Add only a short actionable alert. No routine opinions, holds or waiver analysis. Read only."
       ]
     },
     {
       "key": "world",
       "label": "World",
-      "priority": "medium",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "ranked",
       "topics": [
-        "Taiwan Strait and China tensions affecting TSMC or semiconductor supply",
-        "U.S. and allied chip/AI-hardware export controls and their international supply consequences",
-        "Memory-supply geopolitics in South Korea and China; country-level energy and power policy constraining data-center buildout"
+        "Major international developments with practical consequences, including policy, supply and travel"
       ],
       "rules": [
         "Frame the change in compute supply, cost or portfolio exposure. Attribute government and vendor projections; distinguish enacted measures, factory output and shipments from promises."
@@ -120,11 +110,11 @@
     {
       "key": "us",
       "label": "U.S.",
-      "priority": "medium",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "ranked",
       "topics": [
-        "Export-control enforcement, AI/chip antitrust, tax and energy policy affecting data centers, and engineer labor markets"
+        "Major US developments, including policy, labor markets, travel and energy"
       ],
       "rules": [
         "State the legal or economic mechanism, jurisdiction, effective date, affected parties and implementation status. Explain cost, competition or portfolio consequences.",
@@ -134,8 +124,8 @@
     {
       "key": "science",
       "label": "Science",
-      "priority": "medium",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "ranked",
       "topics": [
         "Materials and lithography, including High-NA EUV adoption by TSMC, Samsung and Intel",
@@ -151,7 +141,7 @@
       "key": "opinion",
       "label": "Opinion",
       "priority": "selective",
-      "cadence": "daily-signal-check",
+      "cadence": "conditional",
       "placement": "rail",
       "topics": [
         "Evidence-led arguments on AI economics, semiconductor geopolitics and market structure by writers with demonstrated domain depth"
@@ -164,11 +154,11 @@
     {
       "key": "arts",
       "label": "Arts",
-      "priority": "modest",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "rail",
       "topics": [
-        "AI in film, music and publishing; creator economics, training-data licensing/copyright, and creative-industry labor"
+        "Significant film, music and publishing developments beyond the recommendations in Culture & Leisure"
       ],
       "rules": [
         "Explain technical reality and human consequence. Mainstream exhibition and season-preview coverage merits only a brief when useful."
@@ -177,8 +167,8 @@
     {
       "key": "style",
       "label": "Style",
-      "priority": "low-to-moderate",
-      "cadence": "daily-signal-check",
+      "priority": "selective",
+      "cadence": "conditional",
       "placement": "rail",
       "topics": [
         "Remote/hybrid work economics, engineering compensation and relocation, tech culture, and practical logistics for a Michigan engineer who travels for work"
@@ -194,26 +184,24 @@
       "cadence": "conditional",
       "placement": "rail",
       "topics": [
-        "Flight disruption, airline operations, concrete fares/costs, transit logistics, timing and trip weather",
-        "Colorado and Mountain West national parks and outdoor destinations"
+        "Confirmed travel starting within seven days or underway, destination weather during the stay, conference news and logistics",
+        "Disruptions, cancellations, schedule or venue changes and outdoor conditions"
       ],
       "rules": [
-        "Use confirmed current travel plans, not an old Boulder trip. Date prices, quote conditions and schedules; state what changes for the next trip.",
-        "Skip luxury, society and aspirational travel."
+        "Use latest confirmations. Recheck daily while away and report material changes. Give local destination times and only forecast dates supported by the source."
       ]
     },
     {
       "key": "michigan-region",
       "label": "Michigan / Region",
-      "priority": "low",
-      "cadence": "conditional",
-      "placement": "rail",
+      "priority": "high",
+      "cadence": "daily-signal-check",
+      "placement": "ranked",
       "topics": [
-        "Saline, Ann Arbor and Michigan developments with meaningful local practical or national-business consequence"
+        "Saline, Ann Arbor and Washtenaw County openings, closures, public projects, events, trail access and local changes"
       ],
       "rules": [
-        "Michigan and Ann Arbor outrank New York regional news. Omit routine regional filler or use one line.",
-        "Bank earnings, credit conditions, media-industry business and Fed-adjacent signals belong in Business or U.S., regardless of their New York dateline."
+        "Name the affected place, dates, who is affected and what changes. Favor concrete local impact."
       ]
     },
     {
@@ -236,13 +224,15 @@
       "cadence": "every-edition",
       "placement": "front",
       "topics": [
-        "Recent Gmail threads that require action or materially change plans",
-        "Google Calendar events for today and the next three calendar days"
+        "Recent actionable mail and changes of plans",
+        "Today and the next seven dates, including ongoing trips and confirmed plans. Display today and the next three dates in the agenda.",
+        "Birthdays and holidays a week ahead and on the day, conferences, ticketed events and outdoor outings"
       ],
       "rules": [
         "Summarize only important or actionable mail; include why it matters.",
         "Separate today's agenda from the three-day look-ahead.",
-        "Do not expose unnecessary private message or attendee details."
+        "Do not expose unnecessary private message or attendee details.",
+        "Use the full window for personal follow-ups. Reconcile the latest private evidence and public notices. Include one personal idea only if grounded."
       ]
     },
     {
@@ -267,8 +257,8 @@
     {
       "key": "outdoors-field",
       "label": "Outdoors & Field",
-      "cadence": "conditional",
-      "placement": "rail",
+      "cadence": "daily-signal-check",
+      "placement": "ranked",
       "topics": [
         "Seasonal bird activity, migration alerts, notable sightings, and eBird trends around Saline, Ann Arbor, and Washtenaw County",
         "Photography fieldcraft, post-processing, and seasonal outing ideas with Alicia",
@@ -279,23 +269,21 @@
         "Avoid gear churn; recommend equipment only when it solves a concrete field problem.",
         "Reuse verified forecast facts from the Weather desk instead of researching a duplicate forecast."
       ],
-      "priority": "selective"
+      "priority": "high"
     },
     {
       "key": "culture-leisure",
       "label": "Culture & Leisure",
-      "cadence": "conditional",
-      "placement": "rail",
+      "cadence": "daily-signal-check",
+      "placement": "ranked",
       "topics": [
-        "Vegetarian recipes, cooking technique, seasonal ingredients, and exceptional Saline or Ann Arbor restaurant ideas",
-        "Electronic, rock, and classical releases or performances with the listening time commitment stated",
-        "Science fiction and media in the orbit of Star Trek and The X-Files, including shared viewing ideas with Alicia"
+        "Science fiction series, films and screenings, including Star Trek and The X-Files interests",
+        "Electronic, rock and classical recordings, concerts and local performances"
       ],
       "rules": [
-        "Choose things worth the reader's downtime, not entertainment-industry churn.",
-        "Skip broad restaurant-scene coverage outside the local area."
+        "Give a concrete reason to watch or listen and the runtime or event date when known. Cooking and restaurants are low priority."
       ],
-      "priority": "selective"
+      "priority": "high"
     }
   ]
 }

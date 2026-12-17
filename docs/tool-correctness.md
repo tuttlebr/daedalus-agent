@@ -163,11 +163,79 @@ renderer inputs retain their existing types; Python preparation does not apply
 this compatibility decoding. The original provider call remains in model history,
 and a valid decoded edition executes once with the same call ID.
 
+For an interactive briefing, the Agent can also receive a valid edition
+with extra fields beside it. It rebuilds the one-argument envelope only
+for a single call to the local renderer. Recognized sections move inside
+the edition. Conflicting values, invalid sections and oversized envelopes
+remain subject to normal rejection. The runtime drops unrelated wrapper
+metadata only after the reconstructed call passes the full tool schema.
+Content validation and HTML checks still run before delivery.
+
+The same check handles a v1 edition with a redundant masthead title or a
+null lead image. It preserves titles inside the newspaper. Fantasy rows
+supplied beside the scoreboard can move into `scoreboard.fantasy`. The
+Agent accepts the spellings `league_name`, `current_score`, `projected_final`
+and `projection` when their values agree with any existing fields. A number
+becomes display text, a null score or projection becomes “Unavailable” and
+a blank alert disappears. A missing required field still fails. The Agent
+never creates an ESPN reference, drops a row or chooses between conflicting
+scores. The renderer still requires ESPN evidence for every fantasy row.
+
+[Daily Daedalus](../skills/daily-summary/SKILL.md) uses the same local
+calendar bounds in Rust and Python. The exclusive end is midnight after
+the same weekday next week. Today’s agenda and three-day preview remain
+separate from dated follow-ups. A follow-up cites the checked Calendar or
+Gmail source alongside supporting public pages. Memory helps identify
+connections, while the latest confirmation or cancellation governs the plan.
+
+The [editorial policy](../skills/daily-summary/references/edition-policy.json)
+gives local news, photography and birding, sci-fi and music a daily search
+alongside engineering. The model supplies a headline and a one-sentence
+takeaway for each story. Only personally applicable alerts qualify for
+Health. The renderer checks for a confirmation flag without collecting
+health details. It checks source references and dates for personal updates,
+links each team row to its schedule and requires ESPN for fantasy scores.
+The model remains responsible for checking the facts against those sources.
+
+For a standard interactive request such as “Fetch my daily summary,” the
+Agent uses `workflow.daily_summary_discovery_queries` on the first eligible
+discovery call after the daily skill loads. It uses public categories in
+the source plan and checks the resulting arguments against the advertised
+tool schema. Focused prompts and later steering keep their specified scope.
+The model must still follow up when feeds lack local coverage.
+
+Once ESPN exposes `get_matchups` during standard briefing research, the
+Agent prompts the model to check both in-season leagues in parallel. When
+the local skill loader is available, the request also includes the private
+identity section of `espn-fantasy-football`. Keep that section under
+`Resolve identity once`. The skill remains the single source of team IDs.
+If the section is missing, load the skill before making a league read. With
+one distinct league checked, the reminder asks for the other league. A bye,
+a failed read or two weeks of results for one league still leave the second
+league open. The reminder stops after both attempts, on steering or when
+research ends. Only verified results belong on the scoreboard.
+
+The model sees one copy of matching structured and text data from Gmail,
+Calendar and ESPN. Large pages can use excerpts after the user-scoped
+archive accepts the original. Schedule excerpts prioritize nearby games
+using the skill’s local date. The retriever can reopen omitted content.
+A cache failure leaves the full page available.
+
+After a successful read, an opened interactive briefing stream gets one
+extra inactivity interval capped at 60 additional seconds. The first event
+still has the usual deadline. The Agent records item counts and maximum
+gaps without logging content. A silent retry with no published answer
+triggers one tool-free synthesis from completed receipts. If that also
+times out, an unredirected run can still show a current sourced NWS
+forecast. Unsupported or stale forecasts stay out. The Agent discards
+incomplete tool arguments and keeps the overall run deadline.
+
 During a daily briefing, the model can finish a Responses turn with unreadable
 function arguments after research has succeeded. The Agent discards every
 proposal in that turn. If the renderer is available and a model round remains,
-the Agent requests a fresh edition using the collected evidence. Only the
-renderer is available during recovery.
+the Agent requests a fresh edition using the collected evidence. It names
+the renderer, sets `parallel_tool_calls` to `false` for that request and
+accepts exactly one renderer call. Research keeps its usual concurrency.
 
 A schema rejection reports the invalid fields before rendering and can get
 one correction. The renderer separately allows four submissions per request,
@@ -185,7 +253,10 @@ own checks. Each correction must still pass the sourcing and HTML checks.
 
 If the next response is unreadable again, requests a different tool, or runs
 out of corrections, the Agent asks for a sourced text briefing. This also
-covers an unavailable renderer or an exhausted iteration budget. The final
+covers an unavailable renderer. If the last research round ends with a
+read or a rejected batch, an unsteered interactive briefing with automatic
+tool selection and a successful receipt gets one final text request.
+The Agent keeps the original call IDs and error receipts. The final
 request has tools disabled and is capped by
 `workflow.daily_summary_synthesis_retry_timeout_seconds` (75 seconds as shipped).
 

@@ -63,6 +63,50 @@ class _Escape(BaseException):
     """A non-Exception escape that bypasses the handler's own error result."""
 
 
+@pytest.mark.parametrize("name", ["daily-summary", "other-skill", None])
+def test_python_preparation_reports_only_confirmed_daily_loads(monkeypatch, name):
+    import asyncio
+
+    monkeypatch.setitem(sys.modules, "redis.asyncio", SimpleNamespace(Redis=object))
+    import daedalus_runtime.service as service
+    from agent_skills.load_events import main_skill_loaded
+
+    async def invoke(_args):
+        if name:
+            main_skill_loaded(name)
+        return "daily-summary"
+
+    async def get_function(_tool):
+        return SimpleNamespace(ainvoke=invoke)
+
+    async def optimize(content, **_kwargs):
+        return SimpleNamespace(content=content)
+
+    monkeypatch.setattr(service, "optimize_tool_content", optimize)
+    routed = []
+    selection = SimpleNamespace(
+        source="skill_load",
+        effective="high",
+        skill_loaded=lambda event, _: routed.append(event.skill_name),
+    )
+    tools = SimpleNamespace(
+        registry=SimpleNamespace(get_function=get_function),
+        config={"functions": {"agent_skills_tool": {"_type": "agent_skills"}}},
+        routing={},
+        outputs=None,
+        compaction=None,
+    )
+    call = service.ToolCall(name="agent_skills_tool", arguments={})
+    run = service.RunContext("reader", "query", {call.name}, set(), selection, 0)
+    result = asyncio.run(service.ToolService.call(tools, call, run, None))
+    assert result.get("loaded_skills") == (
+        ["daily-summary"] if name == "daily-summary" else None
+    )
+    assert routed == ([name] if name else [])
+    assert result["model_profile"] == "high"
+    assert "executor_state" not in result
+
+
 def _explicit_call(monkeypatch, call, executor_state):
     import asyncio
 

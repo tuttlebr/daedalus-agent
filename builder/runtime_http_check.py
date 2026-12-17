@@ -441,6 +441,8 @@ class Peers:
                             "RENDERER_MISSING_FIELDS",
                             *RENDERER_WIRE_CASES,
                             "RENDERER_SUCCESS",
+                            "RENDERER_WRAPPER",
+                            "RENDERER_OPTIONALS",
                             "RENDERER_ENCODED",
                             "SKILL_ROUTE",
                             "AUTONOMY_OUTPUT",
@@ -603,6 +605,8 @@ class Peers:
                     assert result_count == (
                         5 if scenario == "RENDERER_EXHAUSTED" else 4
                     )
+                    if "DELAYED_TEXT" in serialized:
+                        time.sleep(2)
                     assert "HTML edition could not be validated" in serialized
                     assert "function_call_output" in serialized
                     text = "The HTML edition could not be validated. Sourced briefing from retained evidence."
@@ -728,6 +732,8 @@ class Peers:
                         if scenario
                         in (
                             "RENDERER_SUCCESS",
+                            "RENDERER_WRAPPER",
+                            "RENDERER_OPTIONALS",
                             "RENDERER_ENCODED",
                             "RENDERER_MISSING_FIELDS",
                         )
@@ -759,6 +765,13 @@ class Peers:
                         and has_result
                     ):
                         names = ["briefing_renderer_tool"]
+                        if (
+                            scenario == "RENDERER_WIRE_REPAIR"
+                            and isinstance(body.get("tool_choice"), dict)
+                            and body.get("parallel_tool_calls") is not False
+                        ):
+                            # A provider may return multiple calls to the same tool.
+                            names *= 2
                     if scenario == "AUTONOMY_OUTPUT" and has_result:
                         names = ["submit_autonomous_result"]
                         assert [tool["name"] for tool in body["tools"]] == names
@@ -888,6 +901,8 @@ class Peers:
                             )
                         if name == "briefing_renderer_tool" and scenario in (
                             "RENDERER_SUCCESS",
+                            "RENDERER_WRAPPER",
+                            "RENDERER_OPTIONALS",
                             "RENDERER_EXHAUSTED",
                             "RENDERER_ENCODED",
                             "RENDERER_MISSING_FIELDS",
@@ -906,6 +921,31 @@ class Peers:
                                     / "tests/fixtures/daily_summary_dense_edition.json"
                                 ).read_text()
                             )
+                            if scenario in RENDERER_WIRE_CASES:
+                                day = edition["day_ahead"]
+                                day["follow_ups"] = [
+                                    {
+                                        "kind": "conference",
+                                        "date": "2026-10-09",
+                                        "title": "Conference opening moved",
+                                        "body": "The opening session will be in Hall B.",
+                                        "sources": [
+                                            day["email_calendar"]["source"],
+                                            {
+                                                "kind": "web",
+                                                "url": "https://example.org/program",
+                                                "label": "Organizer",
+                                            },
+                                        ],
+                                    }
+                                ]
+                            if scenario == "RENDERER_OPTIONALS":
+                                edition["lead"]["figure"] = None
+                                edition["title"] = "REDUNDANT_MASTHEAD"
+                                rows = edition["scoreboard"].pop("fantasy")
+                                rows[0]["alert"] = None
+                                rows[0]["projected_final"] = rows[0].pop("projected")
+                                edition["fantasy"] = rows
                             if scenario == "RENDERER_MISSING_FIELDS" and not has_result:
                                 del (
                                     edition["policy_version"],
@@ -928,6 +968,7 @@ class Peers:
                                         0,
                                         {
                                             "headline": lead["headline"],
+                                            "dek": lead["dek"],
                                             "blocks": [
                                                 {
                                                     "type": "paragraph",
@@ -945,6 +986,14 @@ class Peers:
                                     else edition
                                 }
                             )
+                            if scenario == "RENDERER_WRAPPER":
+                                # A complete canonical edition inside a noisy call envelope.
+                                arguments = json.dumps(
+                                    {
+                                        "edition": edition,
+                                        "metadata": {"label": "DISCARDED_WRAPPER"},
+                                    }
+                                )
                             if scenario in RENDERER_WIRE_CASES and not isinstance(
                                 body.get("tool_choice"), dict
                             ):
@@ -1434,6 +1483,7 @@ def check(
             "llm_name": "main",
             "tools": ["current_datetime_tool", "fixture_mcp"],
             "max_iterations": 8,
+            "daily_summary_synthesis_retry_timeout_seconds": 1,
             "parallel_tool_calls": True,
             "tool_output_compaction_enabled": bool(redis_image),
             "instructions": "Follow user directions and retain completed tool results.",
@@ -2321,6 +2371,27 @@ def check(
                 assert "Function Complete: briefing_renderer_tool" in rendered, rendered
                 assert len(peers.requests) == before + 1
                 before = len(peers.requests)
+                wrapped = chat(
+                    "Run my daily briefing. RENDERER_WRAPPER", "renderer-wrapper"
+                )
+                assert len(peers.requests) == before + 1
+                assert wrapped.count("Function Start: briefing_renderer_tool") == 1
+                assert "<!doctype html>" in wrapped.lower()
+                assert "DISCARDED_WRAPPER" not in wrapped
+                before = len(peers.requests)
+                optional = chat(
+                    "Run my daily briefing. RENDERER_OPTIONALS", "renderer-optionals"
+                )
+                assert len(peers.requests) == before + 1
+                assert optional.count("Function Start: briefing_renderer_tool") == 1
+                assert (
+                    "<!doctype html>" in optional.lower()
+                    and "</html>" in optional.lower()
+                )
+                assert "REDUNDANT_MASTHEAD" not in optional
+                assert "Example League A" in optional and "Example League B" in optional
+                assert "108–107" in optional and "Fill the open RB slot" in optional
+                before = len(peers.requests)
                 corrected = chat(
                     "Run my daily briefing. RENDERER_MISSING_FIELDS",
                     "renderer-missing-fields",
@@ -2355,6 +2426,10 @@ def check(
                     assert (
                         repaired.count("Function Complete: current_datetime_tool") == 1
                     )
+                    assert "Conference opening moved" in repaired
+                    assert (
+                        "Next game (ET)" in repaired and "Projected final" in repaired
+                    )
                     executions = {
                         "RENDERER_WIRE_DUPLICATE": 2,
                         "RENDERER_WIRE_CORRECTIONS": 4,
@@ -2364,6 +2439,10 @@ def check(
                         == executions
                     )
                     repairs = peers.requests[before + 2 :]
+                    assert all(
+                        request["parallel_tool_calls"] is True
+                        for request in peers.requests[before : before + 2]
+                    )
                     assert len(repairs) == executions + (
                         scenario == "RENDERER_WIRE_SCHEMA"
                     )
@@ -2373,6 +2452,7 @@ def check(
                             "briefing_renderer_tool"
                         ]
                         assert repair["tool_choice"]["name"] == "briefing_renderer_tool"
+                        assert repair["parallel_tool_calls"] is False
                     for index, repair in enumerate(repairs[1:]):
                         continuation = repair["input"]
                         renderer_id = next(
@@ -2445,6 +2525,18 @@ def check(
                 )
                 # retain exact evidence
                 assert clock_result in requests[-1]["input"]
+                peers.calls.clear()
+                before = len(peers.requests)
+                delayed = chat(
+                    "Run my daily briefing. RENDERER_FALLBACK DELAYED_TEXT",
+                    "renderer-fallback-deadline",
+                )
+                assert '"finish_reason":"error"' in delayed, delayed
+                assert "Sourced briefing from retained evidence" not in delayed
+                assert len(peers.requests) == before + 4
+                assert peers.requests[-1]["tool_choice"] == "none"
+                assert not peers.requests[-1].get("tools")
+                assert peers.calls == ["next_read"]
                 peers.calls.clear()
                 ignored = chat(
                     "Run my daily briefing. RENDERER_FALLBACK IGNORE_FALLBACK",

@@ -280,23 +280,36 @@ and refresh locks remain compatible with the rollback image.
 
 ## Timeouts and tool concurrency
 
-`DAEDALUS_LLM_TIMEOUT` sets the model inactivity timeout in seconds, from 1 to 3600. A model call times out when no stream event arrives within that time,
-counted from the request until the first event and then between events; every
-received event, including private reasoning and tool-argument fragments, resets
-it. A response that keeps streaming is not cut off. A silent attempt is retried
-like a transport failure within the model's `max_retries`: visible text is kept,
-the model is asked to continue without repeating it, and tool calls from the
-failed attempt never run. The daily-briefing text-only synthesis attempt also has
-a total cap, `workflow.daily_summary_synthesis_retry_timeout_seconds`, and is not
-retried. The runtime enforces a separate 30-minute deadline for the entire agent
-run, including model and tool calls; that deadline bounds total model time.
+`DAEDALUS_LLM_TIMEOUT` accepts 1 to 3600 seconds. It bounds the wait for
+the first model event and the gaps between subsequent events. The Agent
+resets the timer on decoded events, including private reasoning and tool
+arguments. On retry it retains visible text, requests a continuation and
+discards tool proposals from the incomplete response. The entire run has a
+separate 30-minute deadline.
 
-Keep the inactivity timeout short enough for retries to finish within the
-run deadline. The [home values](../custom-values.yaml) set
-`DAEDALUS_LLM_TIMEOUT=60` and `DAEDALUS_LLM_MAX_RETRIES=1` on the backend
-pod. These settings override the imported environment Secret. Two silent
-attempts take about two minutes including backoff. The retry budget also
-applies to other retryable model errors.
+The [home values](../custom-values.yaml) set `DAEDALUS_LLM_TIMEOUT=60` and
+`DAEDALUS_LLM_MAX_RETRIES=1` on the backend pod. These settings override
+the imported environment Secret. Two attempts without any model events take
+about two minutes including backoff.
+
+After a successful read, an interactive daily briefing allows up to 60
+additional seconds between events on an opened stream. With the home
+settings this gives the provider 120 seconds to deliver a batch of tool
+arguments. Inspect `briefing_stream_activity` for event counts and maximum
+gaps. If both attempts stall before publishing an answer, the Agent can
+make one tool-free request for a [sourced summary](tool-correctness.md).
+The original inactivity limit and the total
+`workflow.daily_summary_synthesis_retry_timeout_seconds` cap both apply to
+that request. It has no retries. Rust and Python preparation pass the same
+limit to the runtime. An older Python service that omits the limit leaves
+the runtime on its 75-second default. Upgrade both components together to
+apply a custom value.
+
+Check `briefing_renderer_retry` and `briefing_text_fallback` even on a
+completed run. With `reason=renderer_not_returned`, `call_shape` distinguishes
+a missing call, a different tool and multiple calls without logging names
+or arguments. A last-round text answer can use the completed reads without
+starting another research round.
 
 The HTTP response stream sends a keepalive comment after 15 seconds without
 output, including during preparation and quiet model waits. These comments

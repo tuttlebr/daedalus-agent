@@ -232,5 +232,14 @@ RUN apt-get update && \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libdbus-1-3)" ge 1.14.10-4ubuntu4.2 && \
     rm -rf /var/lib/apt/lists/*
 
+# The Agent and its worker run with fixed identities. This final service
+# image needs name lookup, but has no OS login or account provisioning.
+# Ubuntu marks login essential for a general-purpose system. Remove only
+# these two packages after all package installation has finished.
+RUN accounts="$(sha256sum /etc/passwd /etc/group /etc/shadow)" && \
+    dpkg --purge --force-remove-essential login passwd && \
+    test "$accounts" = "$(sha256sum /etc/passwd /etc/group /etc/shadow)" && \
+    getent passwd 1000 >/dev/null && apt-get check
+
 USER 1000:1000
 ENTRYPOINT ["python", "entrypoint.py"]

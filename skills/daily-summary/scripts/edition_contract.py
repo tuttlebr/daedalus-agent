@@ -291,7 +291,7 @@ def prepare_edition(value: dict[str, Any]) -> tuple[dict[str, Any], ValidationEr
 
     def prepare(item, path, field="", sports=False):
         if isinstance(item, dict):
-            sports = sports or item.get("desk_key") == "sports"
+            sports = sports or field == "scoreboard" or item.get("desk_key") == "sports"
             return {
                 key: prepare(child, f"{path}.{key}", key, sports)
                 for key, child in item.items()
@@ -304,7 +304,7 @@ def prepare_edition(value: dict[str, Any]) -> tuple[dict[str, Any], ValidationEr
         if isinstance(item, str):
             # A schedule can give the month without confirming the exact date
             # or time. Preserve that uncertainty without guessing which is missing.
-            if sports and field in {"text", "paragraphs"}:
+            if sports and field in {"text", "paragraphs", "next"}:
                 item = _PENDING_DATE.sub(r"\1 (details pending)", item)
             if issue := copy_issue(item, field=field):
                 errors.append(f"{path} {issue}")

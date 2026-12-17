@@ -107,6 +107,7 @@ class DaybookParser(HTMLParser):
         self.sources: list[SourceRecord] = []
         self._source_stack: list[SourceRecord] = []
         self.day_ahead_attrs: dict[str, dict[str, str]] = {}
+        self.score_rows: list[dict[str, str]] = []
         self.story_attrs: list[dict[str, str]] = []
         self.lead_story_attrs: list[dict[str, str]] = []
         self.edition_strap_count = 0
@@ -229,6 +230,8 @@ class DaybookParser(HTMLParser):
                 record.links.append(values.get("href", ""))
             if self._figure_stack and "figcaption" in self.stack:
                 self._figure_stack[-1].caption_links.append(values.get("href", ""))
+        elif tag == "tr" and "data-score-row" in values:
+            self.score_rows.append(values)
         elif tag == "article" and "data-story" in values:
             self.story_attrs.append(values)
             if "data-lead-story" in values:
@@ -507,7 +510,7 @@ def validate_daybook(
 
     if manifest.lead_desk not in {
         item["key"] for item in policy.desks
-    } or manifest.lead_desk in {"opinion", "weather", "email-calendar"}:
+    } or manifest.lead_desk in {"opinion", "weather", "email-calendar", "sports"}:
         errors.append("selected lead must be a policy news desk")
     if parser.external_assets or parser.duplicate_ids:
         errors.append(
@@ -684,6 +687,20 @@ def validate_daybook(
     statuses = {item["key"]: item.get("status") for item in manifest.desks}
     reported_keys = {attrs.get("data-desk-key", "") for attrs in parser.story_attrs}
     reported_keys.update(parser.day_ahead_attrs)
+    if parser.score_rows:
+        reported_keys.add("sports")
+        if statuses.get("sports") != "covered" or "sports" not in parser.ids:
+            errors.append("scoreboard requires a covered Sports section")
+        for row in parser.score_rows:
+            kind = {"teams": "web", "fantasy": "tool"}.get(row["data-score-row"])
+            if not kind or row.get("data-source-kind") != kind:
+                errors.append("scoreboard row needs the appropriate source")
+            if kind == "tool" and "espn_mcp_server" not in row.get(
+                "data-source-ref", ""
+            ).split(","):
+                errors.append("fantasy row requires ESPN evidence")
+    if any(attrs.get("data-desk-key") == "sports" for attrs in parser.story_attrs):
+        errors.append("Sports must be a scoreboard")
     for key, status in statuses.items():
         if status == "covered" and key not in reported_keys:
             errors.append(f"covered desk {key} must have reporting")

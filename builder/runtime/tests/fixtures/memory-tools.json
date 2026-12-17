@@ -3903,14 +3903,11 @@
           "body": {
             "query": {
               "$string_parts": [
-                "Daily\tSUMMARY daily summary daily briefing complete user profile complete intere",
-                "st inventory weather locale location timezone commute calendar commitments email",
-                " work projects AI infrastructure NVIDIA LLM inference optimization robotics Kube",
-                "rnetes cluster status k8s_mcp_server read-only operations status sports teams le",
-                "agues hobbies music culture media reading sources preferences routines prioritie",
-                "s recommendations required live desks coverage ledger quiet unavailable fenced H",
-                "TML code block standalone HTML skill resources validator llm_sandbox_tool load_s",
-                "kill agent_skills_tool"
+                "Daily\tSUMMARY daily summary reader preferences recent changes interests Saline A",
+                "nn Arbor birding photography outings science fiction music concerts local news t",
+                "echnical deep dives sports teams fantasy leagues birthdays holidays upcoming and",
+                " active travel conferences tickets plans cancellations recent reminders already ",
+                "reported updates relevant safety alerts"
               ]
             },
             "budget": "mid",
@@ -4933,14 +4930,11 @@
           "body": {
             "query": {
               "$string_parts": [
-                "morning brief daily summary daily briefing complete user profile complete intere",
-                "st inventory weather locale location timezone commute calendar commitments email",
-                " work projects AI infrastructure NVIDIA LLM inference optimization robotics Kube",
-                "rnetes cluster status k8s_mcp_server read-only operations status sports teams le",
-                "agues hobbies music culture media reading sources preferences routines prioritie",
-                "s recommendations required live desks coverage ledger quiet unavailable fenced H",
-                "TML code block standalone HTML skill resources validator llm_sandbox_tool load_s",
-                "kill agent_skills_tool"
+                "morning brief daily summary reader preferences recent changes interests Saline A",
+                "nn Arbor birding photography outings science fiction music concerts local news t",
+                "echnical deep dives sports teams fantasy leagues birthdays holidays upcoming and",
+                " active travel conferences tickets plans cancellations recent reminders already ",
+                "reported updates relevant safety alerts"
               ]
             },
             "budget": "mid",
@@ -6949,14 +6943,11 @@
           "body": {
             "query": {
               "$string_parts": [
-                "catch me up on today daily summary daily briefing complete user profile complete",
-                " interest inventory weather locale location timezone commute calendar commitment",
-                "s email work projects AI infrastructure NVIDIA LLM inference optimization roboti",
-                "cs Kubernetes cluster status k8s_mcp_server read-only operations status sports t",
-                "eams leagues hobbies music culture media reading sources preferences routines pr",
-                "iorities recommendations required live desks coverage ledger quiet unavailable f",
-                "enced HTML code block standalone HTML skill resources validator llm_sandbox_tool",
-                " load_skill agent_skills_tool"
+                "catch me up on today daily summary reader preferences recent changes interests S",
+                "aline Ann Arbor birding photography outings science fiction music concerts local",
+                " news technical deep dives sports teams fantasy leagues birthdays holidays upcom",
+                "ing and active travel conferences tickets plans cancellations recent reminders a",
+                "lready reported updates relevant safety alerts"
               ]
             },
             "budget": "mid",

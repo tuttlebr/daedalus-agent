@@ -301,6 +301,9 @@ class ToolService:
             "research_budget_seconds": float(
                 self.workflow.get("daily_summary_research_budget_seconds", 300)
             ),
+            "synthesis_retry_timeout_seconds": float(
+                self.workflow.get("daily_summary_synthesis_retry_timeout_seconds", 75)
+            ),
             "repeated_error_limit": int(
                 self.workflow.get("loop_guard", {}).get("repeated_error_limit", 4)
             )
@@ -323,9 +326,11 @@ class ToolService:
         loaded_skills = []
 
         def skill_loaded(event):
-            if explicit:
+            # The Agent reads the trusted briefing clock only on a confirmed
+            # daily skill load. Python preparation still owns model selection.
+            if explicit or event.skill_name == "daily-summary":
                 loaded_skills.append(event.skill_name)
-            else:
+            if not explicit:
                 run.selection.skill_loaded(event, self.routing)
 
         with trace.use_span(
@@ -390,8 +395,9 @@ class ToolService:
                 result["content"] = optimized.content
             if not explicit and run.selection.source == "skill_load":
                 result["model_profile"] = run.selection.effective
-            if explicit:
+            if explicit or loaded_skills:
                 result["loaded_skills"] = loaded_skills
+            if explicit:
                 result["executor_state"] = {
                     "attempts": dict(run.artifacts.attempts),
                     "briefing_execution": run.artifacts.briefing_execution,

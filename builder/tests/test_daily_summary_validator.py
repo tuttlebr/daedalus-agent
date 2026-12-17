@@ -100,7 +100,7 @@ def test_validator_accepts_renderer_output_with_source_image(tmp_path):
     assert report["metrics"]["manifest_desks"] == len(_policy()["desks"])
     assert report["metrics"]["required_policy_desks"] == len(_policy()["desks"])
     assert report["metrics"]["source_images"] == 1
-    assert report["metrics"]["stories"] == 16
+    assert report["metrics"]["stories"] == 13
     assert report["metrics"]["words"] > 500
 
 
@@ -252,7 +252,7 @@ def test_validator_rejects_identity_policy_or_fixed_lead_drift(tmp_path):
             'data-desk-key="culture-leisure"',
             1,
         )
-        .replace('data-policy-version="2026-10-02"', 'data-policy-version="old"')
+        .replace('data-policy-version="2026-12-17"', 'data-policy-version="old"')
     )
 
     result, report = _run_validator(tmp_path, html)

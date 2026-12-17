@@ -313,6 +313,62 @@ impl Catalog {
         true
     }
 
+    /// Adapt a single local renderer call before spending a model retry.
+    /// Work on a copy so a conflict or invalid result leaves the original
+    /// available for the standard correction path.
+    pub fn project_edition(&self, call: &mut ToolCall, config: &Value) -> bool {
+        let name = call.function.name.as_str();
+        let Some((schema, _, validator)) = self.entries.get(name) else {
+            return false;
+        };
+        let args = &call.function.arguments;
+        if name != "briefing_renderer_tool"
+            || config["_type"] != "briefing_renderer"
+            || schema["additionalProperties"] != false
+            || schema["properties"]
+                .as_object()
+                .is_none_or(|fields| fields.len() != 1)
+            || args["edition"]["format"] != "daily-daedalus/v1"
+        {
+            return false;
+        }
+        let Some(fields) = schema["properties"]["edition"]["properties"].as_object() else {
+            return false;
+        };
+        let limit = config["max_edition_bytes"]
+            .as_u64()
+            .unwrap_or(200_000)
+            .min(1_000_000);
+        if !fields.contains_key("format") || args.to_string().len() as u64 > limit {
+            return false;
+        }
+        let mut edition = args["edition"].clone();
+        for field in fields.keys() {
+            if let Some(value) = args.get(field) {
+                if edition.get(field).is_some_and(|v| v != value) {
+                    return false;
+                }
+                edition[field] = value.clone();
+            }
+        }
+        if fields.contains_key("generated_at")
+            && fields.contains_key("scoreboard")
+            && !fields.contains_key("title")
+            && crate::briefing::normalize_edition(&mut edition, args).is_none()
+        {
+            return false;
+        }
+        let envelope = serde_json::json!({"edition":edition});
+        if &envelope == args
+            || envelope.to_string().len() as u64 > limit
+            || !validator.is_valid(&envelope)
+        {
+            return false;
+        }
+        call.function.arguments = envelope;
+        true
+    }
+
     pub fn add(&mut self, tool: &ToolDefinition) -> Result<bool> {
         if tool.name.trim().is_empty() || tool.description.trim().is_empty() {
             bail!("Tool catalog contains an unnamed or undocumented tool");
@@ -373,7 +429,13 @@ impl Catalog {
             }
         }
         self.call_ids.extend(batch_ids);
-        Ok(calls
+        Ok(self.check_arguments(calls, allowed))
+    }
+
+    /// Revalidate policy-supplied arguments for an already admitted batch.
+    /// Never register the provider's call IDs twice.
+    pub fn check_arguments(&self, calls: &[ToolCall], allowed: &[ToolDefinition]) -> Vec<String> {
+        calls
             .iter()
             .map(|call| {
                 let name = call.function.name.as_str();
@@ -388,7 +450,7 @@ impl Catalog {
                 }
                 argument_problem(schema, validator, &call.function.arguments)
             })
-            .collect())
+            .collect()
     }
 }
 
@@ -548,6 +610,108 @@ mod tests {
         assert!(errors[0].contains("required"));
         assert!(!errors[0].contains("private"));
         assert!(!errors[0].contains("SECRET_VALUE"));
+    }
+
+    #[test]
+    fn renderer_envelope_preserves_sections_and_rejects_conflicts_and_invalid_drafts() {
+        let tool = ToolDefinition {
+            name: "briefing_renderer_tool".into(),
+            description: "Render".into(),
+            parameters: json!({
+            "type":"object","additionalProperties":false,"required":["edition"],"properties":{
+                "edition":{"type":"object","additionalProperties":false,"required":["format","lead"],"properties":{
+                    "format":{"const":"daily-daedalus/v1"},"lead":{"type":"string"},"scoreboard":{"type":"object"}}}}}),
+        };
+        let mut catalog = Catalog::default();
+        catalog.add(&tool).unwrap();
+        let cfg = json!({"_type":"briefing_renderer"});
+        let draft = json!({"format":"daily-daedalus/v1","lead":"Local event"});
+        let mut good = call(
+            "once",
+            &tool.name,
+            json!({"edition":draft,"scoreboard":{},"metadata":"outside"}),
+        );
+        assert!(catalog.project_edition(&mut good, &cfg));
+        assert_eq!(
+            good.function.arguments,
+            json!({"edition":{"format":"daily-daedalus/v1","lead":"Local event","scoreboard":{}}})
+        );
+        assert!(
+            catalog
+                .check_batch(&[good], std::slice::from_ref(&tool))
+                .unwrap()[0]
+                .is_empty()
+        );
+        for args in [
+            json!({"edition":draft,"lead":"conflict"}),
+            json!({"edition":draft,"scoreboard":true}),
+            json!({"edition":{"format":"daily-daedalus/v1","lead":"Local","title":"nested"},"meta":true}),
+            json!({"edition":{"format":"daily-daedalus/v1"},"meta":true}),
+            json!({"edition":draft,"meta":"outside"}),
+        ] {
+            let mut proposal = call("invalid", &tool.name, args.clone());
+            let config = if args["meta"] == "outside" {
+                json!({"_type":"other"})
+            } else {
+                cfg.clone()
+            };
+            assert!(!catalog.project_edition(&mut proposal, &config));
+            assert_eq!(proposal.function.arguments, args);
+        }
+    }
+
+    #[test]
+    fn renderer_cleanup_is_atomic_and_requires_the_entire_schema() {
+        let tool = ToolDefinition {
+            name: "briefing_renderer_tool".into(),
+            description: "Daily renderer".into(),
+            parameters: json!({"type":"object","additionalProperties":false,"required":["edition"],
+            "properties":{"edition":{"type":"object","additionalProperties":false,
+            "required":["format","generated_at","lead","scoreboard"],"properties":{
+                "format":{"const":"daily-daedalus/v1"},"generated_at":{"type":"object"},
+                "lead":{"type":"object","properties":{"figure":{"type":"object"}}},
+                "scoreboard":{"type":"object","required":["teams","fantasy"],"properties":{
+                    "teams":{"type":"array"},"fantasy":{"type":"array","maxItems":2,"items":{
+                        "type":"object","required":["league","score","projected","source"],
+                        "properties":{"source":{"type":"object"}}}}}}
+            }}}}),
+        };
+        let mut catalog = Catalog::default();
+        catalog.add(&tool).unwrap();
+        let config = json!({"_type":"briefing_renderer"});
+        let row = json!({"league":"North","score":"10","projected":"11","source":{"refs":["espn_mcp_server"]}});
+        let draft = json!({"format":"daily-daedalus/v1","generated_at":{},"lead":{"figure":null},
+            "title":"Masthead","fantasy":[row]});
+        let mut good = call("clean", &tool.name, json!({"edition":draft}));
+        assert!(catalog.project_edition(&mut good, &config));
+        assert_eq!(
+            good.function.arguments["edition"]["scoreboard"]["fantasy"],
+            json!([row])
+        );
+        assert!(!catalog.project_edition(&mut good, &config));
+        for (key, value) in [
+            ("fantasy", json!([row, row, row])),
+            (
+                "fantasy",
+                json!([{"league":"North","score":"10","projected":"11"}]),
+            ),
+            ("title", json!({"unknown":"body"})),
+            ("lead", json!({"figure":false})),
+            ("scoreboard", json!({"fantasy":[]})),
+            ("extra", json!("ignored?")),
+            ("format", json!("unrelated")),
+        ] {
+            let mut args = json!({"edition":draft});
+            args["edition"][key] = value;
+            let mut proposal = call("invalid", &tool.name, args.clone());
+            assert!(!catalog.project_edition(&mut proposal, &config));
+            assert_eq!(proposal.function.arguments, args);
+        }
+        let mut oversized = call("large", &tool.name, json!({"edition":draft}));
+        assert!(!catalog.project_edition(
+            &mut oversized,
+            &json!({"_type":"briefing_renderer","max_edition_bytes":50})
+        ));
     }
 
     #[test]

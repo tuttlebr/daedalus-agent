@@ -27,6 +27,7 @@ pub fn digest(value: &Value) -> String {
 
 pub fn identity(prepared: &PreparedRun, workflow: &Value) -> String {
     let context: serde_json::Map<String, Value> = [
+        "daily_summary_discovery_queries",
         "max_history",
         "max_history_tokens",
         "context_management_enabled",

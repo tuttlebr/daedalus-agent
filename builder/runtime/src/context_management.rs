@@ -203,6 +203,37 @@ impl<'a> Evidence<'a> {
         })
     }
 
+    pub async fn briefing_page(&self, content: &mut String, url: &str, day: chrono::NaiveDate) {
+        let settings = &self.store.settings;
+        if content.len() < settings.min_chars.max(12000)
+            || content.len() > settings.max_original.saturating_mul(4)
+            || content.contains(output::MARKER)
+            || !content.starts_with('#')
+        {
+            return;
+        }
+        let original = output::chars(content);
+        if original > settings.max_original || original < settings.min_chars.max(12000) {
+            return;
+        }
+        let preview = crate::briefing::page_preview(content, url, day, &self.retriever);
+        let size = output::chars(&preview);
+        if size + settings.min_savings <= original
+            && size as f64 <= settings.ratio * original as f64
+            && self
+                .store
+                .persist(&self.user, content, &output::reference(content))
+                .await
+        {
+            tracing::info!(
+                event = "briefing_page_compacted",
+                original_chars = original,
+                compacted_chars = size
+            );
+            *content = preview;
+        }
+    }
+
     pub fn register(&mut self, tag: usize, name: &str, args: &Value, content: &str) {
         if content.len() < 256
             || content.contains(output::MARKER)

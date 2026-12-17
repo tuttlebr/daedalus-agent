@@ -1,6 +1,6 @@
 {
   "format": "daily-daedalus/v1",
-  "policy_version": "2026-10-02",
+  "policy_version": "2026-12-17",
   "generated_at": {
     "iso": "2026-10-02T08:11:00-04:00",
     "display": "Friday, October 2, 2026 · 8:11 a.m. EDT",
@@ -210,7 +210,8 @@
               "type": "paragraph",
               "text": "Recent scheduler work emphasizes topology-aware placement and coordinated lifecycle behavior for distributed inference workers."
             }
-          ]
+          ],
+          "dek": "A shared upstream dependency can stop several racks at once."
         },
         {
           "headline": "Agent Evaluation Gets More Operational",
@@ -224,7 +225,8 @@
               "type": "paragraph",
               "text": "Evaluation guidance increasingly connects answer quality with trajectories, latency, and repeatable regression gates."
             }
-          ]
+          ],
+          "dek": "The tests now measure recovery after a failed tool call."
         }
       ]
     },
@@ -244,7 +246,8 @@
               "type": "paragraph",
               "text": "Synthetic prices for October 1, 2026: the example company closed at $100.25, up 1.25%; its industry benchmark gained 0.75% and the broad market 0.40%. These values test decimal preservation and are not actual security prices."
             }
-          ]
+          ],
+          "dek": "The two benchmarks closed three hours apart."
         },
         {
           "headline": "A financing commitment is not a powered data center",
@@ -258,7 +261,8 @@
               "type": "paragraph",
               "text": "This fictional report separates announced borrowing from drawn debt, purchased equipment and connected power. Counterparty concentration matters when several projects depend on the same customer’s future spending."
             }
-          ]
+          ],
+          "dek": "The site still needs a grid connection."
         }
       ]
     },
@@ -267,18 +271,19 @@
       "title": "Health",
       "stories": [
         {
-          "headline": "Study size and absolute risk change the headline",
+          "headline": "A safety notice narrows the recall",
           "source": {
             "kind": "web",
-            "label": "Synthetic evidence",
-            "url": "https://example.org/health-fixture"
+            "label": "Synthetic safety notice",
+            "url": "https://example.org/notice"
           },
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Synthetic randomized study, October 2, 2026: events occurred in 10 of 1,000 participants versus 20 of 1,000 over one year. The absolute reduction is 1 percentage point; the relative reduction is 50%. This invented example tests presentation only and supports no medical conclusion."
+              "text": "The synthetic alert directs affected customers to check the lot number before contacting the supplier."
             }
-          ]
+          ],
+          "dek": "The notice covers one production lot."
         }
       ]
     },
@@ -298,7 +303,8 @@
               "type": "paragraph",
               "text": "This synthetic research brief preserves the mechanism: a hypothetical experiment changes the collection angle of an optical system, then compares resolution and depth of focus. A production claim would also need yield, throughput, resist behavior and process-window evidence. An instrument specification alone would not establish factory adoption."
             }
-          ]
+          ],
+          "dek": "A finer pattern comes at the cost of a smaller field."
         }
       ]
     },
@@ -318,84 +324,8 @@
               "type": "paragraph",
               "text": "Use the lower-wind morning period for a short field loop. Favor shoreline and open-edge stops, and keep the photography plan light enough to move when activity shifts."
             }
-          ]
-        }
-      ]
-    },
-    {
-      "desk_key": "sports",
-      "title": "Sports",
-      "stories": [
-        {
-          "headline": "Sunday decisions depend on practice trends and lineup locks",
-          "dek": "Two synthetic leagues illustrate why a weekly bye and an open starting slot require different decisions.",
-          "source": {
-            "kind": "tool",
-            "label": "Synthetic fantasy and practice-report evidence",
-            "refs": ["espn_fantasy_mcp"],
-            "detail": "Fixture only · October 2, 2026, 8:00 a.m. EDT"
-          },
-          "blocks": [
-            {
-              "type": "paragraph",
-              "text": "In Example League A, the team has a weekly bye; Example League B has an unfilled running-back slot. These are invented test scenarios, not the reader’s leagues or current rosters. An illustrative candidate participated fully on Friday after limited work Thursday. A practice trend still requires a separate official game designation."
-            },
-            {
-              "type": "table",
-              "columns": [
-                "Fixture player · week 4",
-                "Snaps",
-                "Targets",
-                "Decision context"
-              ],
-              "rows": [
-                [
-                  "Example starter",
-                  "42 of 60 (70%)",
-                  "6 of 30 (20%)",
-                  "Sunday lock; verify game status"
-                ],
-                [
-                  "Example reserve",
-                  "18 of 60 (30%)",
-                  "2 of 30 (6.67%)",
-                  "Check ownership before waiver advice"
-                ]
-              ]
-            },
-            {
-              "type": "paragraph",
-              "text": "Correction example, October 2: the final fixture total is 42 snaps, superseding the earlier live estimate of 40. The table uses the final number; no real player statistic is asserted."
-            }
-          ]
-        },
-        {
-          "headline": "Steelers Reach the Final Roster Window",
-          "source": {
-            "kind": "web",
-            "label": "Pittsburgh Steelers",
-            "url": "https://www.steelers.com/"
-          },
-          "blocks": [
-            {
-              "type": "paragraph",
-              "text": "The preseason finale is the last broad evaluation before the roster contracts to 53 players."
-            }
-          ]
-        },
-        {
-          "headline": "Michigan State Turns to Opening-Week Preparation",
-          "source": {
-            "kind": "web",
-            "label": "Michigan State Athletics",
-            "url": "https://msuspartans.com/"
-          },
-          "blocks": [
-            {
-              "type": "paragraph",
-              "text": "Camp is giving way to opponent-specific work as the opening Friday approaches."
-            }
-          ]
+          ],
+          "dek": "The east overlook catches the morning light before winds rise."
         }
       ]
     },
@@ -404,18 +334,19 @@
       "title": "Culture & Leisure",
       "stories": [
         {
-          "headline": "A Fast Late-Summer Dinner Before Packing",
+          "headline": "A silent science fiction film returns to Ann Arbor",
           "source": {
             "kind": "web",
-            "label": "The Guardian vegetarian recipes",
-            "url": "https://www.theguardian.com/food/vegetarian"
+            "label": "Example program",
+            "url": "https://example.org/film"
           },
           "blocks": [
             {
               "type": "paragraph",
-              "text": "A cucumber, yoghurt, and toasted-spice curry fits the warm evening and stays within a thirty-minute cooking window."
+              "text": "The local premiere pairs a restored print with an original soundtrack from a Michigan quartet."
             }
-          ]
+          ],
+          "dek": "The first screening includes a live electronic score."
         },
         {
           "headline": "One Focused Listening Hour",
@@ -429,7 +360,8 @@
               "type": "paragraph",
               "text": "Choose one full electronic or classical release rather than a release-roundup playlist; the intended commitment is about sixty minutes."
             }
-          ]
+          ],
+          "dek": "The entire program fits into an hour."
         }
       ]
     },
@@ -449,7 +381,8 @@
               "type": "paragraph",
               "text": "By Example Analyst. This synthetic argument links concentrated buyers to financing exposure; it does not establish a default forecast. Contract duration, customer diversification and cash flow would be material counterevidence."
             }
-          ]
+          ],
+          "dek": "The author questions whether the borrower can absorb a delayed opening."
         }
       ]
     }
@@ -465,7 +398,8 @@
     },
     {
       "desk_key": "health",
-      "status": "covered"
+      "status": "covered",
+      "personal_alert": "confirmed"
     },
     {
       "desk_key": "sports",
@@ -523,5 +457,54 @@
       "desk_key": "culture-leisure",
       "status": "covered"
     }
-  ]
+  ],
+  "scoreboard": {
+    "teams": [
+      {
+        "team": "Steelers",
+        "last": "W 21–17 vs. Browns",
+        "record": "3–1",
+        "next": "at Ravens · Sun Oct 4 · 1 p.m.",
+        "source": {
+          "kind": "web",
+          "label": "Example schedule",
+          "url": "https://example.org/steelers"
+        }
+      },
+      {
+        "team": "Michigan State football",
+        "last": "L 17–20 at Iowa",
+        "record": "2–2",
+        "next": "vs. Illinois · Sat Oct 3 · noon",
+        "source": {
+          "kind": "web",
+          "label": "Example schedule",
+          "url": "https://example.org/msu"
+        }
+      }
+    ],
+    "fantasy": [
+      {
+        "league": "Example League A",
+        "score": "71–68",
+        "projected": "108–107",
+        "source": {
+          "kind": "tool",
+          "label": "ESPN",
+          "refs": ["espn_mcp_server"]
+        }
+      },
+      {
+        "league": "Example League B",
+        "score": "44–51",
+        "projected": "98–112",
+        "source": {
+          "kind": "tool",
+          "label": "ESPN",
+          "refs": ["espn_mcp_server"]
+        },
+        "alert": "Fill the open RB slot before Sunday at 1 p.m. ET."
+      }
+    ]
+  }
 }

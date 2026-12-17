@@ -410,6 +410,35 @@
         padding: 24px 0;
         border-bottom: 1px solid var(--rule);
       }
+      .scoreboard table {
+        table-layout: fixed;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      .scoreboard th[scope='col']:nth-child(3):not(:last-child) {
+        width: 17%;
+      }
+      .scoreboard th[scope='col']:nth-child(4) {
+        width: 33%;
+      }
+      .scoreboard th[scope='col']:nth-child(3):last-child {
+        width: 36%;
+      }
+      .scoreboard caption {
+        text-align: left;
+        font-weight: bold;
+        margin-bottom: 6px;
+      }
+      .scoreboard .live,
+      .fantasy-alert {
+        font-weight: normal;
+        font-size: 0.92rem;
+      }
+      #follow-ups .brief + .brief {
+        margin-top: 16px;
+        border-top: 1px solid var(--rule);
+        padding-top: 12px;
+      }
       .department-stories {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));

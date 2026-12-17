@@ -64,6 +64,8 @@ pub struct PreparedRun {
     pub final_tools: Vec<String>,
     #[serde(default = "research_budget")]
     pub research_budget_seconds: f64,
+    #[serde(default = "synthesis_timeout")]
+    pub synthesis_retry_timeout_seconds: f64,
     #[serde(default = "error_limit")]
     pub repeated_error_limit: usize,
     #[serde(default)]
@@ -71,6 +73,10 @@ pub struct PreparedRun {
 }
 fn research_budget() -> f64 {
     300.0
+}
+
+fn synthesis_timeout() -> f64 {
+    75.0
 }
 
 const BRIEFING_RENDERER: &str = "briefing_renderer_tool";
@@ -81,6 +87,17 @@ enum BriefingRecovery {
     RetryRenderer,
     CorrectRenderer,
     SourcedText,
+    TimedOut,
+    RoundsExhausted,
+}
+
+impl BriefingRecovery {
+    fn text_only(self) -> bool {
+        matches!(
+            self,
+            Self::SourcedText | Self::TimedOut | Self::RoundsExhausted
+        )
+    }
 }
 
 fn renderer_attempts_remaining(content: &str) -> Option<u64> {
@@ -576,11 +593,24 @@ impl Agent {
         let interactive_auto = matches!(requirement, crate::tool_contracts::Requirement::Auto)
             && !self.handle.autonomy
             && !prepared.daily_summary;
+        let interactive_briefing = prepared.daily_summary
+            && !self.handle.autonomy
+            && matches!(requirement, crate::tool_contracts::Requirement::Auto);
+        let standard_edition = interactive_briefing && crate::briefing::standard_request(&query);
+        let workflow = preparation
+            .as_ref()
+            .map(|p| p.config.workflow())
+            .or_else(|| legacy_context.as_ref().map(|(cfg, _)| cfg.workflow()));
+        let mut edition_day = None;
+        let mut discovery_started = false;
+        let mut matchups = crate::briefing::MatchupChecks::default();
+        let mut briefing_teams = None;
+        let mut weather_backup = None;
         let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
         let mut latest_steering = None;
         response_policy.observe_user(&query);
         while (report_problems.is_empty() && iterations < prepared.max_iterations)
-            || (briefing_recovery == BriefingRecovery::SourcedText && !briefing_fallback_started)
+            || (briefing_recovery.text_only() && !briefing_fallback_started)
             || completion_limit.is_some_and(|limit| iterations < limit)
         {
             self.drain().await?;
@@ -606,7 +636,7 @@ impl Agent {
                 progress_draft = None;
             }
             iterations += 1;
-            let briefing_text_fallback = briefing_recovery == BriefingRecovery::SourcedText;
+            let briefing_text_fallback = briefing_recovery.text_only();
             let retry_renderer = matches!(
                 briefing_recovery,
                 BriefingRecovery::RetryRenderer | BriefingRecovery::CorrectRenderer
@@ -624,7 +654,8 @@ impl Agent {
                 && self.revision == 0
                 && matches!(requirement, crate::tool_contracts::Requirement::Auto)
                 && initial_menu.is_some();
-            let withhold_text = response_policy.final_only()
+            let withhold_text = briefing_text_fallback
+                || response_policy.final_only()
                 || requirement.pending()
                 || review_tool_omission
                 || retry_renderer
@@ -659,6 +690,34 @@ impl Agent {
                 crate::autonomy_output::SummaryRepair::advertise(tool);
             }
             let mut guidance = Vec::new();
+            if standard_edition
+                && self.revision == 0
+                && edition_day.is_some()
+                && !final_synthesis
+                && tools.iter().any(|t| t.name == crate::briefing::MATCHUPS)
+                && let Some(note) = matchups.guidance()
+            {
+                // Supply the existing mappings only while ESPN and skill reads
+                // are both on the menu. Guidance lives in this request alone.
+                if tools.iter().any(|t| t.name == "agent_skills_tool")
+                    && let Some(teams) = briefing_teams.get_or_insert_with(|| {
+                        if let Some(p) = &preparation {
+                            return p.skill_tools.get("agent_skills_tool")?.briefing_teams();
+                        }
+                        let (cfg, _) = legacy_context.as_ref()?;
+                        let raw = &cfg.raw["functions"]["agent_skills_tool"];
+                        if raw["_type"] != "agent_skills" {
+                            return None;
+                        }
+                        crate::agent_skills::Tool::new(raw, &cfg.env)
+                            .ok()?
+                            .briefing_teams()
+                    })
+                {
+                    guidance.push(teams.as_str());
+                }
+                guidance.push(note);
+            }
             if progress_draft.is_some() {
                 guidance.push(
                     "Your last message announced another step. Use the results already in this conversation. If the user's request needs another permitted action, call the tool now. Otherwise give the findings or explain what you need to finish. Do not repeat completed actions. If the user asked for wording such as a draft or translation and your last message is the requested text, quote that message verbatim in double quotation marks to keep it.",
@@ -674,7 +733,13 @@ impl Agent {
                     "The previous model response could not be decoded. None of its proposed tool calls ran. Reissue a complete response with valid tool arguments using the completed results already in the conversation; do not repeat completed tool actions.",
                 );
             }
-            if briefing_text_fallback {
+            if briefing_recovery == BriefingRecovery::RoundsExhausted {
+                guidance.push(
+                    "Briefing research has ended. Give a concise plain-text briefing using only completed reads. Include source links and identify gaps. Do not write HTML, call tools, or restart research.",
+                );
+            } else if briefing_recovery == BriefingRecovery::TimedOut {
+                guidance.push("The full edition timed out. Give a short plain-text Daily Daedalus from completed reads now. Lead with verified local changes, personal reminders and conditions. Include available scores as rows. Link each public item, preserve privacy and identify important gaps. Omit unsupported claims, HTML and tool calls.");
+            } else if briefing_text_fallback {
                 guidance.push(
                     "State that the HTML edition could not be validated. Give a concise plain-text briefing from the completed evidence. Cover each development once, include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
                 );
@@ -727,7 +792,9 @@ impl Agent {
             }
             let mut params = json!({
                 "store": false,
-                "parallel_tool_calls": prepared.parallel_tool_calls,
+                // Renderer recovery accepts exactly one call, even if normal
+                // research turns allow several calls to the same tool.
+                "parallel_tool_calls": prepared.parallel_tool_calls && !retry_renderer,
                 "user": crate::provider::cache_affinity_key(
                     &self.handle.user,
                     &self.handle.conversation,
@@ -780,14 +847,23 @@ impl Agent {
             // and between items. A healthy long response keeps streaming; the
             // whole-run deadline bounds total time.
             let inactivity = Duration::from_secs_f64(prepared.model.request_timeout.max(1.0));
+            // The local Responses provider can batch thousands of argument
+            // tokens between frames. Allow one extra interval after opening
+            // an evidence-bearing briefing, never on connection or fallback.
+            let can_recover_idle = interactive_briefing
+                && !briefing_text_fallback
+                && !successful_receipts.is_empty()
+                && !resume_text;
+            let stream_idle = if can_recover_idle {
+                inactivity + inactivity.min(Duration::from_secs(60))
+            } else {
+                inactivity
+            };
             let total_timeout = if briefing_text_fallback {
                 briefing_fallback_started = true;
                 // Configured and validated alongside the research budget. The
                 // single text-only synthesis attempt keeps a total cap.
-                Some(preparation.as_ref().map_or(75.0, |p| {
-                    p.config
-                        .limit("daily_summary_synthesis_retry_timeout_seconds", 75.0)
-                }))
+                Some(prepared.synthesis_retry_timeout_seconds)
             } else {
                 None
             };
@@ -845,6 +921,9 @@ impl Agent {
             let mut stream_error = None;
             let mut received_item = false;
             let mut last_activity = Instant::now();
+            let mut last_item = model_started;
+            let mut max_gap = Duration::ZERO;
+            let mut item_count = 0u64;
             loop {
                 tokio::select! {
                     biased;
@@ -857,7 +936,10 @@ impl Agent {
                         None => break,
                         Some(Err(error)) => { stream_error = Some(error); break; },
                         Some(Ok(item)) => {
-                            idle.as_mut().reset(tokio::time::Instant::now() + inactivity);
+                            max_gap=max_gap.max(last_item.elapsed());
+                            last_item=Instant::now();
+                            item_count+=1;
+                            idle.as_mut().reset(tokio::time::Instant::now() + stream_idle);
                             if !received_item {
                                 tracing::info!(event = "model_first_event", model_call,
                                     elapsed_ms = model_started.elapsed().as_millis() as u64);
@@ -910,9 +992,19 @@ impl Agent {
                         },
                     },
                     _ = &mut idle => { inactive = true; break; }
-                    _ = &mut total => return Err(anyhow::anyhow!("Model request timed out").context(Phase("model_stream"))),
+                    _ = &mut total => { inactive = true; break; }
                     _ = self.events.sender.closed() => bail!("Client disconnected"),
                 }
+            }
+            if interactive_briefing {
+                tracing::info!(
+                    event = "briefing_stream_activity",
+                    model_call,
+                    item_count,
+                    max_gap_ms = max_gap.max(last_item.elapsed()).as_millis() as u64,
+                    stream_idle_ms = stream_idle.as_millis() as u64,
+                    inactive
+                );
             }
             if interrupted {
                 tracing::info!(
@@ -1061,6 +1153,29 @@ impl Agent {
                     }
                     continue;
                 }
+                Err(None) if can_recover_idle && (partial.is_empty() || withhold_text) => {
+                    briefing_recovery = BriefingRecovery::TimedOut;
+                    tracing::warn!(
+                        event = "briefing_text_fallback",
+                        model_call,
+                        reason = "inactivity_timeout"
+                    );
+                    continue;
+                }
+                Err(None)
+                    if briefing_text_fallback
+                        && weather_backup.is_some()
+                        && self.revision == 0
+                        && self.handle.finish_if_idle(&self.inbox).await =>
+                {
+                    tracing::warn!(event = "briefing_forecast_fallback", model_call);
+                    response_text
+                        .delta(&self.events, weather_backup.as_deref().unwrap())
+                        .await?;
+                    self.events.usage(self.handle.metrics.snapshot()).await?;
+                    self.events.finish("stop").await?;
+                    return Ok(());
+                }
                 Err(None) => {
                     tracing::error!(
                         event = "model_call_failed",
@@ -1153,7 +1268,12 @@ impl Agent {
                 tracing::warn!(
                     event = "briefing_text_fallback",
                     model_call,
-                    reason = "renderer_not_returned"
+                    reason = "renderer_not_returned",
+                    call_shape = match calls.len() {
+                        0 => "missing",
+                        1 => "wrong_tool",
+                        _ => "multiple",
+                    },
                 );
                 continue;
             }
@@ -1265,6 +1385,16 @@ impl Agent {
                     }
                 }
             }
+            if interactive_briefing
+                && let [call] = &mut calls[..]
+                && let Some(config) = preparation
+                    .as_ref()
+                    .map(|p| &p.config)
+                    .or_else(|| legacy_context.as_ref().map(|(cfg, _)| cfg))
+                && catalog.project_edition(call, &config.raw["functions"][BRIEFING_RENDERER])
+            {
+                tracing::info!(event = "briefing_envelope_normalized", model_call);
+            }
             if let Some(repair) = &summary_repair
                 && let [call] = &mut calls[..]
                 && call.function.name.as_str() == crate::autonomy_output::TOOL
@@ -1272,6 +1402,46 @@ impl Agent {
                 call.function.arguments = repair.merge(&call.function.arguments);
             }
             let mut problems = catalog.check_batch(&calls, &tools)?;
+            // Do not dispatch a malformed or unavailable call by rewriting
+            // it. Recheck any public defaults against the advertised schema.
+            if interactive_briefing
+                && self.revision == 0
+                && let Some(day) = edition_day
+            {
+                let mut changed = false;
+                for (call, problem) in calls.iter_mut().zip(&problems) {
+                    if !problem.is_empty() {
+                        continue;
+                    }
+                    let name = call.function.name.as_str();
+                    let args = &mut call.function.arguments;
+                    if name == "source_verifier_tool"
+                        && args["operation"] == "plan_sources"
+                        && standard_edition
+                    {
+                        args["research_question"] = json!(format!(
+                            "Daily briefing {day}. Local changes, outdoor photography, music, science fiction, systems engineering, weather, team scores, fantasy scores and permitted personal plans."
+                        ));
+                        changed = true;
+                    }
+                    if standard_edition
+                        && !discovery_started
+                        && let Some(w) = workflow
+                        && let Some(batch) = crate::briefing::discovery(
+                            name,
+                            args,
+                            &w["daily_summary_discovery_queries"],
+                        )
+                    {
+                        *args = batch;
+                        discovery_started = true;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    problems = catalog.check_arguments(&calls, &tools);
+                }
+            }
             // JSON Schema omits Pydantic's cross-field/date validators. Ask the
             // same model that owns worker publication before ending this run.
             // Errors join the existing bounded correction path; research and
@@ -1453,6 +1623,13 @@ impl Agent {
                         );
                     }
                     "Tools with repeated invalid arguments have been disabled for this run. Continue with successful results and other available tools. Report the affected gap without claiming those calls succeeded. Do not repeat disabled calls."
+                } else if interactive_briefing
+                    && !round_available
+                    && !successful_receipts.is_empty()
+                {
+                    "Invalid calls did not run. Use only completed results and report any gaps."
+                } else if interactive_briefing && renderer_only_errors {
+                    "The renderer did not run. Correct the reported fields in the existing edition and resubmit it alone with a fresh call ID. Omit edition.title and unused optional fields. Keep each verified fantasy row under edition.scoreboard.fantasy with league, score, projected and its ESPN tool source. Keep other verified sections and their sources unchanged."
                 } else {
                     "Invalid calls did not run. Check the other results before continuing. Correct invalid arguments once using the advertised schemas and fresh call IDs. Resolve identifiers from earlier results, supplied context or available memory; do not guess missing values. Read results before dependent calls."
                 };
@@ -1931,6 +2108,27 @@ impl Agent {
                         }
                     }
                 }
+                if standard_edition && self.revision == 0 && name == crate::briefing::MATCHUPS {
+                    matchups.record(&call.function.arguments);
+                }
+                if interactive_briefing && !outcome.is_error && !outcome.terminal {
+                    if outcome.loaded_skills.iter().any(|s| s == "daily-summary") {
+                        edition_day = crate::briefing::edition_day(&outcome.content);
+                    }
+                    if name == "nws_weather_tool" && weather_backup.is_none() {
+                        weather_backup = crate::briefing::forecast(&outcome.content);
+                    }
+                    crate::briefing::deduplicate(&name, &mut outcome.content);
+                    if name == "webscrape_tool"
+                        && standard_edition
+                        && self.revision == 0
+                        && let Some(manager) = evidence.as_ref()
+                        && let Some(day) = edition_day
+                        && let Some(url) = call.function.arguments["url"].as_str()
+                    {
+                        manager.briefing_page(&mut outcome.content, url, day).await;
+                    }
+                }
                 if !outcome.is_error && !outcome.terminal && outcome.loaded_skills.is_empty() {
                     successful_receipts.insert(history.len(), outcome.content.len());
                     if let Some(manager) = &mut evidence {
@@ -2020,6 +2218,21 @@ impl Agent {
                     })
                     .await?;
                 return Ok(());
+            }
+            // A final read or a first schema rejection can use the last
+            // research round. Preserve its receipt for one text-only answer.
+            if interactive_briefing
+                && !round_available
+                && self.revision == 0
+                && !successful_receipts.is_empty()
+                && briefing_recovery == BriefingRecovery::None
+            {
+                briefing_recovery = BriefingRecovery::RoundsExhausted;
+                tracing::info!(
+                    event = "briefing_text_fallback",
+                    model_call,
+                    reason = "iteration_limit"
+                );
             }
         }
         if !report_problems.is_empty() {
@@ -2575,6 +2788,17 @@ mod tests {
         };
         let mut result = json!({"event":"result","data":{"content":content,
             "executor_state":{"last_query":query}}});
+        if query == "fixture skill" {
+            result["data"]["loaded_skills"] = json!(["daily-summary"]);
+            result["data"]["content"] = json!(
+                json!({"source":"daily_summary_runtime_clock","local":"2026-12-17T09:00:00-05:00"})
+                    .to_string()
+            );
+        }
+        if query == "fixture weather" {
+            result["data"]["content"]=json!(json!({"forecast":{"status":"ok","freshness":"current","source_url":"https://api.weather.gov/gridpoints/ABC/1,2/forecast",
+                "periods":[{"name":"Today","temperature":36,"temperatureUnit":"F","shortForecast":"Snow"}]}}).to_string());
+        }
         if matches!(query.as_str(), "invalid catalog" | "conflicting catalog") {
             let bad = if query == "invalid catalog" {
                 json!({"name":"broken","description":"Broken schema.","parameters":{"type":7}})
@@ -2661,6 +2885,12 @@ mod tests {
                 "description":"Render the briefing edition.",
                 "parameters":{"type":"object","required":["edition"],"additionalProperties":false,
                     "properties":{"edition":{"type":"object"}}}}],
+            "curated_feed_search_tool":[{"name":"curated_feed_search_tool","description":"Discover.",
+                "parameters":{"type":"object","required":["queries","mode"]}}],
+            "source_verifier_tool":[{"name":"source_verifier_tool","description":"Plan.",
+                "parameters":{"type":"object","required":["research_question","operation"]}}],
+            "nws_weather_tool":[{"name":"nws_weather_tool","description":"Weather.",
+                "parameters":{"type":"object","required":["query"]}}],
             "lookup_tool":[{"name":"lookup_tool",
                 "description":"Look up a query.",
                 "parameters":{"type":"object","required":["query"],"additionalProperties":false,
@@ -4096,6 +4326,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn briefing_last_round_keeps_completed_reads_and_rejected_drafts() {
+        for rejected in [false, true] {
+            let last = if rejected {
+                call("last", BRIEFING_RENDERER, "{}")
+            } else {
+                call("last", "lookup_tool", r#"{"query":"thread-42"}"#)
+            };
+            let outcome = run(
+                json!({"clock":{"_type":"current_datetime"}, "lookup_tool":{"_type":"webscrape"},
+                    "briefing_renderer_tool":{"_type":"briefing_renderer"}}),
+                json!({"tools":["clock","lookup_tool",BRIEFING_RENDERER], "max_iterations":2}),
+                "Prepare my daily briefing",
+                vec![
+                    completed(vec![call("evidence", "clock", "{}")]),
+                    completed(vec![last]),
+                    completed(vec![text("Briefing from retained evidence.")]),
+                ],
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 3);
+            let fallback = &outcome.requests[2];
+            assert_eq!(fallback["tool_choice"], "none");
+            assert!(fallback["tools"].as_array().is_none_or(Vec::is_empty));
+            let input = fallback["input"].as_array().unwrap();
+            for id in ["evidence", "last"] {
+                assert_eq!(
+                    input
+                        .iter()
+                        .filter(
+                            |item| item["type"] == "function_call_output" && item["call_id"] == id
+                        )
+                        .count(),
+                    1
+                );
+            }
+            let history = fallback["input"].to_string();
+            if rejected {
+                assert!(history.contains("invalid_tool_batch"));
+                assert!(!history.contains("resubmit it alone"));
+            } else {
+                assert!(history.contains("bib 317"));
+                assert!(!history.contains("HTML edition could not be validated"));
+            }
+            assert_eq!(outcome.tool_calls.len(), usize::from(!rejected));
+            assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+            assert!(outcome.stream.contains("Briefing from retained evidence."));
+        }
+    }
+
+    #[tokio::test]
+    async fn briefing_last_round_respects_scope_and_requires_evidence() {
+        for (query, choice, arguments) in [
+            ("Check the time", "auto", "{}"),
+            ("Prepare my daily briefing", "required", "{}"),
+            ("Prepare my daily briefing", "auto", r#"{"invalid":true}"#),
+        ] {
+            let outcome = run_scripted(
+                clocks(),
+                json!({"tools":["clock"], "max_iterations":1}),
+                query,
+                vec![completed(vec![call("last", "clock", arguments)])],
+                json!({}),
+                None,
+                json!({"tool_choice":choice}),
+            )
+            .await;
+            assert_eq!(outcome.requests.len(), 1);
+            assert_eq!(
+                outcome.result.unwrap_err().to_string(),
+                "Agent iteration limit reached"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn briefing_schema_correction_is_bounded_by_rounds_and_rejections() {
         for max_iterations in [3, 8] {
             let mut scripts = vec![
@@ -4230,6 +4536,85 @@ mod tests {
                     .to_string()
                     .contains("invalid_tool_batch")
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn briefing_research_and_backup_when_even_text_synthesis_stalls() {
+        // Use the fixture HTTP peer for the weather receipt as well. The native
+        // NWS client validates real coordinates and must not contact a live service.
+        let outcome=run_scripted(
+            json!({"lookup_tool":{"_type":"webscrape"},"source_verifier_tool":{"_type":"source_verifier"},
+            "curated_feed_search_tool":{"_type":"rss_feed"},"nws_weather_tool":{"_type":"webscrape"}}),
+            json!({"tools":["lookup_tool","curated_feed_search_tool","source_verifier_tool","nws_weather_tool"],
+                "daily_summary_discovery_queries":["Local","Birds","Music","Science fiction","Engineering"]}),
+            "Fetch my daily summary",
+            vec![
+            completed(vec![call("skill","lookup_tool",r#"{"query":"fixture skill"}"#)]),
+            completed(vec![call("plan","source_verifier_tool",r#"{"operation":"plan_sources","research_question":"PRIVATE_LEAGUE"}"#)]),
+            completed(vec![call("feeds","curated_feed_search_tool",r#"{"mode":"discover","queries":[{"query":"vendor"}]}"#)]),
+            completed(vec![call("weather","nws_weather_tool",r#"{"query":"fixture weather"}"#)]),
+            None,None],json!({"request_timeout":1,"max_retries":0}),None,json!({})
+        ).await;
+        assert_eq!(outcome.tool_calls.len(), 4, "{}", outcome.stream);
+        outcome.result.unwrap();
+        assert!(
+            !outcome.tool_calls[1]["arguments"]
+                .to_string()
+                .contains("PRIVATE_LEAGUE")
+        );
+        assert_eq!(
+            outcome.tool_calls[2]["arguments"]["queries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(outcome.requests.len(), 6);
+        assert_eq!(outcome.requests[5]["tool_choice"], "none");
+        assert!(outcome.stream.contains("National Weather Service forecast"));
+        assert!(outcome.stream.contains("Snow, 36°F"));
+    }
+
+    #[tokio::test]
+    async fn briefing_open_stream_grace_and_exhausted_retry_preserve_completed_reads() {
+        let mut delayed = completed(vec![text("New edition.")]).unwrap();
+        delayed.insert(1, json!({"__pause_ms":1400}));
+        let mut silent = delayed[..1].to_vec();
+        silent.push(json!({"__stall":true}));
+        for recover in [false, true] {
+            let mut scripts = vec![completed(vec![call("evidence", "clock", "{}")])];
+            if recover {
+                scripts.extend([
+                    Some(silent.clone()),
+                    Some(silent.clone()),
+                    completed(vec![text("Sourced text edition.")]),
+                ]);
+            } else {
+                scripts.push(Some(delayed.clone()));
+            }
+            let outcome = run_scripted(
+                clocks(),
+                json!({"tools":["clock"]}),
+                "Prepare my daily briefing",
+                scripts,
+                json!({"request_timeout":1,"max_retries":1}),
+                None,
+                json!({}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+            assert_eq!(outcome.requests.len(), if recover { 4 } else { 2 });
+            if recover {
+                let last = outcome.requests.last().unwrap();
+                assert_eq!(last["tool_choice"], "none");
+                assert!(last["tools"].as_array().is_none_or(Vec::is_empty));
+                assert!(last["input"].to_string().contains("evidence"));
+                assert!(outcome.stream.contains("Sourced text edition."));
+            } else {
+                assert!(outcome.stream.contains("New edition."));
+            }
         }
     }
 

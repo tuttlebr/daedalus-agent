@@ -292,6 +292,8 @@ pub fn base_prepare(
         daily_summary: request_profile == "daily_summary",
         final_tools: names(workflow.get("daily_summary_final_tools"))?,
         research_budget_seconds: config.limit("daily_summary_research_budget_seconds", 300.),
+        synthesis_retry_timeout_seconds: config
+            .limit("daily_summary_synthesis_retry_timeout_seconds", 75.),
         repeated_error_limit: if workflow["loop_guard"].get("enabled").is_none_or(truthy) {
             workflow["loop_guard"]
                 .get("repeated_error_limit")

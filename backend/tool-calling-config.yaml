@@ -577,8 +577,8 @@ functions:
       materially sharpen the answer. Use query and optional top_k (default 8).
       For daily briefing/summary, call only after the daily-summary skill is
       loaded and directs it, then await exactly one call. These queries are
-      server-expanded to cover the interest inventory and required live desks,
-      including Kubernetes status, with at least top_k=24 despite smaller inputs.
+      server-expanded for interests, upcoming plans, occasions and recent
+      changes with at least top_k=24 despite smaller inputs.
       Returns ranked entries with metadata. Identity comes from authentication;
       do not pass user_id. Missing/invalid identity returns an error.
     top_k: 8
@@ -1033,7 +1033,15 @@ workflow:
   # A daily briefing needs fewer schemas than general chat. Once the research
   # budget elapses, expose only the renderer so collected evidence becomes an
   # answer while the 30-minute run deadline still has time remaining.
-  daily_summary_research_budget_seconds: 600
+  # The standard edition uses these public topics for its first discovery
+  # batch. Focused requests retain the reader's topic and source restrictions.
+  daily_summary_discovery_queries:
+    - Saline and Ann Arbor Michigan local changes openings closures this week
+    - Washtenaw County Michigan bird sightings wildlife photography this week
+    - Ann Arbor Saline Michigan live music concerts and new albums
+    - New science fiction series books and films
+    - Systems engineering open source inference performance technical deep dives
+  daily_summary_research_budget_seconds: 300
   daily_summary_synthesis_retry_timeout_seconds: 75
   daily_summary_tools:
     - agent_skills_tool

@@ -126,7 +126,7 @@
                   "type": "object"
                 },
                 "paragraphs": {
-                  "description": "One or two lead paragraphs. Aim for about 220 words total; length is an editorial target, not a validation limit. Preserve useful reporting rather than requesting a rewrite solely to shorten it.",
+                  "description": "One or two paragraphs, about 220 words total.",
                   "items": {
                     "type": "string"
                   },
@@ -258,7 +258,7 @@
                       "type": "string"
                     },
                     "data_url": {
-                      "description": "Optional already-embedded raster bytes; normally omit so the briefing tool fetches the linked photo.",
+                      "description": "Omit. The renderer embeds photos.",
                       "type": "string"
                     }
                   },
@@ -408,38 +408,7 @@
                           "type": "string"
                         },
                         "rows": {
-                          "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "day": {
-                                "type": "string"
-                              },
-                              "conditions": {
-                                "type": "string"
-                              },
-                              "high": {
-                                "type": "string"
-                              },
-                              "low": {
-                                "type": "string"
-                              },
-                              "wind": {
-                                "type": "string"
-                              },
-                              "precip": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "day",
-                              "conditions",
-                              "high",
-                              "low",
-                              "wind",
-                              "precip"
-                            ],
-                            "type": "object"
-                          },
+                          "items": {},
                           "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
@@ -448,74 +417,7 @@
                           "type": "string"
                         },
                         "source": {
-                          "anyOf": [
-                            {
-                              "anyOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "kind": {
-                                      "enum": ["web"],
-                                      "type": "string"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    },
-                                    "url": {
-                                      "type": "string"
-                                    },
-                                    "detail": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": ["kind", "label", "url"],
-                                  "type": "object"
-                                },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "kind": {
-                                      "enum": ["tool"],
-                                      "type": "string"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    },
-                                    "refs": {
-                                      "items": {
-                                        "type": "string"
-                                      },
-                                      "maxItems": 12,
-                                      "minItems": 1,
-                                      "type": "array"
-                                    },
-                                    "detail": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": ["kind", "label", "refs"],
-                                  "type": "object"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "null"
                         }
                       },
                       "required": ["status", "title", "rows", "note"],
@@ -660,127 +562,136 @@
                           "type": "string"
                         },
                         "agenda": {
-                          "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "time": {
-                                "type": "string"
-                              },
-                              "event": {
-                                "type": "string"
-                              },
-                              "location": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["time", "event", "location"],
-                            "type": "object"
-                          },
+                          "items": {},
                           "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },
                         "actions": {
-                          "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "title": {
-                                "type": "string"
-                              },
-                              "body": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["title", "body"],
-                            "type": "object"
-                          },
+                          "items": {},
                           "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },
                         "lookahead": {
-                          "items": {
-                            "type": "string"
-                          },
+                          "items": {},
                           "maxItems": 0,
                           "minItems": 0,
                           "type": "array"
                         },
                         "source": {
-                          "anyOf": [
-                            {
-                              "anyOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "kind": {
-                                      "enum": ["web"],
-                                      "type": "string"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    },
-                                    "url": {
-                                      "type": "string"
-                                    },
-                                    "detail": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": ["kind", "label", "url"],
-                                  "type": "object"
-                                },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "kind": {
-                                      "enum": ["tool"],
-                                      "type": "string"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    },
-                                    "refs": {
-                                      "items": {
-                                        "type": "string"
-                                      },
-                                      "maxItems": 12,
-                                      "minItems": 1,
-                                      "type": "array"
-                                    },
-                                    "detail": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": ["kind", "label", "refs"],
-                                  "type": "object"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "null"
                         }
                       },
                       "required": ["status", "agenda", "actions", "lookahead"],
                       "type": "object"
                     }
                   ]
+                },
+                "follow_ups": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "birthday",
+                          "holiday",
+                          "travel",
+                          "conference",
+                          "outdoor",
+                          "ticket",
+                          "plan"
+                        ],
+                        "type": "string"
+                      },
+                      "date": {
+                        "description": "Local event or departure date YYYY-MM-DD",
+                        "type": "string"
+                      },
+                      "end_date": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      },
+                      "sources": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": ["web"],
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "detail": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "label", "url"],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": ["tool"],
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "refs": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "maxItems": 12,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                "detail": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["kind", "label", "refs"],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "maxItems": 4,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": ["kind", "date", "title", "body", "sources"],
+                    "type": "object"
+                  },
+                  "maxItems": 8,
+                  "minItems": 0,
+                  "type": "array"
                 }
               },
               "required": ["weather", "email_calendar"],
@@ -1068,7 +979,7 @@
                               "type": "string"
                             },
                             "data_url": {
-                              "description": "Optional already-embedded raster bytes; normally omit so the briefing tool fetches the linked photo.",
+                              "description": "Omit. The renderer embeds photos.",
                               "type": "string"
                             }
                           },
@@ -1108,14 +1019,8 @@
                           "type": "string"
                         },
                         "dek": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "description": "One short takeaway adding the consequence or reason to read.",
+                          "type": "string"
                         },
                         "source": {
                           "anyOf": [
@@ -1392,7 +1297,7 @@
                                     "type": "string"
                                   },
                                   "data_url": {
-                                    "description": "Optional already-embedded raster bytes; normally omit so the briefing tool fetches the linked photo.",
+                                    "description": "Omit. The renderer embeds photos.",
                                     "type": "string"
                                   }
                                 },
@@ -1412,7 +1317,7 @@
                           "type": "array"
                         }
                       },
-                      "required": ["headline", "source", "blocks"],
+                      "required": ["headline", "dek", "source", "blocks"],
                       "type": "object"
                     },
                     "maxItems": 8,
@@ -1440,6 +1345,11 @@
                   "status": {
                     "enum": ["covered", "quiet", "unavailable"],
                     "type": "string"
+                  },
+                  "personal_alert": {
+                    "description": "Only for covered Health. Confirmed private match to a verified alert. Never include private details.",
+                    "enum": ["confirmed"],
+                    "type": "string"
                   }
                 },
                 "required": ["desk_key", "status"],
@@ -1448,6 +1358,123 @@
               "maxItems": 40,
               "minItems": 1,
               "type": "array"
+            },
+            "scoreboard": {
+              "additionalProperties": false,
+              "properties": {
+                "teams": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "team": {
+                        "type": "string"
+                      },
+                      "last": {
+                        "type": "string"
+                      },
+                      "record": {
+                        "type": "string"
+                      },
+                      "next": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": ["web"],
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["kind", "label", "url"],
+                        "type": "object"
+                      },
+                      "live": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["team", "last", "record", "next", "source"],
+                    "type": "object"
+                  },
+                  "maxItems": 4,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "fantasy": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "league": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "string"
+                      },
+                      "projected": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": ["tool"],
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "refs": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 12,
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "detail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["kind", "label", "refs"],
+                        "type": "object"
+                      },
+                      "alert": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["league", "score", "projected", "source"],
+                    "type": "object"
+                  },
+                  "maxItems": 2,
+                  "minItems": 0,
+                  "type": "array"
+                }
+              },
+              "required": ["teams", "fantasy"],
+              "type": "object"
             }
           },
           "required": [

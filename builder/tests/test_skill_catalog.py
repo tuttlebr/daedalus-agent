@@ -189,6 +189,11 @@ def test_bundled_clock_is_fresh_and_uses_reader_date_and_dst(monkeypatch):
     second = _daily_summary_clock(policy)
     assert second["local"] == "2026-12-20T21:30:00-05:00"
     assert first["utc"] != second["utc"]
+    current[0] = datetime(2026, 3, 4, 15, tzinfo=UTC)
+    spring = _daily_summary_clock(policy)
+    assert spring["calendar_start"] == "2026-03-04T00:00:00-05:00"
+    assert spring["occasion_date"] == "2026-03-11"
+    assert spring["calendar_end_exclusive"] == "2026-03-12T00:00:00-04:00"
 
 
 @pytest.mark.parametrize(

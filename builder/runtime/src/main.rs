@@ -8,6 +8,7 @@ mod authorization_routes;
 mod authorization_tests;
 mod autonomy_output;
 mod autonomy_policy;
+mod briefing;
 mod collection_api;
 mod collections;
 mod config;

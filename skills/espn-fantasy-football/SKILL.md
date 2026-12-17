@@ -16,9 +16,12 @@ messages or execute trades through this connector.
   stated facts. For a live recommendation, resolve the league and obtain only
   the evidence needed for that decision.
 - For `daily-summary`, reuse its clock, memory and completed reads. Check both
-  leagues independently unless narrowed. Return dated overall records, waiver
-  status, verified lineup comparisons and deadlines to its Sports desk. Mark
-  missing fields unavailable. Keep the briefing's source limits and format.
+  leagues independently unless narrowed. Return only current matchup scores
+  and projected finals, reader first, plus one short alert for an actual
+  required action with the verified deadline when known. Mark a bye or missing
+  projection explicitly. Skip routine verdicts, waiver analysis and advice.
+  Keep the briefing's source limits and scoreboard format.
+
 - For `fantasy-football-recap`, contribute league-wide evidence under its
   reporting contract. Use advice workflows only for requested analysis.
 - For draft planning, load [the draft guide](references/drafts.md) with

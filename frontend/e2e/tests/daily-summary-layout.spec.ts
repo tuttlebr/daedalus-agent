@@ -35,6 +35,20 @@ test.beforeAll(() => {
     ),
   );
   render('dense', edition);
+  const trip = structuredClone(edition);
+  trip.day_ahead.follow_ups = [
+    {
+      kind: 'conference',
+      date: '2026-10-09',
+      title: 'Opening session moves',
+      body: 'The new hall is a short walk from registration.',
+      sources: [
+        trip.day_ahead.email_calendar.source,
+        { kind: 'web', label: 'Program', url: 'https://example.org/program' },
+      ],
+    },
+  ];
+  render('trip', trip);
   const embedded = structuredClone(edition);
   embedded.departments[0].stories[0].blocks.push({
     type: 'figure',
@@ -49,12 +63,14 @@ test.beforeAll(() => {
   render('embedded', embedded);
   const sparse = structuredClone(edition);
   sparse.operations_details = [];
+  delete sparse.scoreboard;
   sparse.departments = [sparse.departments[0]];
   sparse.departments[0].stories = sparse.departments[0].stories.slice(0, 1);
   sparse.day_ahead.email_calendar.agenda = [];
   sparse.day_ahead.email_calendar.actions = [];
   sparse.day_ahead.email_calendar.lookahead = [];
   for (const item of sparse.coverage) {
+    if ('personal_alert' in item) delete item.personal_alert;
     if (!['technology', 'weather', 'email-calendar'].includes(item.desk_key))
       item.status = 'quiet';
   }
@@ -308,5 +324,39 @@ test('embedded source raster decodes without any external request', async ({
   await expect(page.locator('figure figcaption')).toContainText(
     'Synthetic fixture',
   );
+  expect(failures).toEqual([]);
+});
+
+test('scoreboard and confirmed plans stay readable at phone and desktop widths', async ({
+  page,
+}) => {
+  const failures = await openEdition(page, 'trip');
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(page.locator('#sports [data-score-row="teams"]')).toHaveCount(
+      2,
+    );
+    await expect(
+      page.locator('#sports [data-score-row="fantasy"]'),
+    ).toHaveCount(2);
+    await expect(page.locator('#sports .fantasy-alert')).toHaveCount(1);
+    await expect(page.locator('#follow-ups')).toContainText(
+      'Opening session moves',
+    );
+    await expect(page.locator('#follow-ups a')).toHaveAttribute(
+      'href',
+      'https://example.org/program',
+    );
+    await expect(page.locator('.department-story:not(:has(.dek))')).toHaveCount(
+      0,
+    );
+    expect(
+      await page
+        .locator('#sports table, #follow-ups')
+        .evaluateAll((nodes) =>
+          nodes.every((n) => n.scrollWidth <= n.clientWidth + 1),
+        ),
+    ).toBe(true);
+  }
   expect(failures).toEqual([]);
 });

@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -203,10 +203,15 @@ def _daily_summary_clock(policy_text: str) -> dict[str, str]:
     except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError) as exc:
         raise ValueError("Daily-summary policy has no valid edition timezone.") from exc
     now = datetime.now(UTC)
+    local = now.astimezone(zone)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     return {
         "source": "daily_summary_runtime_clock",
+        "calendar_start": start.isoformat(),
+        "calendar_end_exclusive": (start + timedelta(days=8)).isoformat(),
+        "occasion_date": (start.date() + timedelta(days=7)).isoformat(),
         "utc": now.isoformat(),
-        "local": now.astimezone(zone).isoformat(),
+        "local": local.isoformat(),
         "timezone": zone_name,
     }
 

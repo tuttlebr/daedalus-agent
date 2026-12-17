@@ -10,7 +10,7 @@ import sys
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -567,7 +567,7 @@ def _render_forecast_day(row: dict[str, str], index: int) -> str:
 
 def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, str]:
     day_ahead = _object(value, "edition.day_ahead")
-    _keys(day_ahead, {"weather", "email_calendar"}, "edition.day_ahead")
+    _keys(day_ahead, {"weather", "email_calendar", "follow_ups"}, "edition.day_ahead")
     weather = _object(day_ahead.get("weather"), "edition.day_ahead.weather")
     _keys(
         weather,
@@ -794,6 +794,131 @@ def _render_day_ahead(value: Any, registry: SourceRegistry) -> tuple[str, str, s
     return weather_html, personal_html, continuation
 
 
+def _render_follow_ups(items, today, registry, personal):
+    """Keep the planning window separate from the visible three-day agenda."""
+    if not items:
+        return ""
+    permitted = set((personal.get("source") or {}).get("refs", []))
+    permitted.intersection_update({"gmail_mcp_server", "calendar_mcp_server"})
+    if personal["status"] != "covered":
+        permitted.clear()
+    seen = set()
+    rendered = []
+    for i, item in enumerate(items):
+        path = f"edition.day_ahead.follow_ups[{i}]"
+        kind = item["kind"]
+        try:
+            start = date.fromisoformat(item["date"])
+            end = date.fromisoformat(item.get("end_date", item["date"]))
+        except ValueError as exc:
+            raise RenderError(f"{path} needs local dates in YYYY-MM-DD format") from exc
+        days = (start - today).days
+        if end < start or end < today or days > 7:
+            raise RenderError(f"{path} must be underway or within seven days")
+        if kind in {"birthday", "holiday"} and days not in (0, 7):
+            raise RenderError(f"{path} reminder is due only today or a week ahead")
+        title = _text(item["title"], f"{path}.title")
+        body = _text(item["body"], f"{path}.body")
+        key = (start, _words_for_comparison(title))
+        if key in seen:
+            raise RenderError(f"{path} repeats a follow-up for the same date")
+        seen.add(key)
+        sources = [
+            _source(s, f"{path}.sources[{j}]") for j, s in enumerate(item["sources"])
+        ]
+        refs = {ref for s in sources for ref in s.refs}
+        if (
+            not (refs & permitted)
+            or (refs & {"gmail_mcp_server", "calendar_mcp_server"}) - permitted
+        ):
+            raise RenderError(f"{path} must cite a checked Gmail or Calendar source")
+        citations = []
+        for source in sources:
+            registry.add(source)
+            citations.append(
+                f"<div{_source_attrs(source)}>{_source_line(source)}</div>"
+            )
+        when = "Today" if days == 0 else start.strftime("%b %d")
+        if end > start:
+            when += " – " + end.strftime("%b %d")
+        rendered.append(
+            f'<article class="brief"><h3>{escape(title)}</h3>'
+            f'<p><strong>{when}</strong> · {escape(body)}</p>{"".join(citations)}</article>'
+        )
+    return (
+        '<section class="day-ahead-section" id="follow-ups"><h2>Coming up</h2>'
+        + "".join(rendered)
+        + "</section>"
+    )
+
+
+def _render_scoreboard(board, registry):
+    """Each row owns its evidence, including when only one league is available."""
+    if board is None:
+        return ""
+    tables = []
+    for key, fields, headings in (
+        (
+            "teams",
+            ("team", "last", "record", "next"),
+            ("Team", "Last result", "Record", "Next game (ET)"),
+        ),
+        (
+            "fantasy",
+            ("league", "score", "projected"),
+            ("Fantasy league", "Score", "Projected final"),
+        ),
+    ):
+        if not board[key]:
+            continue
+        seen = set()
+        rows = []
+        alerts = []
+        for i, row in enumerate(board[key]):
+            path = f"edition.scoreboard.{key}[{i}]"
+            source = _source(row["source"], f"{path}.source")
+            if key == "teams" and source.kind != "web":
+                raise RenderError(
+                    f"{path}.source needs an official HTTPS schedule or game page"
+                )
+            if key == "fantasy" and "espn_mcp_server" not in source.refs:
+                raise RenderError(
+                    f"{path}.source needs connected espn_mcp_server evidence"
+                )
+            registry.add(source)
+            name, *values = (_text(row[field], f"{path}.{field}") for field in fields)
+            identity = _words_for_comparison(name)
+            if identity in seen:
+                raise RenderError(f"{path} repeats a scoreboard row")
+            seen.add(identity)
+            cells = "".join(f"<td>{escape(value)}</td>" for value in values)
+            label = _sourced_title(source, name)
+            if "live" in row:
+                live = _text(row["live"], f"{path}.live")
+                label += f'<br><span class="live">Live · {escape(live)}</span>'
+            rows.append(
+                f'<tr data-score-row="{key}"{_source_attrs(source)}><th scope="row">{label}</th>{cells}</tr>'
+            )
+            if "alert" in row:
+                alert = _text(row["alert"], f"{path}.alert")
+                alerts.append(
+                    f'<p class="fantasy-alert"{_source_attrs(source)}><strong>{escape(name)}</strong> · {escape(alert)}</p>'
+                )
+        header = "".join(f'<th scope="col">{heading}</th>' for heading in headings)
+        caption = (
+            "Team scores and schedule" if key == "teams" else "Fantasy football · ESPN"
+        )
+        tables.append(
+            f'<table><caption>{caption}</caption><thead><tr>{header}</tr></thead><tbody>{"".join(rows)}</tbody></table>{"".join(alerts)}'
+        )
+    if not tables:
+        raise RenderError("Omit edition.scoreboard when both arrays are empty")
+    return (
+        '<section class="department scoreboard" data-department="sports" data-desk-key="sports" id="sports" aria-labelledby="sports-heading">'
+        '<h2 id="sports-heading">Sports</h2>' + "".join(tables) + "</section>"
+    )
+
+
 def _render_operations(value: Any, registry: SourceRegistry) -> str:
     modules = _array(value, "edition.operations_details", minimum=0, maximum=8)
     if not modules:
@@ -896,11 +1021,11 @@ def _render_departments(
             story = _object(raw_story, story_path)
             _keys(story, {"headline", "dek", "source", "blocks"}, story_path)
             headline = _text(story.get("headline"), f"{story_path}.headline")
-            dek = _optional_text(story.get("dek"), f"{story_path}.dek")
+            dek = _text(story.get("dek"), f"{story_path}.dek")
             source = _source(story.get("source"), f"{story_path}.source")
             registry.add(source)
             body = _render_blocks(story.get("blocks"), f"{story_path}.blocks", registry)
-            dek_html = f'<p class="dek">{escape(dek)}</p>' if dek else ""
+            dek_html = f'<p class="dek">{escape(dek)}</p>'
             opinion = '<p class="kicker">Opinion</p>' if key == "opinion" else ""
             stories.append(
                 f'<article class="department-story" data-story data-desk-key="{escape(key, quote=True)}"'
@@ -927,7 +1052,7 @@ def _coverage_manifest(
     for index, raw in enumerate(items):
         path = f"edition.coverage[{index}]"
         item = _object(raw, path)
-        _keys(item, {"desk_key", "label", "status"}, path)
+        _keys(item, {"desk_key", "label", "status", "personal_alert"}, path)
         key = _text(item.get("desk_key"), f"{path}.desk_key")
         if not DESK_KEY.fullmatch(key):
             raise RenderError(f"{path}.desk_key is invalid")
@@ -939,6 +1064,10 @@ def _coverage_manifest(
         status = _text(item.get("status"), f"{path}.status")
         if status not in STATUSES:
             raise RenderError(f"{path}.status must be covered, quiet, or unavailable")
+        if (key == "health" and status == "covered") != ("personal_alert" in item):
+            raise RenderError(
+                f"{path}.personal_alert is required only for a confirmed personally relevant Health alert. Otherwise omit Health and the flag."
+            )
         statuses[key] = status
         manifest_desks.append({"key": key, "label": label, "status": status})
     missing = sorted(set(policy_labels) - set(statuses))
@@ -972,6 +1101,7 @@ def render_daybook(
             "description",
             "lead",
             "day_ahead",
+            "scoreboard",
             "operations_details",
             "departments",
             "coverage",
@@ -1006,9 +1136,12 @@ def render_daybook(
 
     registry = SourceRegistry()
     lead_key = _text(edition["lead"].get("desk_key"), "edition.lead.desk_key")
-    if lead_key in {"opinion", "weather", "email-calendar"} or lead_key not in {
-        item["key"] for item in policy["desks"]
-    }:
+    if lead_key in {
+        "opinion",
+        "weather",
+        "email-calendar",
+        "sports",
+    } or lead_key not in {item["key"] for item in policy["desks"]}:
         raise RenderError("edition.lead.desk_key must select a policy news desk")
     if policy["lead_desk"] != "editorial-choice" and lead_key != policy["lead_desk"]:
         raise RenderError("edition.lead.desk_key must match the fixed policy lead")
@@ -1016,6 +1149,14 @@ def render_daybook(
     weather_html, day_ahead_html, day_ahead_continuation = _render_day_ahead(
         edition.get("day_ahead"), registry
     )
+    day = edition["day_ahead"]
+    follow_ups = _render_follow_ups(
+        day.get("follow_ups", []),
+        generated_timestamp.date(),
+        registry,
+        day["email_calendar"],
+    )
+    scoreboard = _render_scoreboard(edition.get("scoreboard"), registry)
     operations_html = _render_operations(edition.get("operations_details"), registry)
     department_ids = DepartmentIds(
         template,
@@ -1023,10 +1164,14 @@ def render_daybook(
         weather_html,
         day_ahead_html,
         day_ahead_continuation,
+        follow_ups,
+        scoreboard,
         operations_html,
     )
     rail_keys = {item["key"] for item in policy["desks"] if item["placement"] == "rail"}
     departments = edition.get("departments", [])
+    if any(item["desk_key"] == "sports" for item in departments):
+        raise RenderError("Use edition.scoreboard instead of a Sports article")
     departments_html, main_navigation = _render_departments(
         [item for item in departments if item["desk_key"] not in rail_keys],
         registry,
@@ -1043,6 +1188,10 @@ def render_daybook(
         department_ids,
     )
     navigation = main_navigation + feature_navigation + rail_navigation
+    if scoreboard:
+        department_ids.anchors["sports"] = "sports"
+        navigation.append(("sports", "Sports"))
+        departments_html += scoreboard
     manifest, statuses = _coverage_manifest(edition.get("coverage"), policy)
 
     manifest["lead_desk"] = lead_key
@@ -1092,6 +1241,8 @@ def render_daybook(
         if key != lead_key
     ]
     rail_items.append(("weather", "The Day Ahead"))
+    if follow_ups:
+        rail_items.append(("follow-ups", "Coming up"))
     if operations_html:
         rail_items.append(("operations-continuation", "Operations"))
     department_rail = "\n".join(
@@ -1112,7 +1263,7 @@ def render_daybook(
         "@@DEPARTMENT_RAIL@@": department_rail,
         "@@LEAD_STORY@@": lead_html,
         "@@WEATHER@@": weather_html,
-        "@@DAY_AHEAD@@": day_ahead_html,
+        "@@DAY_AHEAD@@": day_ahead_html + follow_ups,
         "@@DAY_AHEAD_CONTINUATION@@": day_ahead_continuation,
         "@@OPERATIONS_CONTINUATION@@": operations_html,
         "@@DEPARTMENTS@@": departments_html,
