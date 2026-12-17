@@ -213,7 +213,7 @@ security: ## secret, production dependency, and filesystem vulnerability scans  
 	set -euo pipefail; \
 		files=$$(git ls-files 'builder/*.py' 'builder/**/*.py' | grep -Ev '(^|/)tests/'); \
 		test -n "$$files"; \
-		printf '%s\n' "$$files" | tr '\n' '\0' | xargs -0 uvx --from bandit==1.8.6 bandit -ll -c pyproject.toml
+		printf '%s\n' "$$files" | tr '\n' '\0' | xargs -0 uvx --from bandit==1.8.6 --python 3.12 bandit -ll -c pyproject.toml
 	cd frontend && npm run audit:production
 	$(TRIVY) fs --scanners vuln --list-all-pkgs --format json frontend/package-lock.json >$(TRIVY_INVENTORY)
 	jq -e '[.Results[]? | select(.Target | endswith("package-lock.json"))] | length > 0' $(TRIVY_INVENTORY) >/dev/null || { echo "Trivy did not inventory frontend/package-lock.json" >&2; exit 1; }

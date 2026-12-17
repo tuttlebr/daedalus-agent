@@ -433,6 +433,13 @@ def test_bandit_production_scan_fails_closed_in_ci_and_local_gate():
     ci = next(step for step in steps if step.get("name") == "Python security analysis")
     makefile = _MAKEFILE.read_text()
     recipe = makefile[makefile.index("\nsecurity:") : makefile.index("\ntools-check:")]
+    setup = next(
+        step
+        for step in steps[: steps.index(ci)]
+        if step.get("uses", "").startswith("actions/setup-python@")
+    )
+    assert setup["with"]["python-version"] == "3.12"
+    assert "uvx --from bandit==1.8.6 --python 3.12 bandit" in recipe
     for command in (ci["run"], recipe):
         assert "grep -Ev '(^|/)tests/'" in command
         assert "xargs -r" not in command and "rg -v" not in command

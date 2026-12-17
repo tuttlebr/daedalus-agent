@@ -92,10 +92,12 @@ agent skill links and Helm. Their precise selection and behavior live in the con
   dependencies and rewrites selected files. It and Ruff also format generated
   protocol outputs, so `scripts/generate_protocol_types.py` must emit their layout
   or the hook and `--check` disagree.
-- The Bandit hook uses the same release (1.8.6) and `pyproject.toml` policy,
-  which skips B101 assertions, as `make security`. The hook scans Python outside
-  `builder/` test directories at all severities; `make security` scans only
-  `builder/` production files at medium severity and above.
+- CI, `make security` and the hook run Bandit 1.8.6 on Python 3.12. Python 3.14
+  removed AST classes that this version uses. A plugin can log errors and skip
+  checks even when Bandit exits successfully. All three use `pyproject.toml`
+  to skip B101 assertions. The hook scans Python outside `builder/` test
+  directories at all severities. CI and `make security` scan only `builder/`
+  production files at medium severity and above.
 - The Bash syntax hook selects files by identify type (`shell`/`bash`), not
   extension, so executable shell scripts without a suffix are checked too. A
   shebang script that is not executable gets no type and is skipped silently;

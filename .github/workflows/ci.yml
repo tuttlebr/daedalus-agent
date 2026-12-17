@@ -447,6 +447,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Bandit 1.8.6 uses AST classes removed in Python 3.14. Its plugins can
+      # report internal errors while the process still returns success.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
       - name: Initialize semantic source analysis
         uses: github/codeql-action/init@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
         with:
