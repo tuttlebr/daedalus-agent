@@ -178,8 +178,10 @@ use its actual model name and credential instead.
 
 Omitting `model_profile` selects this main model. Explicit profiles resolve
 through `workflow.model_routes`, so check that each configured alias exists in
-the selected gateway profile. The full workflow configures four aliases; the
-minimal local workflow starts with one model and no explicit profile map.
+the selected gateway profile. The full workflow configures `low`, `high` and
+`max`. Move callers of `daedalus/instant` to `daedalus/low` or automatic
+routing before upgrading Switchyard. The minimal local workflow starts with
+one model and no explicit profile map.
 Autonomous work can have separate model settings; configure those deliberately
 when moving an installation to a gateway.
 

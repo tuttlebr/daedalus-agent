@@ -10,13 +10,12 @@ including in stored jobs; remove or replace them before resubmission. No legacy
 profile aliases or environment variables are translated silently.
 
 An explicit level must exist in `workflow.model_routes` and remains fixed across
-skill loads. The full integration workflow maps `instant`, `low`, `high` and
-`max` to Switchyard aliases. The minimal local workflow has no explicit profile
-map. The generic schema also accepts `medium` and `xhigh`, but those levels need
-an intentional workflow mapping and a matching gateway alias or provider model.
-An unconfigured level fails before model invocation. Switchyard's four automatic
-classification categories and each target's native reasoning settings are
-separate from this public Agent enum.
+skill loads. The full integration workflow maps `low`, `high` and `max` to
+Switchyard aliases. The minimal local workflow has no explicit profile map.
+The generic schema also accepts `instant`, `medium` and `xhigh`. Each needs a
+custom workflow mapping and a matching gateway alias or provider model.
+An unconfigured level fails before model invocation. Switchyard defines its
+automatic categories and provider reasoning settings separately.
 
 When adapting a workflow, choose an available explicit profile or omit the field
 to use its main model. Automatic routing requires that main model to resolve to
@@ -31,10 +30,11 @@ This field does not select helper or separately configured autonomous models.
 
 Roll out the backend contract and matching API/stream workers together. Older
 queued jobs with explicit retired values fail validation and need resubmission;
-clients must omit the field or use a configured canonical level. Existing gateway
-aliases require no rollout for this removal. Remove retired model route and
-request/skill mapping keys from custom workflow configs before starting the new
-backend. Legacy `DAEDALUS_LLM_DEEP*_MODEL` overrides no longer configure routes.
+clients must omit the field or use a configured canonical level. Move existing
+`instant` requests to `low` or automatic routing before removing the gateway
+alias. Remove retired model route and request/skill mapping keys from custom
+workflow configs before starting the new backend. Legacy
+`DAEDALUS_LLM_DEEP*_MODEL` overrides no longer configure routes.
 
 `source-policy.schema.json` is the canonical source selection shape for Chat
 and the autonomous worker. Generate the TypeScript interfaces, Python

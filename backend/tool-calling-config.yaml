@@ -1006,12 +1006,10 @@ workflow:
   _type: daedalus_rust_agent
   llm_name: tool_calling_llm
   # Omit model_profile for automatic routing; the gateway owns task classification.
-  # Other provider configurations may explicitly add medium/xhigh model_routes.
   model_routes:
     max: ${DAEDALUS_LLM_MAX_MODEL:-daedalus/max}
     high: ${DAEDALUS_LLM_HIGH_MODEL:-daedalus/high}
     low: ${DAEDALUS_LLM_LOW_MODEL:-daedalus/low}
-    instant: ${DAEDALUS_LLM_INSTANT_MODEL:-daedalus/instant}
   max_iterations: 264
   loop_guard:
     enabled: true
