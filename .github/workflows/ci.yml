@@ -276,7 +276,7 @@ jobs:
           version: v3.22.1
 
       - name: Set up Kind
-        uses: helm/kind-action@a1b0e391336a6ee6713a0583f8c6240d70863de3 # v1.12.0
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
 
@@ -413,25 +413,25 @@ jobs:
       attestations: write
     steps:
       - name: Attest backend image
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: docker.io/your-user/daedalus
           subject-digest: ${{ needs.docker.outputs.backend-digest }}
 
       - name: Attest frontend image
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: docker.io/your-user/daedalus
           subject-digest: ${{ needs.docker.outputs.frontend-digest }}
 
       - name: Attest Redis image
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: docker.io/your-user/daedalus
           subject-digest: ${{ needs.docker.outputs.redis-digest }}
 
       - name: Attest nginx-helm image
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: docker.io/your-user/daedalus
           subject-digest: ${{ needs.docker.outputs.nginx-helm-digest }}
