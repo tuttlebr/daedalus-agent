@@ -7,7 +7,7 @@ ARG UV_IMAGE_DIGEST=sha256:4c1ad814fe658851f50ff95ecd6948673fffddb0d7994bdb019dc
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_IMAGE_DIGEST} AS uv_base
 
-FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS rust_build
+FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust_build
 WORKDIR /runtime
 COPY runtime/Cargo.toml runtime/Cargo.lock ./
 COPY runtime/src ./src
