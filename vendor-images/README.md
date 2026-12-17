@@ -7,7 +7,7 @@ rebuild is a release image: it is built, scanned, signed and published with the
 backend, frontend and Redis images and deployed as the chart's `images.nginx`.
 
 The three vendor images pin Alpine's `busybox`, `busybox-binsh` and
-`ssl_client` to 1.37.0-r32. The frontend requires at least that version for
+`ssl_client` to 1.37.0-r35. The frontend requires at least that version for
 all three packages. [Alpine advisory for CVE-2026-140044](https://security.alpinelinux.org/vuln/CVE-2026-140044)
 
 All three runtime rebuilds install signed Alpine musl and musl-utils 1.2.6-r3
@@ -31,16 +31,18 @@ to 3.5.10-r0. The frontend requires 3.5.9-r2 or later for both libraries.
   zlib 1.4-r0 (CVE-2026-85091 and CVE-2026-4738).
   Its Go executable is rebuilt from checksum-verified source with Go 1.26.12, which
   fixes [the standard library issue](https://pkg.go.dev/vuln/GO-2026-6809),
-  and the pinned gRPC fix. The build pins `golang.org/x/net` 0.62.0
-  for [the HTTP/2 SETTINGS issue](https://pkg.go.dev/vuln/GO-2026-6611).
-  `go.mod` and `go.sum` retain that fix and its required Go module updates.
+  and the pinned gRPC fix. The build pins `golang.org/x/net` 0.64.0 to fix
+  [hostname conversion](https://pkg.go.dev/vuln/GO-2026-7051) and
+  [HTTP/2 trailer processing](https://pkg.go.dev/vuln/GO-2026-7052).
+  It retains the [HTTP/2 SETTINGS fix](https://pkg.go.dev/vuln/GO-2026-6611).
+  `go.mod` and `go.sum` record the required module versions and checksums.
   This also fixes
   [the HTTP Range issue](https://pkg.go.dev/vuln/GO-2026-6609),
   [the TLS ECH issue](https://pkg.go.dev/vuln/GO-2026-6607), and
   [the gRPC issue](https://github.com/grpc/grpc-go/security/advisories/GHSA-2v4p-qf9q-27wj).
   Existing Rust executables in the upstream image are retained.
   The locked optional rclone and Go module tooling dependencies are also patched
-  to 1.75.1 and 0.41.0 so the full source inventory passes its existing gate.
+  to 1.75.1 and 0.42.0 so the full source inventory passes its existing gate.
   Go JOSE is pinned to 4.1.6 for
   [bounded RSA JWK parsing](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q).
 
