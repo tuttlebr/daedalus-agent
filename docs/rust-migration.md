@@ -140,6 +140,9 @@ The [memory comparison](../builder/migration/memory_tools_check.py) checks
 the daily recall query against each version's exact expansion. The retained
 image uses the suffix from `7dc4e1d`. Current Python and Rust must agree on
 the current fixture, including the original user query, bank and limits.
+The [domain HTTP comparison](../builder/migration/domain_retriever_http_check.py)
+keeps a working search available for its cancellation check even when
+`--case` selects only a failed connection or embedding request.
 
 Retired model-profile preparation fixtures remain frozen as historical evidence;
 the Rust migration test asserts their configuration is rejected. Current effort

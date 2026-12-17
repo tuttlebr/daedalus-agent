@@ -138,6 +138,9 @@ def main(args):
         with milvus_fixture(args.python_image, mutual_tls=True) as milvus:
             endpoints = [f"http://127.0.0.1:{server.server_port}" for server in servers]
             cases = scenarios(f"http://127.0.0.1:{milvus['port']}", *endpoints, milvus)
+            # Cancellation must reach Search even if --case selects only a
+            # connection error or a failed embedding request.
+            control = next(case for case in cases if case["name"] == "cached-search")
             if args.case:
                 selected = set(args.case)
                 cases = [case for case in cases if case["name"] in selected]
@@ -145,10 +148,11 @@ def main(args):
                     {case["name"] for case in cases} == selected,
                     "Unknown domain HTTP scenario",
                 )
+            registered = cases if control in cases else [*cases, control]
 
             def configure(config, *_):
                 config["functions"], config["embedders"] = {}, {}
-                for index, case in enumerate(cases):
+                for index, case in enumerate(registered):
                     raw = copy.deepcopy(case["configuration"]["functions"]["documents"])
                     name, embedder = f"domain_{index}", f"domain_embedding_{index}"
                     raw["embedding_model"] = embedder
@@ -157,6 +161,14 @@ def main(args):
                     if old:
                         config["embedders"][embedder] = next(iter(old.values()))
                 config["workflow"]["tools"] = list(config["functions"])
+
+            def reset_peers(client, case):
+                for endpoint, key in zip(
+                    endpoints, ["embedding", "reranking"], strict=True
+                ):
+                    client.post(
+                        endpoint + "/__reset", json=case[key]
+                    ).raise_for_status()
 
             for label, image, minimal, preparation, authorization in [
                 ("retained", args.python_image, False, "python", "python"),
@@ -187,12 +199,7 @@ def main(args):
                         milvus["control"].post(
                             "/reset", json=case["settings"]
                         ).raise_for_status()
-                        for endpoint, key in zip(
-                            endpoints, ["embedding", "reranking"], strict=True
-                        ):
-                            env["client"].post(
-                                endpoint + "/__reset", json=case[key]
-                            ).raise_for_status()
+                        reset_peers(env["client"], case)
                         results = []
                         for invocation in case["invocations"]:
                             requests_before, outputs_before = (
@@ -264,12 +271,13 @@ def main(args):
                                 f"Domain API mismatch: {label}/{case['name']}\n{item}\n{baseline[index]}",
                             )
                         print(f"Domain HTTP: {label}/{case['name']}", flush=True)
+                    reset_peers(env["client"], control)
                     cancellation = cancel_search(
                         env,
                         milvus,
                         model,
-                        cases[0],
-                        name="domain_0",
+                        control,
+                        name=f"domain_{registered.index(control)}",
                         arguments={
                             "query": "Synthetic cancelled domain search",
                             "domain": "nvidia",
