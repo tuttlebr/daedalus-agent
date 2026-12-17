@@ -529,7 +529,7 @@ test('reduced transparency makes materials opaque and persists before hydration'
     name: 'Reduce transparency',
     exact: true,
   });
-  if (!(await toggle.isVisible())) await openSidebar(page);
+  await expect(toggle).toBeChecked();
   await toggle.uncheck();
   await expectDevicePixels(sidebar.locator('canvas'));
   await expectDevicePixels(page.locator('.app-shell > canvas'));
