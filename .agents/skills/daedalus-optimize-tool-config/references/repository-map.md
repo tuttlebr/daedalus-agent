@@ -121,6 +121,12 @@ in Create and chat share `builder/nat_helpers/src/nat_helpers/image_edit_source.
 Keep these contracts, automatic chat quality, Create controls, and
 `skills/image-creation/SKILL.md` aligned.
 
+For Sandbox v1, `builder/migration/llm_sandbox_http_check.py` checks the
+model receipt and the publisher requests. Include a failed command with
+changing request IDs, a missing workspace file, a valid preview and
+complete bytes collected after a timeout. Check the call ID, error status
+and upload count independently of agreement between the two adapters.
+
 For live public pages, `browser_tool` is a Python tool in
 `builder/llm_sandbox/src/llm_sandbox/browser.py`. Check its operation contracts,
 the `known_url_scrape` source registry and the built catalog fixture together.

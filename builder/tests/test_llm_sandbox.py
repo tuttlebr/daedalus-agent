@@ -597,6 +597,43 @@ def test_publish_file_copies_exact_bytes_to_durable_frontend_endpoint(
 
 
 @pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ({"exit_code": 7}, "exited with code 7"),
+        ({"timed_out": True}, "collection timed out"),
+    ],
+)
+def test_publish_file_rejects_complete_bytes_from_failed_collection(outcome, message):
+    file = {
+        "path": "output.html",
+        "size": 3,
+        "mode": "0644",
+        "contentBase64": "YWJj",
+        "truncated": False,
+    }
+    _assert_file_operation_rejected("publish_file", message, files=[file], **outcome)
+
+
+@pytest.mark.parametrize("result", ["missing", "wrong", "extra", "contradictory"])
+def test_read_file_rejects_absent_or_unexpected_content(result):
+    file = {
+        "path": "output.html",
+        "size": 3,
+        "mode": "0644",
+        "contentBase64": "YWJj",
+        "truncated": False,
+    }
+    other = dict(file, path="unexpected.html")
+    outcome = {
+        "missing": {"missing_files": ["output.html"]},
+        "wrong": {"files": [other]},
+        "extra": {"files": [file, other]},
+        "contradictory": {"files": [file], "missing_files": ["output.html"]},
+    }[result]
+    _assert_file_operation_rejected("read_file", "Sandbox file read failed", **outcome)
+
+
+@pytest.mark.parametrize(
     ("files", "missing_files", "truncated", "message"),
     [
         ([], ["missing.html"], False, "exactly one requested artifact"),
@@ -635,18 +672,23 @@ def test_publish_file_copies_exact_bytes_to_durable_frontend_endpoint(
 def test_publish_file_fails_closed_for_missing_or_truncated_bytes(
     files, missing_files, truncated, message
 ):
+    _assert_file_operation_rejected(
+        "publish_file",
+        message,
+        files=files,
+        missing_files=missing_files,
+        truncated=truncated,
+    )
+
+
+def _assert_file_operation_rejected(operation, message, **outcome):
     import llm_sandbox.llm_sandbox_function as mod
 
     async def _run():
         FakeAsyncClient.responses = [
             ready_response(),
             capability_response(commands=["true"], workspace_persistence=True),
-            execute_response(
-                files=files,
-                missing_files=missing_files,
-                truncated=truncated,
-                workspace_persisted=True,
-            ),
+            execute_response(workspace_persisted=True, **outcome),
         ]
         with (
             patch.object(mod.httpx, "AsyncClient", FakeAsyncClient),
@@ -658,12 +700,13 @@ def test_publish_file_fails_closed_for_missing_or_truncated_bytes(
         ):
             sandbox = await _registered_sandbox_fn(sandbox_config())
             return await sandbox(
-                operation="publish_file",
+                operation=operation,
                 file_path="output.html",
             )
 
     output = run(_run())
-    assert message in output
+    assert output.startswith("Error:") and message in output
+    assert "Collected file" not in output
     assert len(FakeAsyncClient.calls) == 3
 
 

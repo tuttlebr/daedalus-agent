@@ -2296,16 +2296,19 @@ impl Agent {
         {
             let call = async {
                 if let Some(tool) = preparation.skill_tools.get(name) {
+                    return tool.call(arguments).await.map(|(text, loaded)| {
+                        (crate::document_json::Text::from(text), loaded, None)
+                    });
+                }
+                if let Some(tool) = preparation.sandbox_tools.get(name) {
                     return tool
-                        .call(arguments)
+                        .call(arguments, &headers)
                         .await
-                        .map(|(text, loaded)| (crate::document_json::Text::from(text), loaded));
+                        .map(|receipt| (receipt.text, vec![], receipt.failure));
                 }
                 let result = if let Some(tool) = preparation.document_tools.get(name) {
                     tool.call(arguments, &headers).await
                 } else if let Some(tool) = preparation.exploration_tools.get(name) {
-                    tool.call(arguments, &headers).await
-                } else if let Some(tool) = preparation.sandbox_tools.get(name) {
                     tool.call(arguments, &headers).await
                 } else if let Some(tool) = preparation.weather_tools.get(name) {
                     tool.call(arguments).await
@@ -2329,7 +2332,7 @@ impl Agent {
                         .await
                         .map(crate::document_json::Text::from)
                 };
-                result.map(|text| (text, vec![]))
+                result.map(|text| (text, vec![], None))
             };
             tokio::pin!(call);
             let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
@@ -2341,17 +2344,23 @@ impl Agent {
                     _ = heartbeat.tick() => events.raw(": tool active\n\n".into()).await?,
                 }
             };
-            let (content, is_error, loaded_skills) = match result {
-                Ok((text, loaded)) => {
+            let (content, is_error, loaded_skills, error_signature) = match result {
+                Ok((text, loaded, failure)) => {
                     // An accepted write is already recorded. Report invalid
                     // text as a tool decode error without replaying the write.
                     let content = text.into_utf8()?;
-                    let failed = content.starts_with("Error:")
+                    let failed = failure.is_some()
+                        || content.starts_with("Error:")
                         || preparation.docs_tools.contains_key(name)
                             && crate::nvidia_docs::is_error(&content);
-                    (content, failed, loaded)
+                    (content, failed, loaded, failure.unwrap_or_default())
                 }
-                Err(error) => (crate::document_tools::error_content(&error), true, vec![]),
+                Err(error) => (
+                    crate::document_tools::error_content(&error),
+                    true,
+                    vec![],
+                    String::new(),
+                ),
             };
             let content = preparation
                 .outputs
@@ -2365,6 +2374,7 @@ impl Agent {
             let outcome = ToolOutcome {
                 content,
                 is_error,
+                error_signature,
                 loaded_skills,
                 ..Default::default()
             };

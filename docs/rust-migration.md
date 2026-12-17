@@ -24,8 +24,10 @@ unset. For local development, `.env.example` selects
 
 Model calls to the sandbox use the native Rust tool. Python briefing rendering
 still runs its configured `sandbox_tool` (`llm_sandbox_tool` in the shipped
-workflow) through the Python `llm_sandbox` adapter, which therefore remains a
-production path rather than rollback-only code.
+workflow) through the Python `llm_sandbox` adapter. Keep both paths under
+test. The [Sandbox HTTP comparison](../builder/migration/llm_sandbox_http_check.py)
+checks the next model receipt, the repeat limit and whether publication
+actually ran. Both adapters can agree on the same mistake.
 
 The Rust tool registry is in `builder/runtime/src/preparation.rs`; public route
 ownership is in `builder/runtime/src/main.rs`. A `rust-minimal` image also exists

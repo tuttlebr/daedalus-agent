@@ -235,9 +235,12 @@ of the server's `limits.maxTimeoutSeconds` and the tool's `max_timeout_seconds`
 a replacement pod cannot recover files from a prior execution.
 
 File publication also needs `DAEDALUS_ARTIFACT_PUBLISH_URL`, the internal
-frontend credential and working Agent object storage. A successful execution
-or collection does not by itself create a downloadable artifact. Check the
-published link through an authenticated frontend session.
+frontend credential and working Agent object storage. Sandbox can return
+file bytes even when the collection command times out or exits with an
+error. The Agent skips the upload in either case. Check for a successful
+collection of the single requested file, then confirm that the authenticated
+download matches those bytes. See [tool results](tool-correctness.md) for
+the separate rules for previews and repeated command failures.
 
 For offline experiments, provision the separate exploration service before
 enabling its workflow tool. The chart defaults `exploration.enabled` to true and

@@ -1305,6 +1305,55 @@ async fn request(
     unreachable!("bounded sandbox discovery retries")
 }
 
+/// Keep execution status separate from the display text and its untrusted output.
+#[derive(Debug)]
+pub struct Receipt {
+    pub text: crate::document_json::Text,
+    pub failure: Option<String>,
+}
+
+impl<T: Into<crate::document_json::Text>> From<T> for Receipt {
+    fn from(value: T) -> Self {
+        Self {
+            text: value.into(),
+            failure: None,
+        }
+    }
+}
+
+/// Match the Python leaf guard. A truncated preview alone is not a failed
+/// command. An explicit negative report can accompany exit zero.
+fn execution_failure(data: &Value) -> Option<String> {
+    if data["exitCode"] == 0 && data["timedOut"] == false {
+        let stdout = data["stdout"].as_str()?.trim_start();
+        if !stdout.starts_with('{') {
+            return None;
+        }
+        let report: Value = serde_json::from_str(stdout).ok()?;
+        if !(report["passed"] == false
+            || report["success"] == false
+            || report["isError"] == true
+            || matches!(report["status"].as_str(), Some("error" | "failed"))
+            || crate::config::truthy(&report["error"]))
+        {
+            return None;
+        }
+    }
+
+    // The loop guard already keys on tool and arguments. Exclude per-request
+    // IDs and elapsed time, but distinguish changed diagnostics or file bytes.
+    let mut digest = Sha256::new();
+    for field in ["exitCode", "timedOut", "stdout", "stderr"] {
+        serde_json::to_writer(&mut digest, &data[field]).expect("validated execution field");
+    }
+    if let Some(files) = data["files"].as_array() {
+        for file in files {
+            serde_json::to_writer(&mut digest, &file["contentBase64"]).expect("validated file");
+        }
+    }
+    Some(format!("{:x}", digest.finalize()))
+}
+
 pub struct Tool {
     pub settings: Settings,
     capabilities: std::sync::Mutex<Option<(std::time::Instant, Decoded)>>,
@@ -1375,19 +1424,11 @@ impl Tool {
         ));
         Ok(data)
     }
-    pub async fn call(
-        &self,
-        raw: &Value,
-        headers: &http::HeaderMap,
-    ) -> anyhow::Result<crate::document_json::Text> {
+    pub async fn call(&self, raw: &Value, headers: &http::HeaderMap) -> anyhow::Result<Receipt> {
         let headers = json!({"x-user-id":crate::preparation::header(headers,"x-user-id"),"x-conversation-id":crate::preparation::header(headers,"x-conversation-id")});
         self.invoke(raw, &headers).await
     }
-    async fn invoke(
-        &self,
-        raw: &Value,
-        headers: &Value,
-    ) -> anyhow::Result<crate::document_json::Text> {
+    async fn invoke(&self, raw: &Value, headers: &Value) -> anyhow::Result<Receipt> {
         let input = arguments(raw)?;
         if self.settings.key.is_empty() {
             return Ok("Error: LLM_SANDBOX_API_KEY is not configured.".into());
@@ -1404,7 +1445,7 @@ impl Tool {
                     );
                 }
                 if let Some(reply) = error.downcast_ref::<HttpReply>() {
-                    return Ok(reply.error_text());
+                    return Ok(reply.error_text().into());
                 }
                 if let Some(invalid) = error.downcast_ref::<Invalid>() {
                     if matches!(
@@ -1430,7 +1471,7 @@ impl Tool {
         &self,
         input: &Value,
         scope: Option<(String, String)>,
-    ) -> anyhow::Result<crate::document_json::Text> {
+    ) -> anyhow::Result<Receipt> {
         let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
         let discovery = client(self.number("discovery_timeout_seconds"), jar.clone())?;
         let operation = input["operation"].as_str().unwrap();
@@ -1446,7 +1487,7 @@ impl Tool {
                     .unwrap(),
             );
         if operation == "list_commands" {
-            return Ok(restore_ascii(format_commands(&caps, maximum), markers));
+            return Ok(restore_ascii(format_commands(&caps, maximum), markers).into());
         }
         let command = trim(input["command"].as_str().unwrap());
         let argv = input["argv"].as_array();
@@ -1455,11 +1496,7 @@ impl Tool {
         let mut file_path = String::new();
         let file_content = input["file_content"].as_str().unwrap();
         let append = input["append"] == true;
-        let error = |message: &str| {
-            Ok(crate::document_json::Text::from(format!(
-                "Error: {message}"
-            )))
-        };
+        let error = |message: &str| Ok(Receipt::from(format!("Error: {message}")));
         let mut payload;
         if file_operation {
             if !command.is_empty() || argv.is_some() {
@@ -1575,7 +1612,7 @@ impl Tool {
         }
         let (env, env_markers) = environment_json(input["env_json"].as_str().unwrap())?;
         if let Some(message) = env.as_str() {
-            return Ok(crate::document_json::Text::new(message.into(), env_markers));
+            return Ok(crate::document_json::Text::new(message.into(), env_markers).into());
         }
         let Some(directory) = relative_path(&input["working_directory"], false) else {
             return error(
@@ -1605,27 +1642,44 @@ impl Tool {
             if reply.status < 500 {
                 *self.capabilities.lock().unwrap() = None;
             }
-            return Ok(reply.error_text());
+            return Ok(reply.error_text().into());
         }
         let (data, markers) = reply.json()?;
         let data = execution(&data)?;
+        let collected = match data["files"].as_array().map(Vec::as_slice) {
+            Some([file]) if !crate::config::truthy(&data["missingFiles"]) => Some(file),
+            _ => None,
+        };
+        // A successful "true" command can still miss the requested file.
+        // Check the path before formatting any bytes for the model or UI.
+        if operation == "read_file" && collected.is_none_or(|file| file["path"] != file_path) {
+            return error(
+                "Sandbox file read failed. Expected one file matching the requested path.",
+            );
+        }
         if operation != "publish_file" {
-            return Ok(restore_ascii(format_execution(&data)?, markers));
+            return Ok(Receipt {
+                text: restore_ascii(format_execution(&data)?, markers),
+                failure: execution_failure(&data),
+            });
+        }
+        if data["timedOut"] == true {
+            return error("Sandbox artifact collection timed out. The file was not published.");
+        }
+        if data["exitCode"] != 0 {
+            return error(&format!(
+                "Sandbox artifact collection exited with code {}. The file was not published.",
+                data["exitCode"]
+            ));
         }
         if data["truncated"] == true {
             return error("Sandbox truncated the collected artifact; the file was not published.");
         }
-        let files = data
-            .get("files")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        if data.get("missingFiles").is_some_and(crate::config::truthy) || files.len() != 1 {
+        let Some(file) = collected else {
             return error(
                 "Sandbox did not return exactly one requested artifact; the file was not published.",
             );
-        }
-        let file = &files[0];
+        };
         if file["path"] != file_path || file["truncated"] == true {
             return error(
                 "Sandbox returned an incomplete or unexpected artifact; the file was not published.",
@@ -1638,6 +1692,7 @@ impl Tool {
             data["requestId"].as_str().unwrap(),
         )
         .await
+        .map(Receipt::from)
     }
     pub(crate) async fn publish(
         &self,
@@ -1784,7 +1839,7 @@ async fn actual_service() {
             } else {
                 let result = tool.invoke(&step["input"], &headers).await;
                 results.push(match result {
-                    Ok(text) => json!({"ok":text.observation()}),
+                    Ok(receipt) => json!({"ok":receipt.text.observation()}),
                     Err(error) => {
                         let failure = error
                             .downcast_ref::<crate::document_search::Failure>()
@@ -1819,6 +1874,50 @@ async fn actual_service() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn execution_failure_tracks_results_instead_of_request_metadata() {
+        let mut data = json!({"exitCode":0,"timedOut":false,"truncated":true,"stdout":"error in a sample","stderr":""});
+        assert_eq!(execution_failure(&data), None);
+        for stdout in [
+            "not JSON",
+            r#"[{"error":"example"}]"#,
+            r#"{"error":null,"passed":true}"#,
+        ] {
+            data["stdout"] = json!(stdout);
+            assert_eq!(execution_failure(&data), None);
+        }
+        for report in [
+            json!({"passed":false}),
+            json!({"success":false}),
+            json!({"isError":true}),
+            json!({"status":"error"}),
+            json!({"status":"failed"}),
+            json!({"error":"failed"}),
+        ] {
+            data["stdout"] = json!(format!("  {report}\n"));
+            assert!(execution_failure(&data).is_some());
+        }
+        data["stdout"] = json!("first");
+        data["timedOut"] = json!(true);
+        let timeout = execution_failure(&data).unwrap();
+        data["timedOut"] = json!(false);
+        data["exitCode"] = json!(7);
+        let failure = execution_failure(&data).unwrap();
+        assert_ne!(failure, timeout);
+        data["requestId"] = json!("next");
+        data["durationMs"] = json!(145);
+        assert_eq!(execution_failure(&data).unwrap(), failure);
+        for field in ["stdout", "stderr"] {
+            let mut changed = data.clone();
+            changed[field] = json!("changed");
+            assert_ne!(execution_failure(&changed).unwrap(), failure);
+        }
+        data["files"] = json!([{"contentBase64":"YQ=="}]);
+        let first = execution_failure(&data).unwrap();
+        data["files"][0]["contentBase64"] = json!("Yg==");
+        assert_ne!(execution_failure(&data).unwrap(), first);
+    }
+
     fn fixture() -> Value {
         let mut value =
             serde_json::from_str(include_str!("../tests/fixtures/llm-sandbox.json")).unwrap();

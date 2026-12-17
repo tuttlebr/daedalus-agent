@@ -14,11 +14,87 @@ from pathlib import Path
 from document_tool_receipts_check import normalized as chat_result
 from image_check import environment, require, run
 from leaf_check import LeafPeers, measure
-from llm_sandbox_check import SandboxPeer, native_expected, scenarios
+from llm_sandbox_check import PUBLISH, SandboxPeer, native_expected, scenarios
 from nvidia_docs_check import secure_peer
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = {"x-user-id": "synthetic-alice", "x-conversation-id": "synthetic-conversation"}
+
+
+def verify_execution_outcome(item):
+    expected = {
+        "execute-nonzero": "Exit code: 7",
+        "execute-timeout": "Timed out: True",
+        "execute-negative-report": "passed",
+        "execute-preview": "Truncated: True",
+    }
+    name = item["name"]
+    if name in {"read-missing", "read-unexpected", "read-extra", "read-contradiction"}:
+        result = item["results"][0]
+        [[receipt]] = result["model_outputs"]
+        envelope = json.loads(receipt["output"])
+        require(
+            receipt["call_id"] == "call_0"
+            and envelope["status"] == "error"
+            and "Sandbox file read failed" in envelope["content"]
+            and "Collected file" not in json.dumps(result)
+            and "unexpected.txt" not in json.dumps(result),
+            f"Unexpected file returned for {name}",
+        )
+        return
+    if name in {"read", "read-empty", "read-preview", "read-binary"}:
+        [[receipt]] = item["results"][0]["model_outputs"]
+        require(
+            receipt["output"].startswith("## Sandbox Execution Result\n")
+            and "reports/report.txt" in receipt["output"],
+            f"Missing sandbox preview for {name}",
+        )
+        return
+    if name in {"publish-nonzero", "publish-timeout"}:
+        paths = [call["path"] for call in item["calls"]]
+        [[receipt]] = item["results"][0]["model_outputs"]
+        envelope = json.loads(receipt["output"])
+        require(
+            paths.count("/v1/execute") == 1
+            and PUBLISH not in paths
+            and receipt["call_id"] == "call_0"
+            and envelope["status"] == "error"
+            and "file was not published" in envelope["content"],
+            f"Failed collection must stop before publication for {name}",
+        )
+        return
+    if name not in expected:
+        return
+    [receipts] = item["results"][0]["model_outputs"]
+    if name == "execute-nonzero":
+        receipt, second, skipped = receipts
+        failure = json.loads(second["output"])
+        blocked = json.loads(skipped["output"])
+        require(
+            sum(call["path"] == "/v1/execute" for call in item["calls"]) == 2
+            and "synthetic-request-1" in receipt["output"]
+            and second["call_id"] == "call_1"
+            and failure["status"] == "error"
+            and "synthetic-request-2" in failure["content"]
+            and skipped["call_id"] == "call_2"
+            and blocked["error"] == "tool_disabled"
+            and blocked["executed"] is False,
+            "Repeated sandbox failures must stop queued calls at the configured limit",
+        )
+    else:
+        [receipt] = receipts
+    require(receipt["call_id"] == "call_0", f"Lost sandbox call ID for {name}")
+    output = receipt["output"]
+    if name != "execute-preview":
+        envelope = json.loads(output)
+        require(envelope["status"] == "error", f"False sandbox success for {name}")
+        output = envelope["content"]
+    require(
+        output.startswith("## Sandbox Execution Result\n")
+        and "synthetic-request" in output
+        and expected[name] in output,
+        f"Lost sandbox execution details for {name}",
+    )
 
 
 def stop(env, peer, headers):
@@ -87,7 +163,9 @@ def main(args):
                 for index, case in enumerate(cases)
             }
             config["workflow"].update(
-                tools=list(config["functions"]), tool_output_compaction_enabled=False
+                tools=list(config["functions"]),
+                tool_output_compaction_enabled=False,
+                loop_guard={"repeated_error_limit": 2},
             )
 
         for label, image, minimal, preparation, authorization in candidates:
@@ -117,7 +195,10 @@ def main(args):
                         if step.get("sleep"):
                             time.sleep(step["sleep"])
                         before, outputs = len(model.requests), len(model.results)
-                        model.plan = [{"name": name, "arguments": step["input"]}]
+                        model.plan = [
+                            {"name": name, "arguments": step["input"]}
+                            for _ in range(case.get("proposals", 1))
+                        ]
                         headers = step.get("headers", SCOPE)
                         result = (
                             stop(env, peer, headers)
@@ -150,6 +231,7 @@ def main(args):
                         "mutations": copy.deepcopy(peer.mutations),
                         "disconnected": peer.disconnected,
                     }
+                    verify_execution_outcome(item)
                     if baseline is not None:
                         expected = native_expected(baseline[index])
                         if item != expected:

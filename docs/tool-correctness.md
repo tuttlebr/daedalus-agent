@@ -125,6 +125,18 @@ Missing, duplicate, and reused provider call IDs end
 the run immediately. IDs from rejected batches must not be reused. Interrupted
 or undecodable model responses still never execute proposed calls.
 
+For Sandbox v1, both adapters keep the execution details in the receipt.
+A nonzero exit, timeout or explicit failure in a JSON report on stdout
+counts as an error. The loop guard ignores request IDs and duration when
+comparing failed commands. Changed diagnostics or file contents can justify
+another attempt. A truncated preview alone does not indicate command failure.
+
+`read_file` requires one file at the normalized workspace path and an empty
+or omitted `missingFiles` list. The Agent withholds unrelated bytes from
+both the tool event and the next model turn. An empty file or a labeled
+preview is a valid read. `publish_file` also requires a successful collection
+command and complete bytes before sending anything to the frontend.
+
 Tool errors reach the model as an explicit `status: error` envelope. Repeating an
 identical failure reaches the configured loop limit even when other successful
 calls intervene. Approval, cancellation, and uncertain-write protections are

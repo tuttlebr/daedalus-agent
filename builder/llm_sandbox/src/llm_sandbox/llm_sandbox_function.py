@@ -1253,19 +1253,39 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                     data["timedOut"],
                     data["truncated"],
                 )
+                collected_files = data.get("files", [])
+                collected_file = (
+                    collected_files[0]
+                    if len(collected_files) == 1 and not data.get("missingFiles")
+                    else None
+                )
+                if operation == "read_file" and (
+                    collected_file is None
+                    or collected_file["path"] != normalized_file_path
+                ):
+                    return _error(
+                        "Sandbox file read failed. Expected one file matching the requested path."
+                    )
                 if operation == "publish_file":
+                    if data["timedOut"]:
+                        return _error(
+                            "Sandbox artifact collection timed out. The file was not published."
+                        )
+                    if data["exitCode"] != 0:
+                        return _error(
+                            f"Sandbox artifact collection exited with code {data['exitCode']}. "
+                            "The file was not published."
+                        )
                     if data["truncated"]:
                         return _error(
                             "Sandbox truncated the collected artifact; the file was "
                             "not published."
                         )
-                    collected_files = data.get("files", [])
-                    if data.get("missingFiles", []) or len(collected_files) != 1:
+                    if collected_file is None:
                         return _error(
                             "Sandbox did not return exactly one requested artifact; "
                             "the file was not published."
                         )
-                    collected_file = collected_files[0]
                     if (
                         collected_file["path"] != normalized_file_path
                         or collected_file["truncated"]

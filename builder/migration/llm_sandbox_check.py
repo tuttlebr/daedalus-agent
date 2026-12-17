@@ -212,6 +212,31 @@ def scenarios(endpoint, control, bad_endpoint):
         ],
     )
     add("argv")
+    # The HTTP model proposes three identical commands. Only the first
+    # two should run, even though their service metadata differs.
+    add(
+        "execute-nonzero",
+        proposals=3,
+        responses={
+            "/v1/execute": [
+                {
+                    "body": dict(
+                        execution(),
+                        exitCode=7,
+                        requestId=f"synthetic-request-{index}",
+                        durationMs=index,
+                    )
+                }
+                for index in (1, 2)
+            ]
+        },
+    )
+    for name, fields in [
+        ("execute-timeout", {"timedOut": True}),
+        ("execute-negative-report", {"stdout": '{"passed": false}'}),
+        ("execute-preview", {"truncated": True, "stdout": "error in a sample"}),
+    ]:
+        add(name, responses={"/v1/execute": [{"body": execution() | fields}]})
     add("shell", {"operation": "execute", "command": " \u001cprintf synthetic "})
     add(
         "environment",
@@ -302,8 +327,32 @@ def scenarios(endpoint, control, bad_endpoint):
             "append": True,
         },
     )
-    add("read", {"operation": "read_file", "file_path": "reports/report.txt"})
+    read = {"operation": "read_file", "file_path": "reports/./report.txt"}
+    add("read", read)
+    file = execution()["files"][0]
+    wrong = dict(file, path="unexpected.txt", contentBase64="b3RoZXI=", size=5)
+    for name, fields in [
+        ("read-missing", {"files": [], "missingFiles": [file["path"]]}),
+        ("read-unexpected", {"files": [wrong]}),
+        ("read-extra", {"files": [file, wrong]}),
+        ("read-contradiction", {"missingFiles": [file["path"]]}),
+        ("read-empty", {"files": [dict(file, contentBase64="", size=0)]}),
+        (
+            "read-preview",
+            {"files": [dict(file, truncated=True, size=100)], "truncated": True},
+        ),
+    ]:
+        add(name, read, responses={"/v1/execute": [{"body": execution() | fields}]})
     add("publish", publish)
+    for name, fields in [
+        ("publish-nonzero", {"exitCode": 7}),
+        ("publish-timeout", {"timedOut": True}),
+    ]:
+        add(
+            name,
+            publish,
+            responses={"/v1/execute": [{"body": execution() | fields}]},
+        )
     add(
         "publish-unicode-scope",
         steps=[
@@ -317,7 +366,7 @@ def scenarios(endpoint, control, bad_endpoint):
     binary["files"][0].update(contentBase64="AP+A", size=3)
     add(
         "read-binary",
-        {"operation": "read_file", "file_path": "reports/report.txt"},
+        read,
         responses={"/v1/execute": [{"body": binary}]},
     )
     add("publish-binary", publish, responses={"/v1/execute": [{"body": binary}]})
