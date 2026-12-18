@@ -340,6 +340,7 @@ class HindsightClient:
         query: str,
         budget: Literal["low", "mid", "high"] = "low",
         max_tokens: int = 800,
+        rerank_limit: int | None = None,
     ) -> list[dict[str, Any]]:
         clean_query = (query or "").strip()
         if not clean_query:
@@ -351,6 +352,7 @@ class HindsightClient:
                 "query": clean_query,
                 "budget": budget,
                 "max_tokens": max(128, min(max_tokens, 4096)),
+                **({"rerank_limit": rerank_limit} if rerank_limit is not None else {}),
                 "types": ["world", "experience", "observation"],
                 "prefer_observations": True,
                 "include": {"entities": None, "chunks": None, "source_facts": None},

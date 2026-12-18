@@ -11,6 +11,55 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_shared_page_selection_contract():
+    fixture = (
+        Path(__file__).parents[1] / "runtime/tests/fixtures/memory-page-selection.json"
+    )
+    for name, queries in json.loads(fixture.read_text()).items():
+        expected = name if name != "ordinary" else None
+        for query in queries:
+            assert context._preferred_page(query) == expected, query
+        hits = [
+            {"id": "task"},
+            {"id": "second"},
+            {"id": "third"},
+            {"id": "rule", "name": f"02. Example — {name}"},
+        ]
+        assert context._selected_page_ids(hits, expected) == [
+            "task",
+            "rule" if expected else "second",
+        ]
+        hits[2]["name"] = name
+        assert context._selected_page_ids(hits, expected) == ["task", "second"]
+
+
+def test_scoped_selection_preserves_user_and_bounds_detail_reads():
+    class Client:
+        seen = []
+
+        async def search_knowledge_pages(self, *, user_id, query, limit):
+            assert user_id == "alice" and len(query) == 3000 and limit == 10
+            return [
+                {"id": "task"},
+                {"id": "another"},
+                {"id": "policy", "name": "Alice — Explicit Corrections and Boundaries"},
+            ]
+
+        async def get_knowledge_page(self, *, user_id, page_id):
+            self.seen.append((user_id, page_id))
+            return {"body": "data" * 800, "name": page_id}
+
+    client = Client()
+    pages = run(
+        context._relevant_pages(
+            client, user_id="alice", query="Write a report " + "α" * 4000, deadline=None
+        )
+    )
+    assert client.seen == [("alice", "task"), ("alice", "policy")]
+    assert [p["name"] for p in pages] == ["task", "policy"]
+    assert all(len(p["body"]) <= 1800 for p in pages)
+
+
 class FakeBootstrapClient:
     def __init__(self):
         self.config_updates = []

@@ -168,6 +168,20 @@ the next model call even if another read times out. For questions about past
 events, raw recall starts alongside page search. Other queries start recall
 only if the pages supply no usable evidence.
 
+The Rust runtime and Python adapter share
+[page selection rules](../builder/nat_helpers/src/nat_helpers/hindsight_page_rules.json).
+For a recognized task such as delivering a report, the search can return ten
+candidate titles. The Agent keeps the highest ranked task result and reserves
+one of the two reads for the relevant page if its title matches uniquely.
+Missing or ambiguous titles leave the ranking intact. Ordinary requests ask
+for two candidates. Page selection cannot grant permission or override a
+current instruction.
+
+Automatic fact recall asks Hindsight to rerank at most 64 candidates within
+the low budget. It keeps the 600-token response budget and all three fact
+types. Explicit searches, reflection and background generation keep their
+service defaults.
+
 Each page has a 1,800-character allowance. On a longer Markdown page, the
 Agent looks for topic headings that share words with the question. It keeps the
 page introduction and whole matching sections, including their nested

@@ -1,0 +1,48 @@
+[
+  {
+    "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:documents?|memos?|reports?|notes?|write[ -]?ups?|handouts?|guides?|deliverables?|markdown files?)\\b",
+    "intent": "(?:^|[.!?]\\s+)(?:(?:can|would|could|will) you\\s+)?(?:please\\s+)?(?:write|draft|create|prepare|produce|generate|deliver|return|export|make)\\b"
+  },
+  {
+    "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:documents?|memos?|reports?|notes?|write[ -]?ups?|handouts?|guides?|deliverables?|markdown files?)\\b",
+    "intent": "(?:^|[.!?]\\s+)(?:please\\s+)?save\\b|\\b(?:hand(?:ed|ing)? (?:back|over)|(?:give|send) me|share with me|deliver(?:ed|ing|y)?|destinations?|(?:be|you) (?:put|save[ds]?)|(?:putting|saving) (?:my|our|the)|receiv(?:e|ing)|return (?:a|the) link|format .{0,40}prefer)\\b",
+    "exclude": "\\b(?:index(?:es|ed|ing)?|embeddings?|retriev(?:al|er)|uploaded|attachments?|ticket|uploader|incoming)\\b"
+  },
+  {
+    "title": "Morning Briefing",
+    "topic": "\\b(?:morning (?:brief(?:ing)?|edition)|daily briefing)\\b",
+    "intent": "\\b(?:my|our|today|run|prepare|give|show|send|generate|include|prefer|usual|what|how)\\b|^(?:the )?(?:morning (?:brief(?:ing)?|edition)|daily briefing)[.!?]?$"
+  },
+  {
+    "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:permission|authorization|approval|consent)\\b",
+    "intent": "\\b(?:previous(?:ly)?|prior|earlier|last (?:time|task)|past|later work|still (?:valid|apply)|carry over|again)\\b"
+  },
+  {
+    "title": "Diagnosis and Evidence of Completion",
+    "topic": "\\b(?:completed|completion|fixed|proposal|proposed|successful|verified|working)\\b",
+    "intent": "\\b(?:evidence|proof|verify|confirm|distinguish(?:ed)?|how (?:do|can) (?:we|i) know|still|current(?:ly)?)\\b"
+  },
+  {
+    "title": "Identity and Personal Context",
+    "topic": "\\b(?:roles?|owner|identity|the user|speaker)\\b",
+    "intent": "\\b(?:memories|memory bank|conversations?|transcripts?|assistant|attribution)\\b"
+  },
+  {
+    "title": "Infrastructure Dependencies and Compatibility",
+    "topic": "\\b(?:infrastructure|deployments?|network|lan|services?)\\b",
+    "intent": "\\b(?:compatibility|allowlists?|rollback|recoverable|exposure|hardening|live (?:fix(?:es)?|changes?)|breaking changes?)\\b"
+  },
+  {
+    "title": "User Profile & Preferences",
+    "topic": "\\b(?:meals?|recipes?|dinner|shopping list|lunch)\\b",
+    "intent": "\\b(?:my|our|for me|dietary|preferences?|servings?|how many)\\b"
+  },
+  {
+    "title": "Reusable Procedures & Constraints",
+    "topic": "\\b(?:fantasy|league)\\b",
+    "intent": "\\b(?:weekly|recaps?|reporting period)\\b"
+  }
+]

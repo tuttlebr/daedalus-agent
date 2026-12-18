@@ -10,6 +10,7 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable
+from importlib.resources import files
 from typing import Any, TypeVar
 
 from nat_helpers.communication_style import SOURCE_SUMMARY_GUIDANCE
@@ -26,6 +27,11 @@ _SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 _SYNTHESIS_MIN_INTERVAL_SECONDS = 10 * 60
 _MAX_CONTEXT_CHARS = 6000
 _MAX_PAGE_CHARS = 1800
+_PAGE_RULES = json.loads(
+    files("nat_helpers")
+    .joinpath("hindsight_page_rules.json")
+    .read_text(encoding="utf-8")
+)
 _RELEASE_LOCK_SCRIPT = (
     "if redis.call('GET',KEYS[1]) == ARGV[1] then "
     "return redis.call('DEL',KEYS[1]) end; return 0"
@@ -412,6 +418,40 @@ async def _read_until(deadline: float | None, read: Awaitable[_T]) -> _T:
         return await read
 
 
+def _preferred_page(hint: str) -> str | None:
+    query = " ".join(hint.split())
+    for rule in _PAGE_RULES:
+        if (
+            re.search(rule["topic"], query, re.IGNORECASE)
+            and re.search(rule["intent"], query, re.IGNORECASE)
+            and not (
+                rule.get("exclude") and re.search(rule["exclude"], query, re.IGNORECASE)
+            )
+        ):
+            return rule["title"]
+    return None
+
+
+def _selected_page_ids(
+    matches: list[dict[str, Any]], preferred: str | None
+) -> list[str]:
+    """Keep the best task hit. Only promote a unique, same-bank title."""
+    ranked, candidates = [], []
+    for item in matches[:10]:
+        page_id = item.get("id")
+        if not isinstance(page_id, str) or not page_id.strip():
+            continue
+        if len(ranked) < 2 and page_id not in ranked:
+            ranked.append(page_id)
+        name = str(item.get("name") or "").strip()
+        title = re.sub(r"^\d+[.)]\s+", "", name).rsplit(" — ", 1)[-1]
+        if preferred == title:
+            candidates.append(page_id)
+    if len(candidates) == 1 and candidates[0] not in ranked:
+        return ranked[:1] + candidates
+    return ranked
+
+
 async def _relevant_pages(
     client: HindsightClient,
     *,
@@ -419,14 +459,15 @@ async def _relevant_pages(
     query: str,
     deadline: float | None,
 ) -> list[dict[str, str]]:
+    hint = query[:3000]
+    preferred = _preferred_page(hint)
     matches = await _read_until(
-        deadline, client.search_knowledge_pages(user_id=user_id, query=query, limit=2)
+        deadline,
+        client.search_knowledge_pages(
+            user_id=user_id, query=hint, limit=10 if preferred else 2
+        ),
     )
-    page_ids = [
-        str(item.get("id") or "")
-        for item in matches
-        if str(item.get("id") or "").strip()
-    ][:2]
+    page_ids = _selected_page_ids(matches, preferred)
     details = await asyncio.gather(
         *(
             _read_until(
@@ -436,7 +477,7 @@ async def _relevant_pages(
         ),
         return_exceptions=True,
     )
-    heading_query = "" if _SYNTHESIS_QUERY.search(query) else query[:3000]
+    heading_query = "" if _SYNTHESIS_QUERY.search(query) else hint
     pages: list[dict[str, str]] = []
     for detail in details:
         if not isinstance(detail, dict):
@@ -555,6 +596,27 @@ def _bounded_context_payload(
     return _serialize_context_payload(payload)
 
 
+async def _automatic_facts(
+    client: HindsightClient, *, user_id: str, query: str, deadline: float | None
+) -> list[dict[str, Any]]:
+    """Limit reranking only on the shared interactive deadline."""
+    recalled = await _read_until(
+        deadline,
+        client.recall(
+            user_id=user_id, query=query, budget="low", max_tokens=600, rerank_limit=64
+        ),
+    )
+    return [
+        {
+            "text": str(item.get("text") or "")[:1000],
+            "type": item.get("type"),
+            "mentioned_at": item.get("mentioned_at"),
+        }
+        for item in recalled[:6]
+        if str(item.get("text") or "").strip()
+    ]
+
+
 async def build_automatic_memory_context(
     client: HindsightClient,
     *,
@@ -585,24 +647,12 @@ async def build_automatic_memory_context(
 
     async def read_facts():
         try:
-            recalled = await _read_until(
-                deadline,
-                client.recall(
-                    user_id=user_id, query=clean_query, budget="low", max_tokens=600
-                ),
+            return await _automatic_facts(
+                client, user_id=user_id, query=clean_query, deadline=deadline
             )
         except Exception:
             logger.debug("Automatic raw recall unavailable", exc_info=True)
             return []
-        return [
-            {
-                "text": str(item.get("text") or "")[:1000],
-                "type": item.get("type"),
-                "mentioned_at": item.get("mentioned_at"),
-            }
-            for item in recalled[:6]
-            if str(item.get("text") or "").strip()
-        ]
 
     async def evidence():
         if _PAST_LOOKUP_QUERY.search(clean_query):

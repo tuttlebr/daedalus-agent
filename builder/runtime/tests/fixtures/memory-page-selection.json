@@ -1,0 +1,62 @@
+{
+  "Explicit Corrections and Boundaries": [
+    "Where should the finished document be saved?",
+    "Where should you save a finished write-up for me?",
+    "What should you send me once you finish the notes?",
+    "Are there any destinations I rule out when you deliver my memo?",
+    "How do I want the final report handed back to me?",
+    "Where are you prohibited from putting my handout?",
+    "What format and destination do I prefer for saved documents?",
+    "How should I receive a document after it has been created?",
+    "Please draft a report about document indexing.",
+    "Could you create a guide and link it here?",
+    "Write\nme a short memo.",
+    "Does last time's approval still apply?",
+    "Can I carry over prior permission?"
+  ],
+  "Morning Briefing": [
+    "Run the morning edition.",
+    "What belongs in my daily briefing?",
+    "Morning brief"
+  ],
+  "Diagnosis and Evidence of Completion": [
+    "What evidence would verify that the repair is working?",
+    "How can I distinguish proposed work from a completed action?"
+  ],
+  "ordinary": [
+    "Summarize the documents I uploaded about database indexing.",
+    "Where should I save a copy of the Kubernetes logs?",
+    "Review network access for the services on my home LAN.",
+    "Explain how the document retriever indexes PDFs.",
+    "Does the database recover automatically if I replace a volume?",
+    "Which service saves document embeddings for retrieval?",
+    "How do I save a document I received as an email attachment?",
+    "How should we link individual documents to their source in our index?",
+    "How does the API link a report to a ticket?",
+    "Where does the uploader put documents before indexing them?",
+    "How do I share my calendar with my team?",
+    "What did I say about my notes earlier?",
+    "Summarize my notes for me.",
+    "How do I grant filesystem permission?",
+    "Good morning!",
+    "Save the uploaded document in the index.",
+    "Who owns our invoice?",
+    "Who won the league?",
+    "How many peers are in the cluster?"
+  ],
+  "Identity and Personal Context": [
+    "Who is the owner of this memory bank?",
+    "What did I say about the roles in earlier conversations?"
+  ],
+  "Infrastructure Dependencies and Compatibility": [
+    "How should I keep a network change recoverable?",
+    "How do we ensure that live fixes survive deployments?"
+  ],
+  "User Profile & Preferences": [
+    "Can you plan our dinner?",
+    "What do you need before making my shopping list?"
+  ],
+  "Reusable Procedures & Constraints": [
+    "Which games count toward the weekly fantasy recap?"
+  ]
+}

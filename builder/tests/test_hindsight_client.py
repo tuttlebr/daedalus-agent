@@ -76,6 +76,7 @@ def test_recall_uses_default_api_timeout(monkeypatch):
     seen_timeout: dict[str, float] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        assert "rerank_limit" not in json.loads(request.content)
         seen_timeout.update(request.extensions["timeout"])
         return httpx.Response(200, json={"results": []})
 
@@ -88,6 +89,28 @@ def test_recall_uses_default_api_timeout(monkeypatch):
 
     assert run(client.recall(user_id="alice", query="daily summary")) == []
     assert seen_timeout["read"] == 60.0
+
+
+def test_automatic_recall_only_limits_reranking():
+    from nat_helpers.hindsight_memory_context import _automatic_facts
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        data = json.loads(request.content)
+        assert data["budget"] == "low"
+        assert data["rerank_limit"] == 64
+        assert data["max_tokens"] == 600
+        assert data["types"] == ["world", "experience", "observation"]
+        return httpx.Response(200, json={"results": [{"text": "example"}]})
+
+    client = HindsightClient(
+        base_url="http://hindsight.test",
+        api_key="secret-api-key",
+        transport=httpx.MockTransport(handler),
+    )
+    facts = run(
+        _automatic_facts(client, user_id="alice", query="example", deadline=None)
+    )
+    assert facts[0]["text"] == "example"
 
 
 def test_recall_honors_timeout_environment_override(monkeypatch):

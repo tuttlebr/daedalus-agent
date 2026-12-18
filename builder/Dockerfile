@@ -13,6 +13,8 @@ COPY runtime/Cargo.toml runtime/Cargo.lock ./
 COPY runtime/src ./src
 COPY runtime/resources ./resources
 COPY runtime/tests ./tests
+# Match the checkout layout for the page rules shared with the Python adapter.
+COPY nat_helpers/src/nat_helpers/hindsight_page_rules.json /nat_helpers/src/nat_helpers/hindsight_page_rules.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/runtime/target,sharing=locked \
     cargo test --locked && cargo build --release --locked && \

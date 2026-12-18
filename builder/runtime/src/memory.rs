@@ -1,5 +1,6 @@
 //! Identity-bound memory preparation with the existing Hindsight/Redis contracts.
 mod page_excerpt;
+mod page_selection;
 
 use crate::{
     config::Config,
@@ -325,24 +326,19 @@ impl Memory {
     async fn pages(&self, user: &str, query: &str, pages: &mut Vec<Option<Value>>) -> Result<()> {
         // Bound the URL while preserving the full query for POST recall.
         let hint = clip(query, 3000);
+        let preferred = page_selection::preferred(&hint);
+        let limit = if preferred.is_some() { "10" } else { "2" };
         let response = self
             .request(
                 reqwest::Method::GET,
                 user,
                 "knowledge-base/search",
                 None,
-                &[("q", &hint), ("limit", "2")],
+                &[("q", &hint), ("limit", limit)],
             )
             .await?;
         let heading_query = if SYNTHESIS.is_match(query) { "" } else { &hint };
-        let ids: Vec<_> = response["results"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v["id"].as_str())
-            .filter(|s| !s.trim().is_empty())
-            .take(2)
-            .collect();
+        let ids = page_selection::select(&response["results"], preferred);
         // Each completed detail survives cancellation, in search relevance order.
         pages.resize(ids.len(), None);
         join_all(
@@ -405,6 +401,7 @@ impl Memory {
             let recall = async {
                 let request = json!({
                     "query": query, "budget": "low", "max_tokens": 600,
+                    "rerank_limit": 64,
                     "types": ["world", "experience", "observation"], "prefer_observations": true,
                     "include": {"entities": null, "chunks": null, "source_facts": null}, "trace": false
                 });
@@ -742,6 +739,7 @@ mod tests {
                 .unwrap();
             assert_eq!(recall["body"]["query"], query);
             assert_eq!(recall["body"]["max_tokens"], 600);
+            assert_eq!(recall["body"]["rerank_limit"], 64);
         }
         server.abort();
     }
