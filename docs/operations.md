@@ -182,8 +182,18 @@ the selected gateway profile. The full workflow configures `low`, `high` and
 `max`. Move callers of `daedalus/instant` to `daedalus/low` or automatic
 routing before upgrading Switchyard. The minimal local workflow starts with
 one model and no explicit profile map.
-Autonomous work can have separate model settings; configure those deliberately
-when moving an installation to a gateway.
+
+On the blended profile, automatic requests start on local low effort. Use
+`high` for difficult work that needs deeper reasoning from the first call.
+Only an explicit `max` profile selects Together. Other gateway profiles have
+their own policies.
+
+For predictable worker runs, set `AUTONOMOUS_LLM_MODEL_BASE_URL` and
+`AUTONOMOUS_LLM_MODEL_API_KEY` to the gateway connection on the backend and
+`AUTONOMOUS_LLM_MODEL_MODEL=daedalus/low`. This selects a fixed model for the
+whole worker run. Leave all three blank to inherit chat routing. Plan previews
+use the main model. Check both the backend Secret and Helm environment
+overrides when changing a worker's model.
 
 Switchyard generates SSE even if a direct caller omits `stream` or sends false.
 The backend's direct model forwarding and automation planning paths consume that

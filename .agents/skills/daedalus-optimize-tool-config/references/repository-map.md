@@ -19,6 +19,13 @@ when it changes. Start with `docs/architecture.md` and the affected YAML section
 | Human-facing behavior      | `frontend/server/chat/`, `frontend/pages/api/chat/async.ts`, `frontend/server/compat/`, `frontend/types/sourcePolicy.ts`: request controls, source selection, receipts, and final responses. Compatibility agent runs add a subordinate `[CALLER_INSTRUCTIONS]` message and request `response_mode: final_only`; `daedalus-model` instead forwards caller tools/history through `builder/runtime/src/model_endpoint.rs`, without the agent catalog or prompt. Follow the owning path when a prompt assumption depends on UI behavior.                                                |
 | Configuration delivery     | `deploy.sh`, `docker-compose.yaml`, `helm/daedalus/templates/config-backend-default.yaml`, `helm/daedalus/values.yaml`: which file is mounted and how overrides reach the runtime. Editing YAML is not a rollout.                                                                                                                                                                                                                                                                                                                                                                    |
 
+For background routing, check the backend's complete
+`AUTONOMOUS_LLM_MODEL_{BASE_URL,API_KEY,MODEL}` override in
+`builder/runtime/src/preparation.rs`. A fixed alias bypasses automatic routing.
+Plan previews in `builder/runtime/src/model_endpoint.rs` use the main model.
+When evaluating recovery, include real tool receipts. In particular, the stage
+router can treat a negated timeout line as a failure.
+
 For owner-saved instructions, trace `frontend/server/procedures.ts` into chat
 submission. An automation discussion uses the snapshot created in
 `frontend/server/autonomy/discussion.ts` and the stream worker’s top-level
@@ -126,6 +133,10 @@ model receipt and the publisher requests. Include a failed command with
 changing request IDs, a missing workspace file, a valid preview and
 complete bytes collected after a timeout. Check the call ID, error status
 and upload count independently of agreement between the two adapters.
+Run `builder/tests/test_briefing_renderer_tool.py` through render, validation
+and collection. The renderer needs explicit timing evidence. It accepts
+`Within time limit: True` and the legacy `Timed out: False`. Only a real
+timeout should produce `Timed out: True`. Keep stdout and stderr intact.
 
 For live public pages, `browser_tool` is a Python tool in
 `builder/llm_sandbox/src/llm_sandbox/browser.py`. Check its operation contracts,

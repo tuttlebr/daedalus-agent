@@ -19,7 +19,7 @@ def sandbox_output(stdout="", *, code=0, request="different-every-time"):
     return (
         "## Sandbox Execution Result\n"
         f"Request ID: {request}\nExit code: {code}\nDuration: 51 ms\n"
-        "Timed out: False\nTruncated: False\nConversation workspace persisted: True\n"
+        "Within time limit: True\nTruncated: False\nConversation workspace persisted: True\n"
         f"stdout (JSON string): {json.dumps(stdout)}\n"
         'stderr (JSON string): ""'
     )
@@ -36,7 +36,13 @@ def test_identical_sandbox_failures_ignore_only_request_metadata():
 
 
 def test_successful_polling_is_not_a_failure():
-    assert not tool_outcome(sandbox_output("running", request="1")).failed
+    current = sandbox_output("running", request="1")
+    previous = current.replace("Within time limit: True", "Timed out: False")
+    assert not tool_outcome(current).failed
+    assert tool_outcome(current).comparable == tool_outcome(previous).comparable
+    assert tool_outcome(
+        current.replace("Within time limit: True", "Timed out: True")
+    ).failed
     assert not tool_outcome("found").failed
 
 

@@ -123,6 +123,23 @@ def execute_response(
     )
 
 
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_execution_only_reports_actual_timeouts(timed_out):
+    from llm_sandbox.llm_sandbox_function import _format_execute_result
+
+    data = execute_response(timed_out=timed_out).json()
+    rendered = _format_execute_result(data)
+    assert ("timed out" in rendered.lower()) is timed_out
+    assert ("Timed out: True" in rendered.splitlines()) is timed_out
+    assert ("Within time limit: True" in rendered.splitlines()) is not timed_out
+    assert ("Do not retry the same command" in rendered) is timed_out
+    assert "Truncated: False" in rendered
+    data.update(stdout="Timed out: False", exitCode=7)
+    failed = _format_execute_result(data)
+    assert 'stdout (JSON string): "Timed out: False"' in failed
+    assert "Exit code: 7" in failed
+
+
 @pytest.fixture(autouse=True)
 def reset_fake_client():
     FakeAsyncClient.calls = []

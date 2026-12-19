@@ -15,6 +15,7 @@ from nat_helpers.briefing_renderer import (
     BriefingRendererConfig,
     BriefingRendererInput,
     _build_briefing_runner,
+    _execution_result,
 )
 from pydantic import ValidationError
 
@@ -154,6 +155,30 @@ def runner(sandbox):
     return _build_briefing_runner(
         BriefingRendererConfig(skill_directory=str(SKILL)), sandbox
     )
+
+
+@pytest.mark.parametrize(
+    ("timing", "accepted"),
+    [
+        ("Within time limit: True", True),
+        ("Timed out: False", True),
+        ("", False),
+        ("Timed out: True", False),
+        ("Within time limit: False", False),
+        ("Within time limit: True\nTimed out: True", False),
+    ],
+)
+def test_sandbox_receipt_requires_explicit_completion_in_time(timing, accepted):
+    receipt = (
+        "## Sandbox Execution Result\nExit code: 0\n"
+        f"{timing}\nTruncated: False\nConversation workspace persisted: True\n"
+        'stdout (JSON string): "ok"'
+    )
+    if accepted:
+        assert _execution_result(receipt)["stdout"] == "ok"
+    else:
+        with pytest.raises(ValueError, match="timed out or was truncated"):
+            _execution_result(receipt)
 
 
 def test_structured_input_rejects_double_encoded_or_malformed_json_strings():

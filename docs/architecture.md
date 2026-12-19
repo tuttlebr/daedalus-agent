@@ -152,7 +152,7 @@ connect the Agent to the other five Daedalus repositories.
 | Owner               | Responsibilities                                                                        | Agent boundary                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Daedalus Agent      | Authentication, queue, agent loop, tool authorization, user scope, result publication   | Calls the configured model endpoint and service APIs                            |
-| Daedalus Switchyard | Automatic classification, explicit aliases, provider transport and model streaming      | Model requests and continuations only                                           |
+| Daedalus Switchyard | Automatic routing, explicit aliases, provider transport and model streaming             | Model requests and continuations only                                           |
 | Daedalus Sandbox    | Bubblewrap execution/offline checks; separate exploration v2 jobs and durable artifacts | Direct authenticated execution calls; agent publishes collected artifacts       |
 | Daedalus Context    | Curated ingestion, Milvus, embedding/reranking and infrastructure MCP services          | Direct retrieval, ingestion and MCP calls                                       |
 | Daedalus Hindsight  | Durable memory API, database and adapted upstream images                                | The Agent derives a bank from the authenticated user and calls the API directly |
@@ -360,25 +360,29 @@ that gateway setting. Neither value establishes user-data isolation.
 The Rust provider wire sends the same conversation-scoped digest in
 `x-switchyard-session-id`. Automatic calls to the `daedalus` gateway route also
 carry `x-switchyard-task-id`, a separate digest of the authenticated user,
-conversation and run ID. Switchyard selects a configured target on the first
-request. The agent reads the served target from Switchyard's
-`x-model-router-selected-model` response header as soon as dispatch succeeds,
-before consuming the stream. When a proxy removes the header, a completed
-reply's `model` field supplies the target instead. Subsequent automatic
-requests send the target in `x-switchyard-previous-target`. Tool rounds, retries, steering and final synthesis retain the choice,
-including when another gateway replica handles the continuation. If a
-configured availability fallback serves a successful round, its target is
-carried forward. A new agent run in the same conversation gets its own choice.
-A retry before the agent receives any served-target metadata relies on the
-gateway's task cache. Provider affinity headers and per-attempt correlation IDs
+conversation and run ID. The Agent reads the target from
+`x-model-router-selected-model` before consuming the stream. If a proxy removes
+the header, the completed reply's `model` field supplies the target. The Agent
+sends that value in `x-switchyard-previous-target` on later automatic calls.
+
+Switchyard's selected profile determines how to use that history. The blended
+profile evaluates each request, including tool continuations. It starts at
+local low effort and can raise effort to local high during recovery. The
+sandbox adapters report `Within time limit: True` or `Timed out: True`, since
+the stage router looks for timeout language in tool output. The briefing
+renderer requires an explicit timing result for every sandbox operation.
+Both adapters preserve the exit code, truncation status, stdout and stderr.
+
+Profiles with a task classifier reuse the served choice, including a
+successful availability fallback, across retries and gateway replicas. A
+retry before the first target arrives depends on the replica's task cache.
+A new run has its own task ID. Provider affinity and per-attempt correlation
 keep their separate scopes.
 
-Explicit profiles resolve through the selected workflow's `model_routes`.
-Direct-provider and explicit model aliases retain their configured behavior.
-Loading a skill during an automatically routed run preserves the established
-gateway selection. The runtime keeps recovery guidance inside the last tool
-result when one exists. A steering instruction is appended as a new user
-message within the same run.
+Explicit profiles resolve through the workflow's `model_routes`. Loading a
+skill leaves automatic routing in effect unless the workflow maps that skill
+to a profile. The runtime keeps recovery guidance inside the last tool result
+when one exists. Steering appends a user message within the same run.
 
 See [runtime logs](operations.md#runtime-logs) to correlate model attempts,
 tool calls, and terminal events with a frontend job.

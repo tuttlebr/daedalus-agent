@@ -137,7 +137,12 @@ def _execution_result(text: str) -> dict:
     if not text.startswith("## Sandbox Execution Result\n"):
         raise ValueError("sandbox execution unavailable")
     fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
-    if fields.get("Timed out") != "False" or fields.get("Truncated") != "False":
+    # Accept either adapter generation, but require one explicit confirmation.
+    timing = fields.get("Within time limit"), fields.get("Timed out")
+    if (
+        timing not in {("True", None), (None, "False")}
+        or fields.get("Truncated") != "False"
+    ):
         raise ValueError("sandbox result timed out or was truncated")
     if fields.get("Conversation workspace persisted") != "True":
         raise ValueError("sandbox workspace persistence unavailable")

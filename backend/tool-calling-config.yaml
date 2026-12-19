@@ -1005,7 +1005,7 @@ llms:
 workflow:
   _type: daedalus_rust_agent
   llm_name: tool_calling_llm
-  # Omit model_profile for automatic routing; the gateway owns task classification.
+  # Omit model_profile to use the gateway policy. Explicit aliases bypass it.
   model_routes:
     max: ${DAEDALUS_LLM_MAX_MODEL:-daedalus/max}
     high: ${DAEDALUS_LLM_HIGH_MODEL:-daedalus/high}

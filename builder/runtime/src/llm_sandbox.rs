@@ -813,7 +813,13 @@ fn format_execution(data: &Value) -> Checked<String> {
         format!("Request ID: {}", ascii(&data["requestId"])),
         format!("Exit code: {}", data["exitCode"]),
         format!("Duration: {} ms", data["durationMs"]),
-        format!("Timed out: {}", python_bool(&data["timedOut"])),
+        // A negated timeout still matches Stage's failure signal. The briefing
+        // renderer requires explicit evidence that the command finished in time.
+        if data["timedOut"] == true {
+            "Timed out: True".into()
+        } else {
+            "Within time limit: True".into()
+        },
         format!("Truncated: {}", python_bool(&data["truncated"])),
         format!(
             "Conversation workspace persisted: {}",
@@ -1874,6 +1880,34 @@ async fn actual_service() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn execution_only_reports_actual_timeouts() {
+        let mut data = json!({
+            "requestId":"test","durationMs":2,"exitCode":0,"timedOut":false,
+            "truncated":false,"stdout":"ok","stderr":""
+        });
+        let success = format_execution(&data).unwrap();
+        assert!(!success.to_lowercase().contains("timed out"));
+        assert!(
+            success
+                .lines()
+                .any(|line| line == "Within time limit: True")
+        );
+        assert!(success.contains("Exit code: 0"));
+        assert!(success.contains("Truncated: False"));
+        data["stdout"] = json!("Timed out: False");
+        data["exitCode"] = json!(7);
+        let failed = format_execution(&data).unwrap();
+        assert!(failed.contains(r#"stdout (JSON string): "Timed out: False""#));
+        assert!(failed.contains("Exit code: 7"));
+        assert!(!failed.lines().any(|line| line.starts_with("Timed out:")));
+        data["timedOut"] = json!(true);
+        let timeout = format_execution(&data).unwrap();
+        assert!(!timeout.contains("Within time limit:"));
+        assert!(timeout.lines().any(|line| line == "Timed out: True"));
+        assert!(timeout.contains("Do not retry the same command"));
+    }
+
     #[test]
     fn execution_failure_tracks_results_instead_of_request_metadata() {
         let mut data = json!({"exitCode":0,"timedOut":false,"truncated":true,"stdout":"error in a sample","stderr":""});
