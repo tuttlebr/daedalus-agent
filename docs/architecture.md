@@ -42,6 +42,14 @@ transition reports execution progress; it does not imply the first answer
 token has arrived. Backend selection runs at most three health probes at a
 time per submission and cancels the remaining probes when a healthy pod responds.
 
+The browser reconciles live tokens with job snapshots before updating the
+conversation. Chat batches Markdown parsing and reveals new text between
+batches on animation frames. Reduced motion skips that pacing. Scrolling up
+pauses following until the reader jumps back to the latest message. Code
+streams as source, with highlighting, diagrams and HTML previews applied to
+the finished answer. Stop, errors and completion use the received text even
+when the last few characters have yet to appear on screen.
+
 Applications that speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages
 enter the same path through opt-in, API-key-authenticated `/v1` routes on the
 frontend. They share step 1's submission service, limits and queue; see the

@@ -90,6 +90,57 @@ describe('code display and export preserve string content', () => {
     },
   );
 
+  it('keeps growing code as source and formats only the finished block', () => {
+    const value = '{"answer":42}';
+    act(() =>
+      root.render(<CodeBlock language="json" value={value} isStreaming />),
+    );
+    expect(container.querySelector('pre code')?.textContent).toBe(value);
+    expect(container.querySelector('[aria-label="Copy code"]')).not.toBeNull();
+    act(() => root.render(<CodeBlock language="json" value={value} />));
+    expect(container.querySelector('pre code')?.textContent).toBe(
+      JSON.stringify(JSON.parse(value), null, 2),
+    );
+  });
+
+  it('follows code growth even when a scroll event arrives one line late', () => {
+    let resize: () => void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(notify: () => void) {
+          resize = notify;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    act(() =>
+      root.render(<CodeBlock language="text" value="source" isStreaming />),
+    );
+    const pane = container.querySelector('pre')!;
+    let height = 200;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 100 },
+      scrollHeight: { get: () => height },
+    });
+    act(() => resize());
+    expect(pane.scrollTop).toBe(100);
+    height = 220;
+    pane.dispatchEvent(new Event('scroll'));
+    act(() => resize());
+    expect(pane.scrollTop).toBe(120);
+
+    pane.scrollTop = 60;
+    height = 240;
+    act(() => resize());
+    expect(pane.scrollTop).toBe(60);
+    pane.scrollTop = 140;
+    height = 260;
+    act(() => resize());
+    expect(pane.scrollTop).toBe(160);
+  });
+
   it('still pretty-prints compact JSON whose values round-trip exactly', () => {
     const value = '{"a":[1,2.5,-3],"b":{"c":"two  spaces","d":null}}';
     act(() => root.render(<CodeBlock language="json" value={value} />));
@@ -123,6 +174,16 @@ describe('response documents', () => {
     toolbar.remove();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('waits for completion before opening an HTML preview', () => {
+    act(() =>
+      root.render(<CodeBlock language="html" value={html} isStreaming />),
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('pre code')?.textContent).toBe(html);
+    act(() => root.render(<CodeBlock language="html" value={html} />));
+    expect(container.querySelector('iframe')?.srcdoc).toBe(html);
   });
 
   it('name themselves and hold every command in one header', () => {

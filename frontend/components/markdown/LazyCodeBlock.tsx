@@ -7,6 +7,7 @@ import Loading from './Loading';
 interface Props {
   language: string;
   value: string;
+  isStreaming?: boolean;
   defaultPreview?: boolean;
   fullscreen?: boolean;
   documentTitle?: string;

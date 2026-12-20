@@ -627,6 +627,8 @@ for (const hasText of [true, false]) {
     hasText ? 'with' : 'without'
   } partial text`, async ({ page }) => {
     await login(page);
+    // The shared account reopens its last chat, including earlier errors.
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     const jobCreated = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&

@@ -278,7 +278,7 @@ html[data-app-display-mode='standalone'] .app-dialog {
   }
 }
 
-/* Green caret blinking animation */
+/* The caret follows the last word without adding a line to the bubble. */
 @keyframes blink {
   0%,
   50% {
@@ -290,7 +290,20 @@ html[data-app-display-mode='standalone'] .app-dialog {
   }
 }
 
-.animate-blink {
+.chat-bubble-assistant[aria-busy='true']
+  .prose
+  > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.chat-bubble-assistant[aria-busy='true']
+  .prose
+  > :is(ul, ol):last-child
+  > li:last-child::after {
+  content: '';
+  position: absolute;
+  margin-inline-start: 2px;
+  margin-top: 0.2em;
+  width: 2px;
+  height: 1.1em;
+  background: rgb(var(--action));
   animation: blink 1s infinite;
 }
 
@@ -661,7 +674,7 @@ details div {
   .animate-slide-in,
   .animate-slide-up,
   .animate-scale-in,
-  .animate-blink,
+  .chat-bubble-assistant[aria-busy='true'] .prose ::after,
   .animate-pulse,
   .animate-fade-in {
     animation: none !important;
@@ -688,7 +701,7 @@ details div {
    ================================================================= */
 @media (max-width: 768px) {
   /* Disable all continuous/infinite animations on mobile to save battery */
-  .animate-blink,
+  .chat-bubble-assistant[aria-busy='true'] .prose ::after,
   .animate-pulse,
   .animate-spin,
   .animate-loadingBar {

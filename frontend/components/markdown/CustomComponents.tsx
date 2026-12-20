@@ -11,6 +11,7 @@ import { LazyCodeBlock } from '@/components/markdown/LazyCodeBlock';
 import { LazyMermaidChart } from '@/components/markdown/LazyMermaidChart';
 import { LazySearchResults } from '@/components/markdown/LazySearchResults';
 import { SandboxArtifactLink } from '@/components/markdown/SandboxArtifactLink';
+import { StreamingText } from '@/components/markdown/StreamingText';
 import { Video } from '@/components/markdown/Video';
 
 const logger = new Logger('CustomComponents');
@@ -46,9 +47,22 @@ const RichBlockBoundary = ({
   </ErrorBoundary>
 );
 
+// React Markdown supplies an array of inline children. Only the trailing
+// string can grow without changing the surrounding markup.
+function prose(children: React.ReactNode, streaming: boolean) {
+  if (!streaming || !Array.isArray(children)) return children;
+  const tail = children.at(-1);
+  if (typeof tail !== 'string') return children;
+  return [
+    ...children.slice(0, -1),
+    <StreamingText key={children.length} text={tail} />,
+  ];
+}
+
 export const getReactMarkDownCustomComponents = (
   _messageIndex = 0,
   _messageId = '',
+  streaming = false,
 ) => {
   return useMemo(
     () => ({
@@ -100,7 +114,7 @@ export const getReactMarkDownCustomComponents = (
 
           // Handle mermaid diagrams
           const detectedLang = (match && match.length > 1 && match[1]) || '';
-          if (detectedLang === 'mermaid') {
+          if (!streaming && detectedLang === 'mermaid') {
             return <LazyMermaidChart value={textContent.replace(/\n$/, '')} />;
           }
 
@@ -109,6 +123,7 @@ export const getReactMarkDownCustomComponents = (
             <LazyCodeBlock
               language={detectedLang}
               value={textContent.replace(/\n$/, '')}
+              isStreaming={streaming}
               {...props}
             />
           );
@@ -296,7 +311,7 @@ export const getReactMarkDownCustomComponents = (
       li: memo(
         ({ children, ...props }: MarkdownComponentProps) => (
           <li className="leading-[1.35rem] mb-1 list-disc" {...props}>
-            {children}
+            {prose(children, streaming)}
           </li>
         ),
         (
@@ -349,7 +364,7 @@ export const getReactMarkDownCustomComponents = (
           children: React.ReactNode;
           [key: string]: any;
         }) => {
-          return <p {...props}>{children}</p>;
+          return <p {...props}>{prose(children, streaming)}</p>;
         },
         (prevProps, nextProps) => {
           return isEqual(prevProps.children, nextProps.children);
@@ -362,7 +377,7 @@ export const getReactMarkDownCustomComponents = (
             className="text-3xl font-bold mt-6 mb-4 text-inherit border-b border-separator pb-2"
             {...props}
           >
-            {children}
+            {prose(children, streaming)}
           </h1>
         ),
         (prevProps, nextProps) =>
@@ -372,7 +387,7 @@ export const getReactMarkDownCustomComponents = (
       h2: memo(
         ({ children, ...props }: MarkdownComponentProps) => (
           <h2 className="text-2xl font-bold mt-5 mb-3 text-inherit" {...props}>
-            {children}
+            {prose(children, streaming)}
           </h2>
         ),
         (prevProps, nextProps) =>
@@ -385,7 +400,7 @@ export const getReactMarkDownCustomComponents = (
             className="text-xl font-semibold mt-4 mb-2 text-inherit"
             {...props}
           >
-            {children}
+            {prose(children, streaming)}
           </h3>
         ),
         (prevProps, nextProps) =>
@@ -398,7 +413,7 @@ export const getReactMarkDownCustomComponents = (
             className="text-lg font-semibold mt-3 mb-2 text-inherit"
             {...props}
           >
-            {children}
+            {prose(children, streaming)}
           </h4>
         ),
         (prevProps, nextProps) =>
@@ -489,6 +504,6 @@ export const getReactMarkDownCustomComponents = (
         (prevProps, nextProps) => isEqual(prevProps, nextProps),
       ),
     }),
-    [],
+    [streaming],
   );
 };

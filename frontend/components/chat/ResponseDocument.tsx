@@ -73,6 +73,7 @@ const StreamingMarkdown = memo(
               messageId={messageId}
               className=""
               allowHtml={false}
+              isStreaming
             />
           </Fragment>
         ))}

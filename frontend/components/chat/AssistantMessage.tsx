@@ -40,10 +40,13 @@ import {
 import { useUISettingsStore } from '@/state';
 import classNames from 'classnames';
 
-const IntermediateSteps = lazy(() =>
-  import('@/components/agent/IntermediateSteps').then((m) => ({
-    default: m.IntermediateSteps,
-  })),
+const NO_STEPS: NonNullable<Message['intermediateSteps']> = [];
+const IntermediateSteps = memo(
+  lazy(() =>
+    import('@/components/agent/IntermediateSteps').then((m) => ({
+      default: m.IntermediateSteps,
+    })),
+  ),
 );
 
 // Collapse only long answers, and only when doing so hides a substantial part.
@@ -302,10 +305,6 @@ export const AssistantMessage = memo(
                       />
                     )}
 
-                    {isStreaming && (
-                      <span className="inline-block w-0.5 h-4 ml-0.5 bg-action animate-blink align-text-bottom" />
-                    )}
-
                     {/* Keep the fade inside the clipped content, above the toggle. */}
                     {needsCollapse && !isExpanded && !isStreaming && (
                       <div
@@ -378,8 +377,8 @@ export const AssistantMessage = memo(
                 <IntermediateSteps
                   steps={
                     enableIntermediateSteps
-                      ? message.intermediateSteps || []
-                      : []
+                      ? message.intermediateSteps || NO_STEPS
+                      : NO_STEPS
                   }
                   isStreaming={isStreaming}
                   durationMs={durationMs}

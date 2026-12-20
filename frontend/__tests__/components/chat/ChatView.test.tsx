@@ -198,6 +198,7 @@ describe('ChatView OAuth banner', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
   });
@@ -859,7 +860,7 @@ describe('ChatView OAuth banner', () => {
       token('!', 11);
     });
     await act(async () => {
-      vi.advanceTimersByTime(99);
+      vi.advanceTimersByTime(29);
     });
     expect(document.body.textContent).not.toContain('Hello world!');
     await act(async () => {
@@ -1006,6 +1007,65 @@ describe('ChatView OAuth banner', () => {
     expect(mocks.messageRenders).toBe(rendersAfterFirstFlush + 2);
     // Streamed text does not change the composer's props.
     expect(mocks.inputRenders).toBe(1);
+    act(() => root.unmount());
+  });
+
+  it('coalesces repaired snapshots and skips duplicate text', () => {
+    const { root } = renderChatView();
+    const snapshot = (partialResponse: string) =>
+      mocks.asyncOptions.onToken({
+        conversationId: 'conv-1',
+        assistantMessageId: 'assistant-1',
+        partialResponse,
+      });
+    act(() => {
+      snapshot('Superseded');
+      snapshot('Current');
+      vi.advanceTimersByTime(0);
+    });
+    expect(document.body.textContent).toContain('Current');
+    const renders = mocks.messageRenders;
+    act(() => {
+      snapshot('Current');
+      vi.advanceTimersByTime(50);
+    });
+    expect(mocks.messageRenders).toBe(renders);
+    act(() => root.unmount());
+  });
+
+  it('follows new lines between batches until the reader scrolls up', () => {
+    let resize: () => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private notify: () => void) {}
+        observe(element: Element) {
+          if (element.classList.contains('chat-content-rail'))
+            resize = this.notify;
+        }
+        disconnect = disconnect;
+      },
+    );
+    const { root, container } = renderChatView();
+    const scroller = container.querySelector<HTMLDivElement>(
+      '.chat-scroll-container',
+    )!;
+    const height = vi
+      .spyOn(scroller, 'scrollHeight', 'get')
+      .mockReturnValue(800);
+    act(() => resize());
+    expect(scroller.scrollTop).toBe(800);
+    act(() => {
+      scroller.dispatchEvent(
+        new WheelEvent('wheel', { bubbles: true, deltaY: -1 }),
+      );
+    });
+    height.mockReturnValue(840);
+    act(() => resize());
+    expect(scroller.scrollTop).toBe(800);
+    act(() => useConversationStore.getState().setStreaming('conv-1', false));
+    expect(disconnect).toHaveBeenCalled();
     act(() => root.unmount());
   });
 

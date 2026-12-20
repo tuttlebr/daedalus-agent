@@ -77,13 +77,10 @@ const INITIAL_VISIBLE_MESSAGES = 80;
 const LOAD_OLDER_MESSAGES_STEP = 40;
 const OAUTH_SUCCESS_VISIBLE_MS = 3000;
 const AT_BOTTOM_THRESHOLD_PX = 32;
-// Each flush re-renders the streaming answer. ResponseDocument re-parses only
-// its last Markdown block, but every flush still reconciles the message and
-// its activity. 120ms reads identically for streamed text and bounds that
-// work. The throttle is leading-edge: the first update after an idle interval
-// (the first token, or text after a tool call) renders on the next task
-// instead of waiting.
-const STREAM_RENDER_INTERVAL_MS = 120;
+// Batch store writes and Markdown parses across two worker publish intervals.
+// The first token after a pause goes straight through. StreamingText fills
+// the frames between batches without rendering the conversation again.
+const STREAM_RENDER_INTERVAL_MS = 50;
 // A copy that lacks a live job's assistant message predates that turn (for
 // example another tab or device started it). Reload it from the server at
 // most this often while the job streams.
@@ -288,12 +285,14 @@ export const ChatView = memo(() => {
   // Refs for async callbacks
   const selectedIdRef = useRef(selectedConversationId);
   selectedIdRef.current = selectedConversationId;
-  const hasMessagesRef = useRef(false);
-  hasMessagesRef.current = Boolean(selectedConversation?.messages.length);
+  const hasMessages = Boolean(selectedConversation?.messages.length);
+  const hasMessagesRef = useRef(hasMessages);
+  hasMessagesRef.current = hasMessages;
 
   // Streaming follows by default, but the first explicit upward gesture pauses
   // it immediately. Content growth never gets to reinterpret reading intent.
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const messageRailRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const isFollowingRef = useRef(true);
   const lastScrollTopRef = useRef(0);
@@ -381,18 +380,32 @@ export const ChatView = memo(() => {
     scrollToBottom(reducedMotion ? 'auto' : 'smooth');
   }, [scrollToBottom]);
 
+  const followLatest = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (container && hasMessagesRef.current && isFollowingRef.current) {
+      container.scrollTop = container.scrollHeight;
+      lastScrollTopRef.current = container.scrollTop;
+    }
+  }, []);
+
   const scrollToBottomSoon = useCallback(() => {
     if (!hasMessagesRef.current || !isFollowingRef.current) return;
     if (scrollFrameRef.current !== null) return;
     scrollFrameRef.current = requestAnimationFrame(() => {
       scrollFrameRef.current = null;
-      const container = scrollContainerRef.current;
-      if (container && hasMessagesRef.current && isFollowingRef.current) {
-        container.scrollTop = container.scrollHeight;
-        lastScrollTopRef.current = container.scrollTop;
-      }
+      followLatest();
     });
-  }, []);
+  }, [followLatest]);
+
+  // A line can wrap between store updates as the last text node grows.
+  // Follow only height changes, after layout and before the next paint.
+  useLayoutEffect(() => {
+    const rail = messageRailRef.current;
+    if (!isStreaming || !rail || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(followLatest);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [isStreaming, hasMessages, followLatest]);
 
   const handleWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -746,10 +759,18 @@ export const ChatView = memo(() => {
             ? assistantMessage.content
             : '';
 
+        const content = reduceStreamingUpdates(currentContent, batch.updates);
+        if (
+          assistantMessage &&
+          content === currentContent &&
+          !batch.intermediateSteps
+        ) {
+          continue;
+        }
         updateAssistantMessage(
           batch.conversationId,
           {
-            content: reduceStreamingUpdates(currentContent, batch.updates),
+            content,
             ...(batch.intermediateSteps
               ? {
                   intermediateSteps: mergeIntermediateStepSnapshot(
@@ -763,7 +784,13 @@ export const ChatView = memo(() => {
         );
       }
 
-      if (!conversationId || conversationId === selectedIdRef.current) {
+      // A terminal flush can remove the observer before the last resize.
+      if (
+        conversationId === selectedIdRef.current ||
+        (!conversationId &&
+          isStreamingRef.current &&
+          typeof ResizeObserver === 'undefined')
+      ) {
         scrollToBottomSoon();
       }
       lastStreamFlushAtRef.current = Date.now();
@@ -791,6 +818,8 @@ export const ChatView = memo(() => {
         assistantMessageId,
         updates: [],
       };
+      // The hook supplies the whole reconciled answer on each live token.
+      if (update.replace && update.authoritative) batch.updates.length = 0;
       batch.updates.push(update);
       if (intermediateSteps) batch.intermediateSteps = intermediateSteps;
       pendingStreamingUpdatesRef.current.set(key, batch);
@@ -1423,7 +1452,6 @@ export const ChatView = memo(() => {
   ]);
 
   const messages = selectedConversation?.messages || [];
-  const hasMessages = messages.length > 0;
   const hiddenMessageCount = Math.max(0, messages.length - visibleMessageCount);
   const visibleMessages =
     hiddenMessageCount > 0 ? messages.slice(hiddenMessageCount) : messages;
@@ -1476,6 +1504,20 @@ export const ChatView = memo(() => {
   const isAutonomousConversation =
     selectedConversationId === 'autonomous-agent-thoughts';
   const lastMessage = selectedConversation?.messages.at(-1);
+  // Keep the activity panel independent of text-only batches.
+  const selectedJob = selectedConversationId
+    ? jobStatusByConversationId[selectedConversationId]
+    : undefined;
+  const startedAt = selectedJob?.createdAt || lastMessage?.metadata?.startedAt;
+  const activityProgress = useMemo(
+    () => ({
+      status: selectedJob?.status,
+      startedAt,
+      updatedAt: selectedJob?.updatedAt,
+      text: activityText,
+    }),
+    [selectedJob?.status, selectedJob?.updatedAt, startedAt, activityText],
+  );
   const WebsitePrompt = needsWebsiteReview(lastMessage)
     ? WebsiteActionReview
     : needsWebsiteCheck(lastMessage)
@@ -1540,7 +1582,10 @@ export const ChatView = memo(() => {
           {!hasMessages ? (
             <EmptyState />
           ) : (
-            <div className="chat-content-rail space-y-6 py-6 md:py-8">
+            <div
+              ref={messageRailRef}
+              className="chat-content-rail space-y-6 py-6 md:py-8"
+            >
               {hiddenMessageCount > 0 && (
                 <div className="flex justify-center">
                   <button
@@ -1578,15 +1623,11 @@ export const ChatView = memo(() => {
                   );
                 }
                 const isLastMessage = messageIndex === messages.length - 1;
-                const ingestProgress = selectedConversationId
-                  ? jobStatusByConversationId[selectedConversationId]
-                      ?.ingestProgress
-                  : undefined;
                 const isAssistantStreaming =
                   isStreaming &&
                   isLastMessage &&
                   msg.role !== 'user' &&
-                  !ingestProgress;
+                  !selectedJob?.ingestProgress;
 
                 const canRetry =
                   isLastMessage &&
@@ -1601,27 +1642,7 @@ export const ChatView = memo(() => {
                     messageIndex={messageIndex}
                     isStreaming={isAssistantStreaming}
                     activityProgress={
-                      isAssistantStreaming
-                        ? {
-                            status: selectedConversationId
-                              ? jobStatusByConversationId[
-                                  selectedConversationId
-                                ]?.status
-                              : undefined,
-                            startedAt:
-                              (selectedConversationId
-                                ? jobStatusByConversationId[
-                                    selectedConversationId
-                                  ]?.createdAt
-                                : undefined) || msg.metadata?.startedAt,
-                            updatedAt: selectedConversationId
-                              ? jobStatusByConversationId[
-                                  selectedConversationId
-                                ]?.updatedAt
-                              : undefined,
-                            text: activityText,
-                          }
-                        : undefined
+                      isAssistantStreaming ? activityProgress : undefined
                     }
                     onRetry={canRetry ? handleRetryMessage : undefined}
                   />
@@ -1629,16 +1650,10 @@ export const ChatView = memo(() => {
               })}
 
               {/* Document ingestion progress (replaces heartbeat for ingestion jobs) */}
-              {isStreaming &&
-              selectedConversationId &&
-              jobStatusByConversationId[selectedConversationId]
-                ?.ingestProgress ? (
+              {isStreaming && selectedJob?.ingestProgress ? (
                 <div className="w-full">
                   <DocumentIngestProgress
-                    progress={
-                      jobStatusByConversationId[selectedConversationId]!
-                        .ingestProgress!
-                    }
+                    progress={selectedJob.ingestProgress}
                   />
                 </div>
               ) : null}

@@ -11,7 +11,7 @@ import {
 } from '@/components/chat/ResponseDocument';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const parsed = vi.hoisted(() => [] as string[]);
 
@@ -159,6 +159,84 @@ function prefixes(text: string, step: number): string[] {
     .sort((a, b) => a - b)
     .map((end) => text.slice(0, end));
 }
+
+describe('streamed text between Markdown parses', () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  const render = (content: string, isStreaming = true) =>
+    act(() =>
+      root.render(
+        <ResponseDocument
+          document={{ kind: 'markdown', content }}
+          messageIndex={0}
+          messageId="m1"
+          isStreaming={isStreaming}
+        />,
+      ),
+    );
+  const frame = () => act(() => vi.advanceTimersToNextFrame());
+
+  beforeEach(() => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('shows the first text immediately and fills frames without parsing again', () => {
+    render('**Ready** to');
+    expect(container.textContent).toBe('Ready to');
+    render('**Ready** to start a long answer');
+    parsed.length = 0;
+    frame();
+    const first = container.textContent!;
+    expect(first.length).toBeGreaterThan('Ready to'.length);
+    frame();
+    const second = container.textContent!;
+    expect(second.startsWith(first)).toBe(true);
+    expect(second.length).toBeGreaterThan(first.length);
+    expect(second.length).toBeLessThan('Ready to start a long answer'.length);
+    expect(parsed).toEqual([]);
+    render('**Ready** to start a long answer now.');
+    expect(container.textContent!.startsWith(second)).toBe(true);
+    act(() => vi.advanceTimersByTime(100));
+    expect(container.textContent).toBe('Ready to start a long answer now.');
+    expect(container.querySelector('strong')?.textContent).toBe('Ready');
+  });
+
+  it('never divides a joined glyph and drops pending frames on correction or completion', () => {
+    render('- Go');
+    render('- Go👩🏽‍💻é👩🏽‍💻');
+    frame();
+    expect(container.querySelector('li')?.textContent).toBe('Go👩🏽‍💻');
+    render('- Gone');
+    expect(container.querySelector('li')?.textContent).toBe('Gone');
+    render('- Gone with the wind');
+    frame();
+    render('**Final**', false);
+    act(() => vi.advanceTimersByTime(150));
+    expect(container.textContent).toBe('Final');
+    expect(container.querySelector('strong')?.textContent).toBe('Final');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('skips pacing for recovered history and reduced motion', () => {
+    render('Start');
+    const history = 'Start' + ' recovered'.repeat(50);
+    render(history);
+    expect(container.textContent).toBe(history);
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    render(history + ' and new words');
+    expect(container.textContent).toBe(history + ' and new words');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe('streaming Markdown rendering', () => {
   it('renders every prefix of an answer exactly like a single render', () => {

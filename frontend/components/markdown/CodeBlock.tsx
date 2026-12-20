@@ -6,8 +6,16 @@ import {
   IconEye,
   IconFileText,
 } from '@tabler/icons-react';
-import { FC, ReactNode, memo, useEffect, useMemo, useState } from 'react';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import {
+  FC,
+  ReactNode,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { PrismAsync as SyntaxHighlighter } from 'react-syntax-highlighter';
 
 import { useFileSave } from '@/hooks/useFileSave';
 
@@ -21,6 +29,7 @@ import {
   ToolbarGroup,
   ToolbarItems,
 } from '@/components/layout/ToolbarSlot';
+import { StreamingText } from '@/components/markdown/StreamingText';
 
 import classNames from 'classnames';
 
@@ -67,6 +76,7 @@ function formatCodeValue(value: string): string {
 interface Props {
   language: string;
   value: string;
+  isStreaming?: boolean;
   defaultPreview?: boolean;
   fullscreen?: boolean;
   /**
@@ -79,10 +89,43 @@ interface Props {
   actions?: ReactNode;
 }
 
+/** Follow new lines inside the code pane until the reader scrolls away. */
+function StreamingCode({ value }: { value: string }) {
+  const pane = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const element = pane.current;
+    const code = element?.firstElementChild;
+    if (!element || !code || typeof ResizeObserver === 'undefined') return;
+    let bottom = 0;
+    const observer = new ResizeObserver(() => {
+      // A scroll event from the last write can arrive after another line
+      // has appeared. Compare against the bottom before this resize.
+      const following = element.scrollTop >= bottom - 1;
+      bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+      if (following) element.scrollTop = bottom;
+    });
+    observer.observe(code);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <pre
+      ref={pane}
+      className="max-h-[50vh] overflow-auto whitespace-pre font-mono text-sm"
+      style={{ margin: 0 }}
+    >
+      <code className="block font-mono text-sm">
+        <StreamingText text={value} />
+      </code>
+    </pre>
+  );
+}
+
 export const CodeBlock: FC<Props> = memo(
   ({
     language,
     value,
+    isStreaming = false,
     defaultPreview = true,
     fullscreen = false,
     documentTitle,
@@ -91,7 +134,8 @@ export const CodeBlock: FC<Props> = memo(
     const { saveFile, fileSaveDialog } = useFileSave();
     const [isCopied, setIsCopied] = useState<boolean>(false);
 
-    const isHtml = HTML_PREVIEW_LANGUAGES.has(language.toLowerCase());
+    const isHtml =
+      !isStreaming && HTML_PREVIEW_LANGUAGES.has(language.toLowerCase());
     const [showPreview, setShowPreview] = useState<boolean>(
       () => isHtml && defaultPreview,
     );
@@ -100,7 +144,10 @@ export const CodeBlock: FC<Props> = memo(
       setShowPreview(isHtml && defaultPreview);
     }, [defaultPreview, isHtml, value]);
 
-    const formattedValue = useMemo(() => formatCodeValue(value), [value]);
+    const formattedValue = useMemo(
+      () => (isStreaming ? value : formatCodeValue(value)),
+      [isStreaming, value],
+    );
 
     const copyToClipboard = (e?: React.MouseEvent) => {
       e?.preventDefault();
@@ -175,71 +222,74 @@ export const CodeBlock: FC<Props> = memo(
       </>
     );
 
-    const body =
-      isHtml && showPreview ? (
-        <div
+    // Prism retokenizes the entire block on every update. Keep the same
+    // frame and controls while the source grows, then render the final code.
+    const body = isStreaming ? (
+      <StreamingCode value={value} />
+    ) : isHtml && showPreview ? (
+      <div
+        className={classNames(
+          'relative bg-white',
+          !isDocument && 'rounded-b',
+          fullscreen && 'min-h-0 flex-1',
+        )}
+        style={{ minHeight: fullscreen ? 0 : '120px' }}
+      >
+        <iframe
+          srcDoc={formattedValue}
+          sandbox="allow-scripts"
+          title="HTML Preview"
           className={classNames(
-            'relative bg-white',
+            'w-full',
             !isDocument && 'rounded-b',
-            fullscreen && 'min-h-0 flex-1',
+            fullscreen && 'h-full min-h-0',
           )}
-          style={{ minHeight: fullscreen ? 0 : '120px' }}
-        >
-          <iframe
-            srcDoc={formattedValue}
-            sandbox="allow-scripts"
-            title="HTML Preview"
-            className={classNames(
-              'w-full',
-              !isDocument && 'rounded-b',
-              fullscreen && 'h-full min-h-0',
-            )}
-            style={{
-              border: 'none',
-              minHeight: fullscreen ? '100%' : '200px',
-              maxHeight: fullscreen ? 'none' : '70vh',
-              height: fullscreen ? '100%' : '400px',
-              display: 'block',
-              backgroundColor: 'rgb(var(--palette-white))',
-            }}
-          />
-        </div>
-      ) : (
-        <SyntaxHighlighter
-          language={language}
-          useInlineStyles={false}
-          customStyle={{
-            margin: 0,
-            // Outside Markdown no prose rule pads the code from its frame.
-            padding: isDocument ? '0.75rem 1rem' : undefined,
-            maxWidth: '100%',
-            maxHeight: fullscreen ? 'none' : '50vh',
-            height: fullscreen ? '100%' : undefined,
-            flex: fullscreen ? 1 : undefined,
-            minHeight: fullscreen ? 0 : undefined,
+          style={{
+            border: 'none',
+            minHeight: fullscreen ? '100%' : '200px',
+            maxHeight: fullscreen ? 'none' : '70vh',
+            height: fullscreen ? '100%' : '400px',
             display: 'block',
-            boxSizing: 'border-box',
-            // Preserve indentation and scroll horizontally instead of
-            // wrapping lines arbitrarily (unreadable for code).
-            whiteSpace: 'pre',
-            wordBreak: 'normal',
-            overflowX: 'auto',
-            overflowY: 'auto',
+            backgroundColor: 'rgb(var(--palette-white))',
+          }}
+        />
+      </div>
+    ) : (
+      <SyntaxHighlighter
+        language={language}
+        useInlineStyles={false}
+        customStyle={{
+          margin: 0,
+          // Outside Markdown no prose rule pads the code from its frame.
+          padding: isDocument ? '0.75rem 1rem' : undefined,
+          maxWidth: '100%',
+          maxHeight: fullscreen ? 'none' : '50vh',
+          height: fullscreen ? '100%' : undefined,
+          flex: fullscreen ? 1 : undefined,
+          minHeight: fullscreen ? 0 : undefined,
+          display: 'block',
+          boxSizing: 'border-box',
+          // Preserve indentation and scroll horizontally instead of
+          // wrapping lines arbitrarily (unreadable for code).
+          whiteSpace: 'pre',
+          wordBreak: 'normal',
+          overflowX: 'auto',
+          overflowY: 'auto',
+          fontFamily: 'var(--font-mono)',
+          fontSize: '14px',
+          lineHeight: '1.5',
+        }}
+        codeTagProps={{
+          style: {
             fontFamily: 'var(--font-mono)',
             fontSize: '14px',
-            lineHeight: '1.5',
-          }}
-          codeTagProps={{
-            style: {
-              fontFamily: 'var(--font-mono)',
-              fontSize: '14px',
-            },
-          }}
-          wrapLongLines={false}
-        >
-          {formattedValue}
-        </SyntaxHighlighter>
-      );
+          },
+        }}
+        wrapLongLines={false}
+      >
+        {formattedValue}
+      </SyntaxHighlighter>
+    );
 
     if (isDocument) {
       return (

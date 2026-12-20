@@ -19,6 +19,7 @@ interface MarkdownRendererProps extends Omit<Options, 'children'> {
   messageId?: string;
   className?: string;
   allowHtml?: boolean;
+  isStreaming?: boolean;
   enableMath?: boolean;
 }
 
@@ -56,6 +57,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
     messageId = '',
     className = 'prose dark:prose-invert max-w-none',
     allowHtml = true,
+    isStreaming = false,
     enableMath = true,
     ...props
   }) => {
@@ -85,7 +87,11 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         linkTarget="_blank"
-        components={getReactMarkDownCustomComponents(messageIndex, messageId)}
+        components={getReactMarkDownCustomComponents(
+          messageIndex,
+          messageId,
+          isStreaming,
+        )}
         {...props}
       >
         {content}
@@ -99,6 +105,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
       prevProps.messageId === nextProps.messageId &&
       prevProps.className === nextProps.className &&
       prevProps.allowHtml === nextProps.allowHtml &&
+      prevProps.isStreaming === nextProps.isStreaming &&
       prevProps.enableMath === nextProps.enableMath
     );
   },
