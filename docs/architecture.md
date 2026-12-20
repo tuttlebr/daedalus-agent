@@ -100,7 +100,10 @@ disables tools on follow-ups using the stored discussion. See
 [autonomous charter operations](autonomy.md).
 
 Autonomous requests carry the authenticated user identity, a task capability
-boundary, a tool budget and `autonomy_output_schema`. The Rust runtime exposes
+boundary, a tool budget and `autonomy_output_schema`. For custom rules the
+Rust runtime restricts both the initial tool list and each discovery result
+to selected operations and supporting tools. It checks permissions again at
+dispatch. At the call limit, only the report tool remains. The runtime exposes
 `submit_autonomous_result` for that run and validates the final arguments.
 Completion must be submitted alone after the action's tools finish. For charter
 tasks, the runtime also calls the authenticated Python
@@ -117,7 +120,8 @@ The runtime checks the caller's schema again before publishing. Validation
 service failures fail closed.
 The worker checks the result against current state in a fenced transaction.
 A rejected batch leaves existing work intact. A fresh transaction records
-the failed or uncertain attempt without dispatching another tool.
+the failed or uncertain attempt without dispatching another tool. The worker
+logs `run_committed` with the saved status and backend run ID after commit.
 Existing user Google MCP grants
 can be refreshed noninteractively; unavailable grants do not open consent flows.
 

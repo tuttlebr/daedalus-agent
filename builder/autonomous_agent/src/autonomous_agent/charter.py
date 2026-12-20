@@ -296,7 +296,9 @@ class Game(Contract):
     sourceUrl: str
     sport: Literal["football", "mens_basketball"]
     opponent: Annotated[str, StringConstraints(min_length=1, max_length=160)]
-    start: str
+    start: str = Field(
+        description="Verified ISO 8601 start time with an explicit UTC offset. Leave games with unconfirmed times in skipped."
+    )
     status: Literal["scheduled", "cancelled", "completed", "postponed"]
 
     _source = field_validator("sourceUrl")(validate_source_url)
@@ -322,13 +324,16 @@ class ActionOutcome(Contract):
     summary: Annotated[
         str, StringConstraints(min_length=1, max_length=600, pattern=r"\S")
     ] = Field(
-        description="A human-facing note: result or blocker, the owner's next step, and how to verify it. At most three sentences and 80 words in one paragraph; diagnostics belong in evidence/notes."
+        description="Give the result in one sentence. For a blocker or partial result, include the gap, the next step and how to verify it. Use one line, at most three sentences and 80 words. Keep diagnostics in evidence or notes."
     )
     reportVersion: Literal[1] = 1
     # The runtime overwrites this field from actual dispatch history.
     mutationAttempted: bool = False
     evidence: list[Evidence] = Field(
-        default_factory=list, max_length=30, validate_default=True
+        default_factory=list,
+        max_length=30,
+        validate_default=True,
+        description="Required for completed and partial outcomes. Include at least one observation from an actual check, with a reference when available.",
     )
     externalId: str = Field(default="", max_length=512)
     # Captured remote state enables reconciliation while respecting user edits.

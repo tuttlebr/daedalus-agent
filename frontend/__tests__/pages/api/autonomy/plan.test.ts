@@ -477,3 +477,135 @@ it('uses the account tool list for planning and omits unrelated settings', async
   expect(Object.keys(sent.context.settings)).toEqual(['automations']);
   expect(res.status).toHaveBeenCalledWith(200);
 });
+
+function streamedDraft(content: string, extra: object = {}) {
+  const chunk = (delta: object, finish_reason: string | null = null) =>
+    'data: ' +
+    JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) +
+    '\n\n';
+  const cut = content.indexOf('{') + 2;
+  return new Response(
+    chunk({ content: content.slice(0, cut) }) +
+      chunk({ content: content.slice(cut), ...extra }, 'stop') +
+      'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
+}
+
+const forecast = {
+  type: 'automation',
+  settings: {
+    title: 'Forecast',
+    instructions: 'Report rain risk for the walk.',
+    allowedTools: ['nws_weather_tool'],
+    dailyTimes: ['09:15', '14:00'],
+    intervalSeconds: 3600,
+    weekdays: [6],
+    months: [1, 2],
+  },
+};
+
+it('validates the single draft after streamed commentary without exposing the commentary', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(
+      streamedDraft(
+        'Private introduction. Two times ["09:15","14:00"].' +
+          JSON.stringify(forecast),
+      ),
+    )
+    .mockResolvedValueOnce(Response.json({ tools: ['nws_weather_tool'] }));
+  const { req, res } = call();
+  await handler(req, res);
+  expect(res.status).toHaveBeenCalledWith(200);
+  expect(res.json).toHaveBeenCalledWith({
+    type: 'automation',
+    rule: expect.objectContaining(forecast.settings),
+  });
+  expect(JSON.stringify([res.json.mock.calls, log.mock.calls])).not.toContain(
+    'Private introduction',
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(saveAutomationPlan).not.toHaveBeenCalled();
+});
+
+it.each(['clarify', 'unsupported'])(
+  'keeps a prefaced %s response as a question or limitation',
+  async (type) => {
+    const plan = { type, message: 'Which schedule?' };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      streamedDraft('Checking the request.' + JSON.stringify(plan)),
+    );
+    const { req, res } = call();
+    await handler(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(plan);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(saveAutomationPlan).not.toHaveBeenCalled();
+  },
+);
+
+it('rechecks the available tools after removing commentary', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(
+      streamedDraft('Here is a draft.' + JSON.stringify(forecast)),
+    )
+    .mockResolvedValueOnce(Response.json({ tools: [] }));
+  const { req, res } = call();
+  await handler(req, res);
+  expect(res.status).toHaveBeenCalledWith(422);
+  expect(saveAutomationPlan).not.toHaveBeenCalled();
+});
+
+it('rejects a legacy reply containing two decisions', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const choice = {
+    finish_reason: 'stop',
+    message: {
+      content:
+        'Draft. ' + JSON.stringify({ type: 'clarify', message: 'Which day?' }),
+    },
+  };
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ choices: [choice, choice] }),
+  );
+  const { req, res } = call();
+  await handler(req, res);
+  expect(res.status).toHaveBeenCalledWith(502);
+  expect(saveAutomationPlan).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['{}', ''],
+  ['Broken {"type":', ''],
+  ['[', ']'],
+  ['[', ''],
+  ['Draft. ', ' More text.'],
+  ['A'.repeat(1024) + '.', ''],
+  ['Draft without punctuation', ''],
+  ['Draft. } New draft.', ''],
+  ['Draft. `json`:', ''],
+  ['Draft. ', '{}'],
+  ['Draft. ', '', { tool_calls: [{ index: 0 }] }],
+  ['Draft. ', '', { tool_calls: {} }],
+  ['Draft. ', '', { function_call: { name: 'do_work' } }],
+] as const)(
+  'refuses ambiguous or tool-calling previews',
+  async (start, end, extra?: object) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(fetch).mockResolvedValueOnce(
+      streamedDraft(
+        start +
+          JSON.stringify({ type: 'clarify', message: 'Which day?' }) +
+          end,
+        extra,
+      ),
+    );
+    const { req, res } = call();
+    await handler(req, res);
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(saveAutomationPlan).not.toHaveBeenCalled();
+  },
+);

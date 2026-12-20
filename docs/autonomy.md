@@ -68,7 +68,11 @@ The preview records the necessary tool names and complete task instructions.
 Saving rechecks tool availability. Runtime calls remain scoped to that saved
 list and pass the existing exposure, schema, service authorization and
 non-interactive approval gates. Discovery of a selected service does not authorize
-its other operations. New tools become eligible through the service catalog
+its other operations. The model sees the saved operations, their connection
+tools, and the available clock, skill, output lookup and reporting helpers.
+The runtime filters the list again after each connection. If the service
+provides none of the selected operations, the model receives an error.
+New tools become eligible through the service catalog
 without adding a domain-specific acceptance rule. Existing game-lighting rules
 and built-in responsibility settings retain their behavior.
 
@@ -88,9 +92,12 @@ model with discovered schemas as context, without tool execution, persisted
 conversation or activation. `/internal/autonomy/capabilities` returns the current
 unattended tool names for preview and save validation. It requires Rust
 preparation and does not require enabling the optional public model endpoint.
-Frontend validation rejects unsupported fields, incomplete plans and tool-calling
-responses. New rules append atomically; repeated saves of the same plan do not
-duplicate a rule. Settings edits reject a preview if the configuration changed.
+The frontend accepts one complete JSON object. If the model writes a short
+introduction first, the frontend discards the introduction and validates the
+entire remainder. Multiple objects, trailing text, incomplete streams and tool
+calls fail the preview. A successful validation logs the request ID, plan type
+and whether an introduction was present. Saving appends each new rule atomically.
+Repeated saves of the same plan do not duplicate a rule. Settings edits reject a preview if the configuration changed.
 Planning errors return a stable `code` and a public `error` message. Server logs
 record the failure stage, code, upstream HTTP status when available, and an
 opaque request ID also returned in `X-Request-Id`; they omit instructions,
@@ -109,10 +116,11 @@ Routine success can use one sentence; blockers should name a supported owner
 step and verification. Proposal titles allow ten words/80 characters and benefits
 35 words/240 characters. A rejected standalone charter report gets up to two
 correction attempts using only the submission tool and the evidence already
-collected. Repeating the same validation error ends the repair early. Summary,
-verification evidence and observed-state errors identify their individual fields.
-Summary feedback names each violated limit. If a correction fixes the line breaks
-and still exceeds three sentences, the remaining correction can address sentence count.
+collected. Submitting the same invalid draft twice stops correction. If a
+read-only task has no safe fallback, a changed draft can use the remaining
+attempt even when it breaks the same rule. For example, shortening five
+sentences to four still leaves one sentence to cut. After a write attempt,
+a repeated error ends correction even when the draft changed.
 
 The validator also checks which observations belong to the task. For example,
 calendar discovery can correct a report containing games before publication.
@@ -137,6 +145,12 @@ worker saves a failed outcome if the runtime recorded no attempted mutation.
 After an attempted mutation it saves an uncertain outcome and asks the owner to
 check the affected service before another run. Older workers and untyped stream
 failures use the existing uncertain interruption record.
+
+To check what the user received, match the worker's `run_committed` event to
+the Agent run ID in `backend_run`. The worker emits it after saving the result.
+A successful backend request can still yield a partial run or a failed save.
+The entry contains only the task kind, status, mutation flag and run ID.
+Older workers may log only rejected reports.
 
 For example, this partial upload changes only cluster-check cadence:
 
@@ -332,6 +346,13 @@ user edits can be preserved. Event descriptions carry a stable source marker.
 
 ## Execution boundaries and recovery
 
+Once a custom task uses half its tool budget, the runtime shows the remaining
+calls on each research turn. Connections count toward the limit. Report
+submissions are exempt. At the limit the model can only report what it verified
+and identify gaps. A Kubernetes check that covers all namespaces can use
+one compact `listResources` call per kind. Check `matched`, `returned` and
+`truncated` before claiming full coverage. Keep narrower scope restrictions.
+
 `autonomy:<user>:charter:state` stores scheduled actions, run outcomes, managed
 calendar records, notes, proposals, daily reports and reporting fingerprints.
 `autonomy:<user>:charter:config` stores operator settings. All worker changes are
@@ -467,7 +488,9 @@ do not prove a real connected calendar, Hue bridge or cluster is reachable.
 <redis-image> --preparation rust` exercises the charter against synthetic MCP
 and model peers; repeat with `--preparation python` for the alternate preparation
 path. It verifies per-user Google grants, read/write task separation, partial
-lighting, bounded calls, and upgrade/duplicate-mutation rejection. Completion
+lighting, bounded calls, and upgrade/duplicate-mutation rejection. It checks the
+custom tool list before and after discovery, an unavailable operation, and the
+last permitted read. Completion
 checks use the actual worker schema and Pydantic validators, including safe
 correction of invalid fields, timestamps, source URLs, duplicate identities,
 missing evidence, event ordering and oversized observed state. Successful

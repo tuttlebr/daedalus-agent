@@ -1,6 +1,7 @@
 //! Task-scoped capability limits for the autonomous charter. Model notes cannot
 //! broaden this policy, and generic shell/delegation tools cannot bypass it.
 use anyhow::{Result, bail};
+use rig_core::completion::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -146,21 +147,45 @@ impl Task {
         ))
     }
 
+    fn selected_tool(&self, name: &str) -> bool {
+        self.allowed_tools.iter().any(|tool| tool == name)
+            || name.strip_suffix("__connect").is_some_and(|group| {
+                self.allowed_tools
+                    .iter()
+                    .any(|tool| tool.starts_with(&format!("{group}__")))
+            })
+            || ["current_datetime_tool", "tool_output_retriever_tool"].contains(&name)
+    }
+
+    /// Narrow both initial and discovered schemas. The execution check below
+    /// still enforces the saved scope, including argument-dependent permissions.
+    pub fn scope_tools(&self, tools: &mut Vec<ToolDefinition>) {
+        if self.kind != "automation" {
+            return;
+        }
+        tools.retain_mut(|tool| {
+            if tool.name == "agent_skills_tool" || tool.name == crate::autonomy_output::TOOL {
+                return true;
+            }
+            if !self.selected_tool(&tool.name) {
+                return false;
+            }
+            if let Some(group) = tool.name.strip_suffix("__connect") {
+                // The normal description enumerates the entire service.
+                tool.description = format!(
+                    "Discover the saved operations for {group}. Use their returned names and schemas. Report any unavailable operation."
+                );
+            }
+            true
+        });
+    }
+
     pub fn allows(&self, name: &str, args: &Value) -> bool {
         if name == crate::autonomy_output::TOOL {
             return true;
         }
         if self.kind == "automation" {
-            // The saved rule scopes tools; normal exposure, schema validation and
-            // service authorization still run before dispatch. Connect only to
-            // groups containing a selected operation, without granting its peers.
-            return self.allowed_tools.iter().any(|tool| tool == name)
-                || name.strip_suffix("__connect").is_some_and(|group| {
-                    self.allowed_tools
-                        .iter()
-                        .any(|tool| tool.starts_with(&format!("{group}__")))
-                })
-                || ["current_datetime_tool", "tool_output_retriever_tool"].contains(&name)
+            return self.selected_tool(name)
                 || (name == "agent_skills_tool"
                     && matches!(
                         args["operation"].as_str(),
@@ -618,6 +643,57 @@ mod tests {
             &json!({"operation":"run_skill_script"})
         ));
     }
+    #[test]
+    fn custom_menus_follow_the_saved_rule_and_keep_restricted_helpers() {
+        let mut custom = task("automation");
+        custom.allowed_tools = vec!["calendar__read".into(), "weather".into()];
+        let mut tools: Vec<_> = [
+            "calendar__connect",
+            "calendar__read",
+            "calendar__delete",
+            "cal__connect",
+            "unrelated__connect",
+            "weather",
+            "current_datetime_tool",
+            "agent_skills_tool",
+            "tool_output_retriever_tool",
+            crate::autonomy_output::TOOL,
+        ]
+        .into_iter()
+        .map(|name| ToolDefinition {
+            name: name.into(),
+            description: "Discover read and delete".into(),
+            parameters: json!({"type":"object"}),
+        })
+        .collect();
+        task("sports_discovery").scope_tools(&mut tools);
+        assert_eq!(tools.len(), 10);
+        assert!(tools[0].description.contains("delete"));
+        custom.scope_tools(&mut tools);
+        assert_eq!(
+            tools
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "calendar__connect",
+                "calendar__read",
+                "weather",
+                "current_datetime_tool",
+                "agent_skills_tool",
+                "tool_output_retriever_tool",
+                crate::autonomy_output::TOOL
+            ]
+        );
+        assert!(!tools[0].description.contains("delete"));
+        assert!(custom.allows("agent_skills_tool", &json!({"operation":"load_skill"})));
+        assert!(!custom.allows(
+            "agent_skills_tool",
+            &json!({"operation":"run_skill_script"})
+        ));
+        assert!(!custom.allows("calendar__delete", &json!({})));
+    }
+
     #[test]
     fn saved_automation_tools_are_not_limited_to_builtin_domains() {
         let policy = Task::parse(&json!({"autonomy_task":{

@@ -265,6 +265,12 @@ def run_once(
             )
         )
         store.finish(user_id, task_id, run["id"], output)
+    # The backend can finish successfully even when the saved work is partial.
+    # Emit only the durable status, after any rejected transaction is resolved.
+    log(
+        f"run_committed kind={task['kind']} status={output.outcome.status} "
+        f"mutation_attempted={output.outcome.mutationAttempted} backend_run={run['id']}"
+    )
     return output.model_dump()
 
 

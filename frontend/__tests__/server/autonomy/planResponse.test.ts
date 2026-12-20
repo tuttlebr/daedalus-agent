@@ -47,6 +47,12 @@ it.each([
 });
 
 it.each([
+  event({
+    choices: [
+      { index: 0, delta: { content: 'Draft.' } },
+      { index: 0, delta: { content: '{}' }, finish_reason: 'stop' },
+    ],
+  }) + end,
   frame({ content: '{}' }, 'stop'),
   frame({ content: '{}' }) + end,
   frame({ content: '{}' }, 'stop') +

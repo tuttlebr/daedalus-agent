@@ -13,7 +13,11 @@ import {
   planningHttpFailure,
   type PlanningFailureCode,
 } from '@/server/autonomy/planErrors';
-import { parsePlanResponse } from '@/server/autonomy/planResponse';
+import {
+  hasPlanToolCall,
+  parsePlanContent,
+  parsePlanResponse,
+} from '@/server/autonomy/planResponse';
 import {
   parseAutomationPlan,
   validateAutomationTools,
@@ -220,7 +224,11 @@ export default async function handler(
       Buffer.concat(chunks).toString('utf8'),
       streaming,
     );
-    const choice = result?.choices?.[0];
+    if (!Array.isArray(result?.choices) || result.choices.length !== 1)
+      throw new PlanningFailure('invalid_response');
+    const choice = result.choices[0];
+    if (choice?.index !== undefined && choice.index !== 0)
+      throw new PlanningFailure('invalid_response');
     const reason = choice?.message?.refusal;
     if (
       choice?.finish_reason === 'content_filter' ||
@@ -239,10 +247,10 @@ export default async function handler(
     if (
       choice?.finish_reason !== 'stop' ||
       typeof choice.message?.content !== 'string' ||
-      choice.message?.tool_calls?.length
+      hasPlanToolCall(choice.message)
     )
       throw new Error('Incomplete planning response');
-    const candidate = JSON.parse(choice.message.content);
+    const { candidate, prefaced } = parsePlanContent(choice.message.content);
     stage = 'capabilities_unavailable';
     upstreamStatus = undefined;
     const available =
@@ -262,6 +270,11 @@ export default async function handler(
         message:
           'This account can schedule custom automations only. Describe a recurring task using one of your available tools.',
       });
+    logger.info('Automation preview validated', {
+      requestId,
+      type: plan.type,
+      prefaced,
+    });
     return res.status(200).json(plan);
   } catch (error) {
     return fail(timedOut ? new PlanningFailure('planning_timeout') : error);

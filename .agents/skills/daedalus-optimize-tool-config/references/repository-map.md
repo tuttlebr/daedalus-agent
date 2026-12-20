@@ -180,7 +180,10 @@ Both preserve findings, but only the latter can receive a `fallback_summary`
 for a completed, evidenced read. Check the entire result again, including
 identity and task ownership, and retain the runtime's write guard. The scheduler
 enforces the current queue limit and game identity during the fenced commit.
-Errors enter the runtime's bounded argument-correction path. The
+Compare a changed draft with an identical retry for the same error. A changed
+read-only report without a fallback can use the remaining correction. For
+note-only repairs compare the editable note. Match `run_committed` in the
+worker to the backend run before crediting a completed result. The
 diagnostics from `builder/autonomous_agent/src/autonomous_agent/prompt.py` expose
 only safe schema locations and fixed guidance. The autonomous cases in `builder/runtime_http_check.py`
 exercise this path against the built image for both preparation modes.
@@ -237,7 +240,10 @@ Natural-language automation authoring uses
 `builder/runtime/src/model_endpoint.rs` uses the main model with the current service catalog as context, without tool
 execution or persistence, independently of public model compatibility. Preview never activates
 work; the frontend validates the model output against the generated charter
-contract before applying a reviewed plan. Custom automations carry selected tool
+contract before applying a reviewed plan. Exercise
+`frontend/server/autonomy/planResponse.ts` with a plain draft, a short
+introduction and an ambiguous second object. Check the stream terminal events
+and the separate save. Custom automations carry selected tool
 names and instructions, interval or daily-time schedules, and independent lifecycle
 controls. The authenticated capabilities endpoint rechecks tool availability at
 save; runtime service authorization still applies. Lighting rules have independent IDs,
@@ -250,8 +256,14 @@ suite also covers this endpoint. Planning checks include a Python-owned schema
 to exercise the loopback catalogue request as well as native and MCP discovery.
 The catalogue client rebuilds HTTP framing for its own payload while retaining
 authenticated identity; callers must not supply its body length or destination.
-This fixture validates routing and side-effect
-boundaries, not real-model interpretation quality.
+Use real model samples to check interpretation separately.
+
+For custom execution, `builder/runtime/src/autonomy_policy.rs` filters initial
+and discovered schemas. Inspect connection descriptions and the next model
+request. Check an unselected sibling write and an allowed write with verification.
+`builder/runtime/src/agent.rs` reports remaining calls after half the budget
+and switches to submission at exhaustion. In the worker, verify that only
+tasks with the selected Kubernetes listing tool get its coverage guidance.
 
 Both chat workflows default to one sentence under 25 words and skip generic
 disclaimers. Keep a caveat when it changes the answer or what the user should

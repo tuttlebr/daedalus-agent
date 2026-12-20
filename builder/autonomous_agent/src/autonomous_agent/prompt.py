@@ -92,6 +92,14 @@ Limit new scheduled observations to availableActionSlots; retain unfinished
 discovery scope in notes for the next check instead of overflowing the queue.
 """.strip()
 
+KUBERNETES_LIST_GUIDANCE = """
+For listResources, keep any narrower namespace and selector limits in the rule.
+Only when the task covers all namespaces, omit namespace for a compact list per
+resource kind. Compare matched and returned. If truncated, use the advertised
+limit or split the query into smaller scopes. Check full details only where
+needed. Report any remaining coverage gap and record where to resume in notes.
+"""
+
 TASKS = {
     "automation": """
 Execute the user-saved settings.instructions using only settings.allowedTools and
@@ -473,12 +481,18 @@ def build_messages(
             for name in type(config.responsibilities).model_fields
             if name in state["notes"]
         }
+    guide = TASKS[kind]
+    if (
+        kind == "automation"
+        and "k8s_mcp_server__listResources" in context["settings"]["allowedTools"]
+    ):
+        guide += KUBERNETES_LIST_GUIDANCE
     return [
         {
             # The authenticated API accepts user/assistant transcript entries;
             # server-owned workflow instructions remain the system prompt.
             "role": "user",
-            "content": f"{RULES}\n\n{COMMUNICATION_STYLE_GUIDANCE}\n\n{TASKS[kind]}",
+            "content": f"{RULES}\n\n{COMMUNICATION_STYLE_GUIDANCE}\n\n{guide}",
         },
         {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
     ]

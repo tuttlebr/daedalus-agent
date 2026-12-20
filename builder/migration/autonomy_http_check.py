@@ -517,6 +517,99 @@ def main(image, redis_image, preparation):
         require(
             result["outcome"]["mutationAttempted"], "Custom mutation was not tracked"
         )
+        selected = {
+            "calendar_mcp_server__connect",
+            "calendar_mcp_server__create_event",
+            "calendar_mcp_server__list_events",
+            "current_datetime_tool",
+            "submit_autonomous_result",
+        }
+        for request in peers.requests:
+            offered = {tool["name"] for tool in request["tools"]}
+            require(
+                offered <= selected
+                and "update_event" not in json.dumps(request["tools"]),
+                "Custom discovery advertised an unrelated operation",
+            )
+        require(
+            {tool["name"] for tool in peers.requests[1]["tools"]} == selected,
+            "Custom discovery dropped a selected operation or helper",
+        )
+        result = execute(
+            "automation",
+            [
+                call("calendar_mcp_server__connect"),
+                completion("failed", summary="The saved operation is unavailable."),
+            ],
+            allowed_tools=["calendar_mcp_server__unavailable"],
+        )
+        require(
+            result["outcome"]["status"] == "failed"
+            and "No saved operation" in peers.outputs[-1]["output"]
+            and not peers.remote,
+            "A connection without a selected operation claimed success",
+        )
+
+        # Two different drafts can produce the same additionalProperties
+        # diagnostic. A final correction must not rerun the saved operation.
+        custom_read = [
+            call("k8s_mcp_server__connect"),
+            call("k8s_mcp_server__getResource", id="app"),
+        ]
+        result = execute(
+            "automation",
+            [
+                *custom_read,
+                completion(unexpected="PRIVATE"),
+                completion(other="PRIVATE"),
+                completion("partial", summary="One check is still pending."),
+            ],
+            allowed_tools=["k8s_mcp_server__getResource"],
+        )
+        require(
+            result["outcome"]["status"] == "partial"
+            and [item["name"] for item in peers.remote] == ["getResource"]
+            and len(peers.requests) == 5
+            and all(
+                [tool["name"] for tool in request["tools"]]
+                == ["submit_autonomous_result"]
+                for request in peers.requests[-2:]
+            ),
+            "A revised custom report lost its final correction or repeated a read",
+        )
+
+        # Count the connection too. The last read should go straight to
+        # reporting, without needing a sixth proposal to reveal the limit.
+        result = execute(
+            "automation",
+            [
+                call("k8s_mcp_server__connect"),
+                *[call("k8s_mcp_server__getResource", id=f"app-{i}") for i in range(4)],
+                completion("partial", summary="One check is still pending."),
+            ],
+            allowed_tools=["k8s_mcp_server__getResource"],
+            budget=5,
+        )
+        require(
+            result["outcome"]["status"] == "partial"
+            and len(peers.remote) == 4
+            and len(peers.requests) == 6
+            and [tool["name"] for tool in peers.requests[-1]["tools"]]
+            == ["submit_autonomous_result"],
+            "The exhausted custom task still advertised service operations",
+        )
+        for remaining in (2, 1):
+            request = peers.requests[5 - remaining]
+            receipt = request["input"][-1]
+            require(
+                receipt["type"] == "function_call_output"
+                and f"Remaining tool calls: {remaining}." in receipt["output"]
+                and any(
+                    tool["name"] == "k8s_mcp_server__getResource"
+                    for tool in request["tools"]
+                ),
+                "Missing or incorrect remaining allowance on a tool continuation",
+            )
 
         # Reproduce structural and semantic failures with the actual worker
         # schema. Only completion is retried; the initial clock read runs once.
@@ -692,6 +785,46 @@ def main(image, redis_image, preparation):
             )
         unsafe = completion("partial", summary="First. Second. Third. Fourth.")
         execute("sports_discovery", [unsafe, unsafe], expected_report_failure=False)
+        # A skipped item rules out a generic fallback. Keep the findings and
+        # let a changed note use the last correction even for the same limit.
+        limited = copy.deepcopy(sentences)
+        limited["arguments"]["outcome"]["skipped"] = ["Unknown kickoff time"]
+        limited["arguments"]["notes"] = "Check the next schedule."
+        state = empty_state()
+        note = "One game found and one kickoff time still unknown."
+        concise = call("submit_autonomous_result", outcome={"summary": note})
+        result = execute(
+            "sports_discovery",
+            [call("current_datetime_tool"), limited, still_too_many, concise],
+            state=state,
+        )
+        require(
+            len(peers.requests) == 4
+            and result["outcome"]["summary"] == note
+            and result["outcome"]["skipped"] == ["Unknown kickoff time"]
+            and result["notes"] == "Check the next schedule."
+            and result["games"] == [game]
+            and [
+                item["payload"]["sourceKey"]
+                for item in state["actions"].values()
+                if item["kind"] == "game_lighting" and item["status"] == "pending"
+            ]
+            == [game["sourceKey"]],
+            "A revised note lost a verified game or the unfinished work",
+        )
+        for request in peers.requests[-2:]:
+            tools = request["tools"]
+            require(
+                [tool["name"] for tool in tools] == ["submit_autonomous_result"]
+                and list(tools[0]["parameters"]["properties"]["outcome"]["properties"])
+                == ["summary"],
+                "Note correction reopened the research or findings menu",
+            )
+        execute(
+            "sports_discovery",
+            [limited, still_too_many, completion(summary="A. B. C. D.")],
+            expected_report_failure=False,
+        )
         execute(
             "cluster_maintenance",
             [
@@ -699,7 +832,7 @@ def main(image, redis_image, preparation):
                 call("k8s_mcp_server__rolloutRestart", id="once"),
                 call("k8s_mcp_server__getEvents"),
                 still_too_many,
-                still_too_many,
+                sentences,
             ],
             expected_report_failure=True,
         )

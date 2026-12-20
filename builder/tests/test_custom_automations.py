@@ -62,6 +62,33 @@ def test_independent_rules_schedule_once_and_keep_scoped_instructions():
     assert len(state["actions"]) == 3
 
 
+def test_only_kubernetes_list_tasks_receive_bounded_query_guidance():
+    cfg = config()
+    state = empty_state()
+    now = ms("2026-11-09T08:00:00-05:00")
+    schedule(state, cfg, now)
+    task = select_due(state, cfg, now)
+    rule = cfg.responsibilities.automations.rules[0]
+    rule.instructions = "Check the selected namespace only."
+    for tool in [
+        "nws_weather_tool",
+        "k8s_mcp_server__getResource",
+        "k8s_mcp_server__listResources",
+    ]:
+        rule.allowedTools = [tool]
+        guide, data = build_messages(config=cfg, task=task, state=state, timestamp=now)
+        assert (
+            json.loads(data["content"])["settings"]["instructions"] == rule.instructions
+        )
+        assert json.loads(data["content"])["settings"]["allowedTools"] == [tool]
+        if tool.endswith("__listResources"):
+            assert "omit namespace" in guide["content"]
+            assert "narrower" in guide["content"]
+            assert "matched" in guide["content"] and "truncated" in guide["content"]
+        else:
+            assert "listResources" not in guide["content"]
+
+
 def test_daily_schedule_windows_expiration_and_dst():
     cfg = config(dailyTimes=["08:00"], weekdays=[0], months=[11])
     state = empty_state()

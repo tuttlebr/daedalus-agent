@@ -118,8 +118,10 @@ fn error_limit() -> usize {
 
 /// Reserve a submission and a follow-up when research ends at the iteration limit.
 const COMPLETION_ROUNDS: usize = 2;
-/// With field-level feedback, a charter can repair two different rejections.
+/// The initial submission can be followed by at most two corrections.
 const MAX_REPORT_CORRECTIONS: usize = 2;
+const TOOL_BUDGET_REACHED: &str =
+    "Tool budget reached. Submit the verified outcome now. Identify unfinished work.";
 
 /// Rides in the failed call's own result, like other recovery guidance.
 const REPEATED_FAILURE_GUIDANCE: &str = "This tool failed the same way repeatedly and is disabled for the rest of this run. Do not call it again. Continue with completed results and other available tools, and report the affected gap without claiming it succeeded.";
@@ -409,6 +411,7 @@ impl Agent {
         };
         let charter_task = crate::autonomy_policy::Task::parse(&body, self.handle.autonomy)?;
         if let Some(task) = &charter_task {
+            task.scope_tools(&mut prepared.tools);
             prepared.max_iterations = prepared.max_iterations.min(task.max_tool_calls + 4);
             // Independent responsibilities are separate worker requests. Within
             // one action, evidence and mutations must retain causal ordering.
@@ -569,7 +572,8 @@ impl Agent {
         // Model transport retries refund their iteration. After the first
         // invalid charter report, only its bounded repair window remains.
         let mut completion_limit: Option<usize> = None;
-        let mut report_problems = Vec::new();
+        let mut rejected_reports = 0;
+        let mut first_rejection: Option<(String, Value)> = None;
         let mut summary_repair: Option<crate::autonomy_output::SummaryRepair> = None;
         let charter_report = autonomy_output && charter_task.is_some();
         // Tools the loop guard disabled during execution. Tools disabled for
@@ -609,7 +613,7 @@ impl Agent {
         let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
         let mut latest_steering = None;
         response_policy.observe_user(&query);
-        while (report_problems.is_empty() && iterations < prepared.max_iterations)
+        while (rejected_reports == 0 && iterations < prepared.max_iterations)
             || (briefing_recovery.text_only() && !briefing_fallback_started)
             || completion_limit.is_some_and(|limit| iterations < limit)
         {
@@ -647,6 +651,29 @@ impl Agent {
             let final_synthesis = briefing_recovery != BriefingRecovery::None
                 || (prepared.daily_summary
                     && started.elapsed().as_secs_f64() >= prepared.research_budget_seconds);
+            // Use the runtime's dispatch count. Carry the current allowance
+            // on this continuation only, keeping stale counts out of history.
+            let budget_hint = if let Some(task) = &charter_task
+                && charter_report
+                && task.kind == "automation"
+                && matches!(requirement, crate::tool_contracts::Requirement::Auto)
+                && charter_tool_calls * 2 >= task.max_tool_calls
+            {
+                let remaining = task.max_tool_calls - charter_tool_calls;
+                if remaining == 0 {
+                    requirement = crate::tool_contracts::Requirement::Named(
+                        crate::autonomy_output::TOOL.into(),
+                    );
+                    completion_limit.get_or_insert(iterations + COMPLETION_ROUNDS - 1);
+                    Some(TOOL_BUDGET_REACHED.to_owned())
+                } else {
+                    Some(format!(
+                        "Remaining tool calls: {remaining}. Reserve enough to verify changes. Submit as soon as the check is complete."
+                    ))
+                }
+            } else {
+                None
+            };
             // A named capability deserves one evidence check if the model
             // answers without calling anything. This is still auto selection:
             // mentions, quotations and prohibitions never force execution.
@@ -690,6 +717,9 @@ impl Agent {
                 crate::autonomy_output::SummaryRepair::advertise(tool);
             }
             let mut guidance = Vec::new();
+            if let Some(note) = budget_hint.as_deref() {
+                guidance.push(note);
+            }
             if standard_edition
                 && self.revision == 0
                 && edition_day.is_some()
@@ -1292,7 +1322,7 @@ impl Agent {
                     attempt = missing_tool_recoveries
                 );
                 if missing_tool_recoveries >= 2 {
-                    if !report_problems.is_empty() {
+                    if rejected_reports > 0 {
                         break;
                     }
                     bail!("Required tool did not complete successfully");
@@ -1506,9 +1536,8 @@ impl Agent {
                     }
                 }
             }
-            // A standalone, advertised charter submission ends research. A newly
-            // exposed field error may use the second correction. Never reopen
-            // the research menu or spend additional rounds on the same error.
+            // A standalone, advertised charter submission ends research.
+            // Only the submission tool remains available during correction.
             let repairing_report = charter_report
                 && calls.len() == 1
                 && calls[0].function.name.as_str() == crate::autonomy_output::TOOL
@@ -1517,16 +1546,42 @@ impl Agent {
                     .any(|tool| tool.name == crate::autonomy_output::TOOL)
                 && !problems[0].is_empty();
             let mut report_exhausted = false;
+            let mut revised_report = false;
             if repairing_report {
-                if report_problems.is_empty() {
+                if rejected_reports == 0 {
                     requirement = crate::tool_contracts::Requirement::Named(
                         crate::autonomy_output::TOOL.into(),
                     );
                     completion_limit = Some(iterations + MAX_REPORT_CORRECTIONS);
                 }
-                report_exhausted = report_problems.contains(&problems[0])
-                    || report_problems.len() >= MAX_REPORT_CORRECTIONS;
-                report_problems.push(problems[0].clone());
+                // Compare only what the model can revise. In a note-only
+                // correction, an absent summary and a merged null are the
+                // same omission. Keep at most one rejected draft in memory.
+                let draft = &calls[0].function.arguments;
+                let editable = if summary_repair.is_some() {
+                    &draft["outcome"]["summary"]
+                } else {
+                    draft
+                };
+                report_exhausted = rejected_reports >= MAX_REPORT_CORRECTIONS;
+                if let Some((problem, prior)) = first_rejection.take() {
+                    if problem == problems[0] {
+                        revised_report = !report_exhausted
+                            && !charter_mutated
+                            && prior != *editable
+                            && summary_repair.as_ref().is_none_or(|r| r.fallback.is_none());
+                        report_exhausted = !revised_report;
+                    }
+                } else if rejected_reports == 0 {
+                    first_rejection = Some((problems[0].clone(), editable.clone()));
+                }
+                rejected_reports += 1;
+                if revised_report {
+                    tracing::info!(
+                        event = "autonomy_report_revised",
+                        summary_only = summary_repair.is_some()
+                    );
+                }
                 // The worker validated the original findings independently.
                 // Recheck the full caller schema, never the correction menu.
                 if report_exhausted
@@ -1610,6 +1665,10 @@ impl Agent {
                         );
                         "The edition did not run. Use the collected evidence for the sourced text briefing."
                     }
+                } else if revised_report && summary_repair.is_some() {
+                    "Last correction. Send only outcome.summary with a fresh call ID. Give the result and any unresolved gap in one short sentence. Leave dates, lists and diagnostics in the saved findings."
+                } else if revised_report {
+                    "Last correction. Rebuild the report using only declared fields at each level. Preserve the verified evidence and any unfinished work. Submit it alone with a fresh call ID."
                 } else if repairing_report && summary_repair.is_some() {
                     "Use a fresh call ID and send only outcome.summary. Write one short sentence for success or two for a blocker. Keep any uncertainty or partial failure explicit. All other fields are preserved."
                 } else if repairing_report {
@@ -1761,9 +1820,7 @@ impl Agent {
                             requirement = crate::tool_contracts::Requirement::Named(
                                 crate::autonomy_output::TOOL.into(),
                             );
-                            Some(
-                                "Tool budget reached. Submit the verified outcome now; do not claim unfinished work succeeded.",
-                            )
+                            Some(TOOL_BUDGET_REACHED)
                         } else if completion
                             && charter_mutated
                             && call.function.arguments["outcome"]["status"] == "deferred"
@@ -1896,6 +1953,17 @@ impl Agent {
                 // join this run's catalog. Bind a rejected catalog to its call
                 // before acknowledging success or changing the model route.
                 let outcome = outcome.and_then(|mut outcome| {
+                    if let Some(task) = &charter_task {
+                        task.scope_tools(&mut outcome.tools);
+                        if task.kind == "automation"
+                            && call.function.name.ends_with("__connect")
+                            && !outcome.is_error
+                            && outcome.tools.is_empty()
+                        {
+                            outcome.is_error = true;
+                            outcome.content = "No saved operation is available from this service. Report the missing capability.".into();
+                        }
+                    }
                     catalog
                         .add_discovered(&mut prepared.tools, std::mem::take(&mut outcome.tools))
                         .context(Phase("tool_discovery"))?;
@@ -2235,11 +2303,11 @@ impl Agent {
                 );
             }
         }
-        if !report_problems.is_empty() {
+        if rejected_reports > 0 {
             return Err(crate::autonomy_output::InvalidReport {
                 mutation_attempted: charter_mutated,
                 summary_only: summary_repair.is_some(),
-                submissions: report_problems.len(),
+                submissions: rejected_reports,
             }
             .into());
         }

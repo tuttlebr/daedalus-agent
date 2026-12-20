@@ -193,6 +193,20 @@ def test_worker_persists_verified_outcome_without_per_run_feed(store_user):
     )
 
 
+def test_lost_lease_never_logs_a_committed_result(store_user, capsys):
+    store, user = store_user
+    item = seed(store, user)
+
+    class Backend:
+        def call(self, *_args, **_kwargs):
+            store.release_lease(user)
+            return completed().model_dump_json()
+
+    with pytest.raises(WorkerLeaseLost):
+        run_once(store=store, user_id=user, task_id=item["id"], backend=Backend())
+    assert "run_committed" not in capsys.readouterr().out
+
+
 def test_worker_retries_admission_refusal_without_replaying_uncertain_effects(
     store_user,
 ):
@@ -257,7 +271,7 @@ def test_worker_saves_report_failure_and_never_replays_action(
     ("attempted", "status"), [(False, "failed"), (True, "uncertain")]
 )
 def test_rejected_commit_closes_only_this_attempt_without_replay(
-    store_user, attempted, status
+    store_user, attempted, status, capsys
 ):
     store, user = store_user
     item = seed(store, user)
@@ -290,6 +304,9 @@ def test_rejected_commit_closes_only_this_attempt_without_replay(
     )
     assert state["runs"][0]["completedAt"]
     assert result["outcome"] == state["runs"][0]["outcome"]
+    logged = capsys.readouterr().out
+    assert logged.count("run_committed") == 1
+    assert f"run_committed kind=cluster_maintenance status={status} " in logged
     assert result["outcome"]["mutationAttempted"] is attempted
     assert store.claim(user, item["id"]) is None
 
@@ -412,7 +429,10 @@ def test_retired_briefing_cannot_dispatch_or_publish(store_user):
     assert state["summaries"] == []
 
 
-def test_custom_automation_claim_forwards_only_its_saved_tools(store_user):
+@pytest.mark.parametrize("status", ["completed", "partial"])
+def test_custom_automation_claim_forwards_only_its_saved_tools(
+    store_user, status, capsys
+):
     store, user = store_user
     config = CharterConfig()
     for name in ("calendar", "lighting", "cluster", "evolution"):
@@ -437,7 +457,9 @@ def test_custom_automation_claim_forwards_only_its_saved_tools(store_user):
                 json.loads(messages[1]["content"])["settings"]["instructions"]
                 == "Summarize the weather."
             )
-            return completed().model_dump_json()
+            report = completed()
+            report.outcome.status = status
+            return report.model_dump_json()
 
     run_once(store=store, user_id=user, task_id=item["id"], backend=Backend())
     assert calls == [
@@ -448,7 +470,12 @@ def test_custom_automation_claim_forwards_only_its_saved_tools(store_user):
             "allowed_tools": ["nws_weather_tool"],
         }
     ]
-    assert store.get_state(user)["actions"][item["id"]]["status"] == "completed"
+    state = store.get_state(user)
+    assert state["actions"][item["id"]]["status"] == status
+    assert capsys.readouterr().out == (
+        f"[autonomy] run_committed kind=automation status={status} "
+        f"mutation_attempted=False backend_run={state['runs'][0]['id']}\n"
+    )
     assert store.prepare(user) is None
 
 

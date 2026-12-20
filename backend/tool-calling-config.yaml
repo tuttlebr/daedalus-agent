@@ -327,7 +327,8 @@ function_groups:
         # Per-user Calendar OAuth still authenticates every request.
         approval_policy: auto_approve
       update_event:
-        # Charter execution restricts writes to calendar reconciliation tasks.
+        # Calendar reconciliation can update events. A custom rule must
+        # explicitly select this operation before the runtime exposes it.
         # Existing per-user Google authorization still authenticates the call.
         approval_policy: auto_approve
       delete_event:
@@ -1094,6 +1095,8 @@ workflow:
     For exact values or formats, return only the requested content. Ask only essential questions.
     Keep internal reasoning and routine calls private.
 
+  # Custom rules see only saved operations and supporting tools. The Rust
+  # runtime applies the same filter again after service discovery.
   tools:
     - add_memory
     - agent_skills_tool
