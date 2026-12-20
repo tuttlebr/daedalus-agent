@@ -937,7 +937,7 @@ class SandboxHtmlResponseInput(BaseModel):
 async def sandbox_html_response(
     config: SandboxHtmlResponseConfig, builder: ToolRegistry
 ):
-    from nat_helpers.agent_loop_guard import current_agent_run
+    from nat_helpers.agent_loop_guard import MAX_HTML_ATTEMPTS, current_agent_run
 
     async def deliver(file_path: str) -> str:
         run = current_agent_run()
@@ -949,6 +949,24 @@ async def sandbox_html_response(
             return _error("HTML delivery requires a configured llm_sandbox tool.")
         if not isinstance(sandbox, LlmSandboxConfig):
             return _error("HTML delivery requires a configured llm_sandbox tool.")
+        async with run.artifact_lock:
+            if run.terminal_content is not None:
+                return "An artifact is already ready for delivery."
+            if run.attempts["html_preview"] >= MAX_HTML_ATTEMPTS:
+                return _error("HTML preview attempt limit reached. Report the gap.")
+            run.attempts["html_preview"] += 1
+            remaining = MAX_HTML_ATTEMPTS - run.attempts["html_preview"]
+            return await check_page(run, sandbox, file_path, remaining)
+
+    async def check_page(run, sandbox, file_path, remaining):
+        def reject(problem):
+            guidance = (
+                "Correct the file or path, verify it and resubmit. Do not repeat an unchanged draft."
+                if remaining
+                else "Stop trying to preview this page and report the gap."
+            )
+            return _error(f"{problem} attempts_remaining={remaining}. {guidance}")
+
         try:
             path, result = await _html_workspace_request(sandbox, file_path)
         except (ValueError, httpx.HTTPError):
@@ -966,7 +984,7 @@ async def sandbox_html_response(
             or files[0]["truncated"]
             or not files[0]["size"]
         ):
-            return _error(
+            return reject(
                 "The sandbox did not return the complete requested HTML file."
             )
         if files[0]["size"] > 1024 * 1024:
@@ -978,9 +996,9 @@ async def sandbox_html_response(
                 "utf-8"
             )
         except UnicodeDecodeError:
-            return _error("The HTML file must use UTF-8 encoding.")
+            return reject("The HTML file must use UTF-8 encoding.")
         if not html.lstrip("\ufeff \t\r\n").startswith("<") or "\x00" in html:
-            return _error("The file contains no renderable HTML.")
+            return reject("The file contains no renderable HTML.")
         if "daedalus-mcp-approval:" in html:
             return _error(
                 "The page contains a reserved chat control marker. Use publish_file for a download."

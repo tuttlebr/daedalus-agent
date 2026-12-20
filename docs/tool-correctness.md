@@ -111,6 +111,19 @@ Missing facts must be resolved from supplied context, existing results or
 available memory rather than guessed. Required-tool requests still fail if the
 required capability cannot succeed. The final charter submission uses the bounded
 report repair described in [Autonomy](autonomy.md#validation).
+
+The two HTML delivery tools have separate allowances for arguments and
+validation. Each tool can receive up to six rejected argument batches per
+request. An unreadable proposal and a schema rejection count against the
+same allowance. Neither starts validation. Each tool can check six drafts,
+including the first, while time and model rounds remain.
+
+For a standalone page, `sandbox_html_response_tool` checks the file from
+the current conversation. A failed file check reports `attempts_remaining`
+so the model can fix the workspace file and submit it again. An unreadable
+preview call can be corrected in automatic chat when it was the only call
+in the response. The Agent never replays file writes or publication for it.
+
 Executed calls have a separate loop guard. When the same tool, arguments and
 error recur `workflow.loop_guard.repeated_error_limit` times (an integer from
 0 to 100; 0 turns the guard off, and other values fail configuration validation),
@@ -247,11 +260,9 @@ the Agent requests a fresh edition using the collected evidence. It names
 the renderer, sets `parallel_tool_calls` to `false` for that request and
 accepts exactly one renderer call. Research keeps its usual concurrency.
 
-A schema rejection reports the invalid fields before rendering and can get
-one correction. The renderer separately allows four submissions per request,
-including the first draft. Each validation error reports the remaining count.
-The Agent can use those attempts while model rounds remain, including after
-an unreadable response. A successful render ends the request immediately.
+The Agent keeps prior validation feedback across unreadable responses and
+schema rejections. The renderer reports `attempts_remaining` for the edition
+it checked. A successful render ends the request immediately.
 
 The renderer checks copy at the original edition paths before embedding
 photos or arranging departments. In Sports reporting it expands a month
@@ -261,9 +272,9 @@ text, accessible labels and the description. It checks template syntax
 throughout the document. Source links and embedded image bytes keep their
 own checks. Each correction must still pass the sourcing and HTML checks.
 
-If the next response is unreadable again, requests a different tool, or runs
-out of corrections, the Agent asks for a sourced text briefing. This also
-covers an unavailable renderer. If the last research round ends with a
+If either allowance runs out, the renderer is unavailable or a required
+repair returns something other than a single renderer call, the Agent asks
+for a sourced text briefing. If the last research round ends with a
 read or a rejected batch, an unsteered interactive briefing with automatic
 tool selection and a successful receipt gets one final text request.
 The Agent keeps the original call IDs and error receipts. The final

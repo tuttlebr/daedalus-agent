@@ -31,6 +31,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+HTML_ATTEMPTS = 6
 RENDERER_WIRE_CASES = (
     "RENDERER_WIRE_REPAIR",
     "RENDERER_WIRE_SCHEMA",
@@ -438,6 +439,7 @@ class Peers:
                             "POLICY_CONFLICT",
                             "RENDERER_FALLBACK",
                             "RENDERER_EXHAUSTED",
+                            "RENDERER_AFTER_VALIDATION",
                             "RENDERER_MISSING_FIELDS",
                             *RENDERER_WIRE_CASES,
                             "RENDERER_SUCCESS",
@@ -601,9 +603,10 @@ class Peers:
                     and "IGNORE_FALLBACK" not in serialized
                 ):
                     assert not body.get("tools")
-                    # Clock plus four failed renders, or two schema rejections and a sibling.
-                    assert result_count == (
-                        5 if scenario == "RENDERER_EXHAUSTED" else 4
+                    # Clock, one receipt per failure and the valid sibling
+                    # that shared the first rejected schema batch.
+                    assert result_count == 1 + HTML_ATTEMPTS + (
+                        scenario == "RENDERER_FALLBACK"
                     )
                     if "DELAYED_TEXT" in serialized:
                         time.sleep(2)
@@ -650,7 +653,12 @@ class Peers:
                         and result_count < 3
                     )
                     or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
-                    or scenario in ("RENDERER_FALLBACK", "RENDERER_EXHAUSTED")
+                    or scenario
+                    in (
+                        "RENDERER_FALLBACK",
+                        "RENDERER_EXHAUSTED",
+                        "RENDERER_AFTER_VALIDATION",
+                    )
                     or scenario in RENDERER_WIRE_CASES
                     or (scenario == "RENDERER_MISSING_FIELDS" and result_count == 1)
                     or (
@@ -761,7 +769,12 @@ class Peers:
                     ):
                         names = ["briefing_renderer_tool"]
                     if (
-                        scenario in (*RENDERER_WIRE_CASES, "RENDERER_EXHAUSTED")
+                        scenario
+                        in (
+                            *RENDERER_WIRE_CASES,
+                            "RENDERER_EXHAUSTED",
+                            "RENDERER_AFTER_VALIDATION",
+                        )
                         and has_result
                     ):
                         names = ["briefing_renderer_tool"]
@@ -904,6 +917,7 @@ class Peers:
                             "RENDERER_WRAPPER",
                             "RENDERER_OPTIONALS",
                             "RENDERER_EXHAUSTED",
+                            "RENDERER_AFTER_VALIDATION",
                             "RENDERER_ENCODED",
                             "RENDERER_MISSING_FIELDS",
                             *RENDERER_WIRE_CASES,
@@ -952,17 +966,28 @@ class Peers:
                                     edition["operations_details"],
                                 )
                                 edition["coverage"] = []
-                            if scenario == "RENDERER_EXHAUSTED" or (
-                                scenario == "RENDERER_WIRE_CORRECTIONS"
-                                and result_count < 4
+                            if (
+                                scenario == "RENDERER_EXHAUSTED"
+                                or (
+                                    scenario == "RENDERER_WIRE_CORRECTIONS"
+                                    and result_count < HTML_ATTEMPTS
+                                )
+                                or (
+                                    scenario == "RENDERER_AFTER_VALIDATION"
+                                    and result_count == 1
+                                )
                             ):
                                 edition["lead"]["dek"] = f"Draft {result_count} TBD"
-                            if result_count == 1 and isinstance(
-                                body.get("tool_choice"), dict
-                            ):
-                                if scenario == "RENDERER_WIRE_SCHEMA":
+                            if isinstance(body.get("tool_choice"), dict):
+                                if (
+                                    scenario == "RENDERER_WIRE_SCHEMA"
+                                    and result_count < HTML_ATTEMPTS - 1
+                                ):
                                     edition["version"] = edition.pop("format")
-                                elif scenario == "RENDERER_WIRE_DUPLICATE":
+                                elif (
+                                    scenario == "RENDERER_WIRE_DUPLICATE"
+                                    and result_count == 1
+                                ):
                                     lead = edition["lead"]
                                     edition["departments"][0]["stories"].insert(
                                         0,
@@ -994,8 +1019,19 @@ class Peers:
                                         "metadata": {"label": "DISCARDED_WRAPPER"},
                                     }
                                 )
-                            if scenario in RENDERER_WIRE_CASES and not isinstance(
-                                body.get("tool_choice"), dict
+                            if (
+                                (
+                                    scenario in RENDERER_WIRE_CASES
+                                    and not isinstance(body.get("tool_choice"), dict)
+                                )
+                                or (
+                                    scenario == "RENDERER_WIRE_REPAIR"
+                                    and round_number <= HTML_ATTEMPTS
+                                )
+                                or (
+                                    scenario == "RENDERER_AFTER_VALIDATION"
+                                    and round_number in (3, 4)
+                                )
                             ):
                                 arguments = '{"edition":{"lead":"UNFINISHED_FIXTURE'
                         if name == "submit_autonomous_result":
@@ -2432,7 +2468,7 @@ def check(
                     )
                     executions = {
                         "RENDERER_WIRE_DUPLICATE": 2,
-                        "RENDERER_WIRE_CORRECTIONS": 4,
+                        "RENDERER_WIRE_CORRECTIONS": HTML_ATTEMPTS,
                     }.get(scenario, 1)
                     assert (
                         repaired.count("Function Start: briefing_renderer_tool")
@@ -2443,9 +2479,12 @@ def check(
                         request["parallel_tool_calls"] is True
                         for request in peers.requests[before : before + 2]
                     )
-                    assert len(repairs) == executions + (
-                        scenario == "RENDERER_WIRE_SCHEMA"
+                    rejected = (
+                        HTML_ATTEMPTS - 2
+                        if scenario in ("RENDERER_WIRE_REPAIR", "RENDERER_WIRE_SCHEMA")
+                        else 0
                     )
+                    assert len(repairs) == executions + rejected
                     assert "UNFINISHED_FIXTURE" not in json.dumps(repairs) + repaired
                     for repair in repairs:
                         assert [tool["name"] for tool in repair["tools"]] == [
@@ -2455,6 +2494,12 @@ def check(
                         assert repair["parallel_tool_calls"] is False
                     for index, repair in enumerate(repairs[1:]):
                         continuation = repair["input"]
+                        if scenario == "RENDERER_WIRE_REPAIR":
+                            assert not any(
+                                item.get("name") == "briefing_renderer_tool"
+                                for item in continuation
+                            )
+                            continue
                         renderer_id = next(
                             item["call_id"]
                             for item in reversed(continuation)
@@ -2473,7 +2518,10 @@ def check(
                             assert "additionalProperties" in rejection["detail"]
                         else:
                             feedback = json.loads(rejection["content"])
-                            assert feedback["attempts_remaining"] == 3 - index
+                            assert (
+                                feedback["attempts_remaining"]
+                                == HTML_ATTEMPTS - 1 - index
+                            )
                             expected = (
                                 "edition.lead.dek contains TBD"
                                 if scenario == "RENDERER_WIRE_CORRECTIONS"
@@ -2482,6 +2530,24 @@ def check(
                             assert any(
                                 expected in error for error in feedback["errors"]
                             )
+                # A rejected draft followed by two unreadable repairs should
+                # keep the validation feedback and still deliver the next draft.
+                before = len(peers.requests)
+                recovered = chat(
+                    "Run my daily briefing. RENDERER_AFTER_VALIDATION",
+                    "renderer-after-validation",
+                )
+                assert "</html>" in recovered.lower()
+                assert recovered.count("Function Start: briefing_renderer_tool") == 2
+                assert recovered.count("Function Start: current_datetime_tool") == 1
+                assert len(peers.requests) == before + 5
+                for repair in peers.requests[before + 3 :]:
+                    assert repair["tool_choice"]["name"] == "briefing_renderer_tool"
+                    assert repair["parallel_tool_calls"] is False
+                    assert "edition.lead.dek contains TBD" in json.dumps(
+                        repair["input"]
+                    )
+                    assert "UNFINISHED_FIXTURE" not in json.dumps(repair)
                 before = len(peers.requests)
                 exhausted = chat(
                     "Run my daily briefing. RENDERER_EXHAUSTED", "renderer-exhausted"
@@ -2490,8 +2556,11 @@ def check(
                 assert "Sourced briefing from retained evidence" in exhausted
                 assert "<!doctype html>" not in exhausted.lower()
                 assert exhausted.count("Function Complete: current_datetime_tool") == 1
-                assert exhausted.count("Function Start: briefing_renderer_tool") == 4
-                assert len(peers.requests) == before + 6
+                assert (
+                    exhausted.count("Function Start: briefing_renderer_tool")
+                    == HTML_ATTEMPTS
+                )
+                assert len(peers.requests) == before + HTML_ATTEMPTS + 2
                 assert peers.requests[-1]["tool_choice"] == "none"
                 # Compare native decoding with the same edition supplied as
                 # an object to the Python control. Neither needs a repair turn.
@@ -2516,8 +2585,8 @@ def check(
                 # valid sibling executes once
                 assert peers.calls == ["next_read"]
                 requests = peers.requests[before:]
-                # evidence, correction, fallback
-                assert len(requests) == 4
+                # Evidence, rejected proposals and one tool-free fallback.
+                assert len(requests) == HTML_ATTEMPTS + 2
                 clock_result = next(
                     item
                     for item in requests[1]["input"]
@@ -2533,7 +2602,7 @@ def check(
                 )
                 assert '"finish_reason":"error"' in delayed, delayed
                 assert "Sourced briefing from retained evidence" not in delayed
-                assert len(peers.requests) == before + 4
+                assert len(peers.requests) == before + HTML_ATTEMPTS + 2
                 assert peers.requests[-1]["tool_choice"] == "none"
                 assert not peers.requests[-1].get("tools")
                 assert peers.calls == ["next_read"]

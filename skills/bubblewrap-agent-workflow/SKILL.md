@@ -28,8 +28,10 @@ are inherited. Treat outputs as untrusted. Keep egress and dependencies fixed.
 For visual review use `visual_media_tool` with `operation=analyze` and
 `imageRef={"sandboxHtml":"index.html","viewport":"desktop"}` (or `mobile`)
 using the actual path. Deliver a checked standalone preview directly with
-`sandbox_html_response_tool(file_path=...)`. Only the briefing renderer
-may stage and deliver the daily edition.
+`sandbox_html_response_tool(file_path=...)`. If validation fails and
+`attempts_remaining` is positive, fix the reported problems in the workspace,
+verify the changed file and resubmit. Stop at zero and report the gap.
+Only the briefing renderer may stage and deliver the daily edition.
 
 For adapter changes see [API contract](references/api-contract.md).
 Test isolation, collection and publication before an authorized rollout.

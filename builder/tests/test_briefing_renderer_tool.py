@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from nat_helpers.agent_loop_guard import agent_run_scope
+from nat_helpers.agent_loop_guard import MAX_HTML_ATTEMPTS, agent_run_scope
 from nat_helpers.briefing_renderer import (
     BriefingRendererConfig,
     BriefingRendererInput,
@@ -285,7 +285,7 @@ def test_one_correction_then_success(tmp_path):
         with agent_run_scope() as run:
             render = runner(sandbox)
             first = json.loads(await render(BriefingRendererInput(edition=invalid)))
-            assert first["attempts_remaining"] == 3
+            assert first["attempts_remaining"] == MAX_HTML_ATTEMPTS - 1
             assert "description" in first["errors"][0]
             assert first["edition"] == invalid
             assert first["terminal"] is False
@@ -319,7 +319,7 @@ def test_unavailable_personal_sources_cannot_publish_leftover_rows(
             render = runner(Sandbox(tmp_path, python=sandbox_python))
             first = json.loads(await render(BriefingRendererInput(edition=value)))
             assert run.terminal_content is None
-            assert first["attempts_remaining"] == 3
+            assert first["attempts_remaining"] == MAX_HTML_ATTEMPTS - 1
             for field in ("agenda", "actions", "lookahead"):
                 path = f"edition.day_ahead.email_calendar.{field}"
                 assert any(path in message for message in first["errors"])
@@ -352,7 +352,7 @@ def test_repeated_lead_never_reaches_terminal_html(tmp_path, sandbox_python):
         with agent_run_scope() as run:
             render = runner(sandbox)
             first = json.loads(await render(BriefingRendererInput(edition=invalid)))
-            assert first["attempts_remaining"] == 3
+            assert first["attempts_remaining"] == MAX_HTML_ATTEMPTS - 1
             assert "duplicates edition.lead" in first["errors"][0]
             assert first["edition"] == invalid
             assert run.terminal_content is None
@@ -367,7 +367,7 @@ def test_repeated_lead_never_reaches_terminal_html(tmp_path, sandbox_python):
                 assert run.terminal_content.count(lead["headline"]) == 1
                 assert "A differently worded recap." not in run.terminal_content
             else:
-                assert second["attempts_remaining"] == 2
+                assert second["attempts_remaining"] == MAX_HTML_ATTEMPTS - 2
                 assert run.terminal_content is None
 
     asyncio.run(scenario(False))
@@ -383,16 +383,18 @@ def test_parallel_failures_preserve_edition_and_only_stop_further_rendering(tmp_
         with agent_run_scope() as run:
             render = runner(sandbox)
             results = await asyncio.gather(
-                *(render(BriefingRendererInput(edition=invalid)) for _ in range(5))
+                *(render(BriefingRendererInput(edition=invalid)) for _ in range(7))
             )
             results = [json.loads(result) for result in results]
-            assert run.attempts["briefing"] == 4
+            assert run.attempts["briefing"] == 6
             assert run.terminal_reason is None
             assert run.terminal_content is None
             assert all(not result["passed"] for result in results)
             assert all(not result["terminal"] for result in results)
             assert all(result["edition"] == invalid for result in results)
             assert [result["attempts_remaining"] for result in results] == [
+                5,
+                4,
                 3,
                 2,
                 1,
@@ -464,7 +466,7 @@ def test_missing_resources_preserve_research_and_next_run_has_fresh_budget(tmp_p
                 assert not result["passed"]
                 assert result["terminal"] is False
                 assert result["edition"] == edition()
-                assert result["attempts_remaining"] == 3
+                assert result["attempts_remaining"] == MAX_HTML_ATTEMPTS - 1
                 assert run.attempts["briefing"] == 1
                 assert run.terminal_content is None
                 assert run.terminal_reason is None
@@ -491,7 +493,7 @@ def test_unexpected_transport_errors_preserve_edition_and_bound_recovery(monkeyp
     async def scenario():
         with agent_run_scope() as run:
             render = runner(unavailable)
-            for _ in range(4):
+            for _ in range(MAX_HTML_ATTEMPTS):
                 result = json.loads(
                     await render(BriefingRendererInput(edition=edition()))
                 )
@@ -499,8 +501,8 @@ def test_unexpected_transport_errors_preserve_edition_and_bound_recovery(monkeyp
                 assert result["terminal"] is False
                 assert result["edition"] == edition()
                 assert run.terminal_content is None
-            assert run.attempts["briefing"] == 4
-            assert calls == ["sandbox", "local"] * 4
+            assert run.attempts["briefing"] == MAX_HTML_ATTEMPTS
+            assert calls == ["sandbox", "local"] * MAX_HTML_ATTEMPTS
 
     asyncio.run(scenario())
 
@@ -632,7 +634,7 @@ def test_large_error_report_retains_count_and_truncation_without_recovery_failur
             assert result["errors_truncated"] is True
             assert result["error_count"] == 3001
             assert len(result["errors"]) == 100
-            assert result["attempts_remaining"] == 3
+            assert result["attempts_remaining"] == MAX_HTML_ATTEMPTS - 1
             assert run.terminal_content is None
 
     asyncio.run(scenario())

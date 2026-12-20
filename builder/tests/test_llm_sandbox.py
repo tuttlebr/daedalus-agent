@@ -1299,3 +1299,56 @@ def test_html_delivery_only_finishes_with_the_exact_complete_workspace_page(
         payload = FakeAsyncClient.calls[-1][2]["json"]
         assert payload["workspaceId"] == mod._workspace_id_from_scope(scope)
         assert payload["argv"] == ["true"] and payload["collect"] == ["index.html"]
+
+
+@pytest.mark.parametrize("correct_last_draft", [False, True])
+def test_html_preview_repairs_through_sixth_check(monkeypatch, correct_last_draft):
+    import llm_sandbox.llm_sandbox_function as mod
+    from nat_helpers.agent_loop_guard import agent_run_scope
+
+    builder = MagicMock()
+    builder.get_function_config.return_value = sandbox_config()
+    page = b"<html><p>Corrected</p></html>"
+    checks = []
+
+    async def collect(_sandbox, path):
+        checks.append(path)
+        content = page if correct_last_draft and len(checks) == 6 else b"bad draft"
+        return path, {
+            "exitCode": 0,
+            "timedOut": False,
+            "truncated": False,
+            "files": [
+                {
+                    "path": path,
+                    "truncated": False,
+                    "size": len(content),
+                    "contentBase64": base64.b64encode(content).decode(),
+                }
+            ],
+        }
+
+    monkeypatch.setattr(mod, "_html_workspace_request", collect)
+
+    async def invoke():
+        config = mod.SandboxHtmlResponseConfig()
+        async with aclosing(mod.sandbox_html_response(config, builder)) as generator:
+            tool = await generator.__anext__()
+            with agent_run_scope() as state:
+                for remaining in range(5, -1, -1):
+                    reply = await tool.ainvoke({"file_path": "index.html"})
+                    if correct_last_draft and not remaining:
+                        assert (
+                            state.terminal_content == f"```html\n{page.decode()}\n```"
+                        )
+                    else:
+                        assert reply.startswith("Error:")
+                        assert f"attempts_remaining={remaining}" in reply
+                        assert state.terminal_content is None
+                await tool.ainvoke({"file_path": "extra.html"})
+                assert checks == ["index.html"] * 6
+            with agent_run_scope():
+                reply = await tool.ainvoke({"file_path": "new.html"})
+                assert "attempts_remaining=5" in reply
+
+    run(invoke())

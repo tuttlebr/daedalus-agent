@@ -17,6 +17,9 @@ from typing import Any
 
 from nat_helpers.approval_context import approval_marker_scope
 
+# Each HTML delivery tool counts its own initial draft and up to five repairs.
+MAX_HTML_ATTEMPTS = 6
+
 
 def _text(value: Any) -> str:
     if isinstance(value, str):

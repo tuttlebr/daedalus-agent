@@ -201,15 +201,18 @@ impl Requirement {
     }
 }
 
+pub const BRIEFING_RENDERER: &str = "briefing_renderer_tool";
+pub const SANDBOX_HTML: &str = "sandbox_html_response_tool";
+const HTML_ARGUMENT_ATTEMPTS: usize = 6;
+
 #[derive(Default)]
 pub struct Recovery {
-    pending: HashSet<String>,
+    rejections: HashMap<String, usize>,
     disabled: HashSet<String>,
 }
 
 impl Recovery {
-    /// Each tool gets one correction. Repeated invalid tools are disabled for
-    /// this run without terminating independent work. Valid siblings can run.
+    /// Disabled tools stay unavailable for this run. Valid siblings can run.
     pub fn allows(&self, name: &str) -> bool {
         !self.disabled.contains(name)
     }
@@ -220,7 +223,24 @@ impl Recovery {
         self.disabled.insert(name.to_owned());
     }
 
-    /// Unrelated successful calls cannot hide a repeated invalid proposal.
+    /// Count unreadable arguments and schema failures together and return
+    /// the remaining proposals. Neither spends an HTML validation attempt.
+    pub fn reject(&mut self, name: &str) -> usize {
+        let limit = match name {
+            BRIEFING_RENDERER | SANDBOX_HTML => HTML_ARGUMENT_ATTEMPTS,
+            _ => 2,
+        };
+        let count = self.rejections.entry(name.to_owned()).or_default();
+        *count += 1;
+        let remaining = limit.saturating_sub(*count);
+        if remaining == 0 {
+            self.disable(name);
+        }
+        remaining
+    }
+
+    /// Charge each tool once per batch. HTML rejections are bounded across
+    /// the whole run, even when interleaved with drafts that reach validation.
     pub fn exhausted(&mut self, calls: &[ToolCall], problems: &[String]) -> bool {
         let invalid: HashSet<_> = calls
             .iter()
@@ -229,16 +249,17 @@ impl Recovery {
             .map(|(call, _)| call.function.name.to_string())
             .collect();
         for (call, problem) in calls.iter().zip(problems) {
-            if problem.is_empty() && !invalid.contains(call.function.name.as_str()) {
-                self.pending.remove(call.function.name.as_str());
+            let name = call.function.name.as_str();
+            if problem.is_empty()
+                && !invalid.contains(name)
+                && !matches!(name, BRIEFING_RENDERER | SANDBOX_HTML)
+            {
+                self.rejections.remove(name);
             }
         }
         let mut exhausted = false;
         for name in invalid {
-            if !self.pending.insert(name.clone()) {
-                self.disabled.insert(name);
-                exhausted = true;
-            }
+            exhausted |= self.reject(&name) == 0;
         }
         exhausted
     }
@@ -322,7 +343,7 @@ impl Catalog {
             return false;
         };
         let args = &call.function.arguments;
-        if name != "briefing_renderer_tool"
+        if name != BRIEFING_RENDERER
             || config["_type"] != "briefing_renderer"
             || schema["additionalProperties"] != false
             || schema["properties"]
@@ -822,6 +843,25 @@ mod tests {
         // Disabled tools stay disabled even if a later proposal is valid.
         assert!(!recovery.exhausted(&[clock()], &[String::new()]));
         assert!(!recovery.allows("clock"));
+    }
+
+    #[test]
+    fn html_argument_rejections_are_bounded_per_tool_across_batches() {
+        let mut recovery = Recovery::default();
+        let bad = || "Invalid argument".to_string();
+        for name in [BRIEFING_RENDERER, SANDBOX_HTML] {
+            let draft = || call("draft", name, json!({}));
+            for _ in 1..6 {
+                assert!(!recovery.exhausted(&[draft(), draft()], &[bad(), bad()]));
+                assert!(!recovery.exhausted(&[draft()], &[String::new()]));
+                assert!(recovery.allows(name));
+            }
+            assert_eq!(recovery.reject(name), 0);
+            assert!(!recovery.allows(name));
+        }
+        assert!(recovery.allows("llm_sandbox_tool"));
+        assert_eq!(recovery.reject("llm_sandbox_tool"), 1);
+        assert_eq!(recovery.reject("llm_sandbox_tool"), 0);
     }
 
     #[test]

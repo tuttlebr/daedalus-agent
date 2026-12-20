@@ -240,9 +240,15 @@ pub fn error_kind(error: &ProviderError) -> &'static str {
 
 // Keep private argument fragments out of both the error and its telemetry.
 const MALFORMED_TOOL_ARGUMENTS: &str = "Malformed function call arguments in terminal response";
+const MALFORMED_HTML_PREVIEW: &str = "Malformed standalone HTML preview arguments";
 
 pub fn malformed_tool_arguments(error: &ProviderError) -> bool {
     matches!(error, ProviderError::Response(message) if message == MALFORMED_TOOL_ARGUMENTS)
+        || malformed_html_preview(error)
+}
+
+pub fn malformed_html_preview(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::Response(message) if message == MALFORMED_HTML_PREVIEW)
 }
 
 fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'static str> {
@@ -256,7 +262,7 @@ fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'stat
     {
         return Err("Invalid completed function call");
     }
-    if calls.any(|item| {
+    if calls.clone().any(|item| {
         item["arguments"]
             .as_str()
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
@@ -268,10 +274,16 @@ fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'stat
             || (event["type"] == "response.incomplete"
                 && response["status"] == "incomplete"
                 && response["incomplete_details"]["reason"] == "max_output_tokens");
-        let reason = if repairable {
-            MALFORMED_TOOL_ARGUMENTS
-        } else {
+        let reason = if !repairable {
             "Invalid completed function call"
+        } else if calls
+            .next()
+            .is_some_and(|call| call["name"] == crate::tool_contracts::SANDBOX_HTML)
+            && calls.next().is_none()
+        {
+            MALFORMED_HTML_PREVIEW
+        } else {
+            MALFORMED_TOOL_ARGUMENTS
         };
         return Err(reason);
     }
@@ -723,6 +735,32 @@ mod tests {
             assert!(!retryable(&ProviderError::from_provider_body(
                 body.to_string()
             )));
+        }
+    }
+
+    #[test]
+    fn malformed_preview_recovery_is_limited_to_one_unfiltered_preview_call() {
+        let preview = json!({"type":"function_call", "call_id":"p1",
+            "name":"sandbox_html_response_tool","arguments":"{"});
+        let sibling = json!({"type":"function_call","call_id":"s1",
+            "name":"llm_sandbox_tool","arguments":"{}"});
+        for (items, filtered, expected) in [
+            (json!([preview]), false, true),
+            (json!([preview]), true, false),
+            (json!([sibling, preview]), false, false),
+            (json!([preview, sibling]), false, false),
+        ] {
+            let status = if filtered { "incomplete" } else { "completed" };
+            let reason = validate_function_calls(
+                &json!({"type":format!("response.{status}")}),
+                &json!({"status":status,"output":items,
+                    "incomplete_details":{"reason":"content_filter"}}),
+            )
+            .unwrap_err();
+            assert_eq!(
+                malformed_html_preview(&ProviderError::Response(reason.into())),
+                expected
+            );
         }
     }
 

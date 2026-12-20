@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use crate::control::{RunHandle, Steering};
 use crate::events::{Events, ResponseText};
 use crate::logging::{Phase, label};
+use crate::tool_contracts::{BRIEFING_RENDERER, SANDBOX_HTML};
 
 #[derive(Deserialize, Serialize)]
 pub struct ModelConfig {
@@ -79,12 +80,10 @@ fn synthesis_timeout() -> f64 {
     75.0
 }
 
-const BRIEFING_RENDERER: &str = "briefing_renderer_tool";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BriefingRecovery {
     None,
-    RetryRenderer,
+    RetryRenderer(usize),
     CorrectRenderer,
     SourcedText,
     TimedOut,
@@ -568,6 +567,7 @@ impl Agent {
         let mut progress_draft: Option<String> = None;
         let mut response_text = ResponseText::default();
         let mut briefing_recovery = BriefingRecovery::None;
+        let mut preview_guidance = None;
         let mut briefing_fallback_started = false;
         // Model transport retries refund their iteration. After the first
         // invalid charter report, only its bounded repair window remains.
@@ -637,12 +637,13 @@ impl Agent {
                 resume_text = false;
                 retrying_decode = false;
                 progress_draft = None;
+                preview_guidance = None;
             }
             iterations += 1;
             let briefing_text_fallback = briefing_recovery.text_only();
             let retry_renderer = matches!(
                 briefing_recovery,
-                BriefingRecovery::RetryRenderer | BriefingRecovery::CorrectRenderer
+                BriefingRecovery::RetryRenderer(_) | BriefingRecovery::CorrectRenderer
             );
             // Schema rejections have their own correction limit. Once a draft
             // runs, the renderer owns its remaining attempts across turns.
@@ -716,6 +717,10 @@ impl Agent {
                 crate::autonomy_output::SummaryRepair::advertise(tool);
             }
             let mut guidance = Vec::new();
+            let preview_note: Option<String> = preview_guidance.take();
+            if let Some(note) = preview_note.as_deref() {
+                guidance.push(note);
+            }
             if let Some(note) = budget_hint.as_deref() {
                 guidance.push(note);
             }
@@ -743,6 +748,7 @@ impl Agent {
                     "The previous model response could not be decoded. None of its proposed tool calls ran. Reissue a complete response with valid tool arguments using the completed results already in the conversation; do not repeat completed tool actions.",
                 );
             }
+            let renderer_note;
             if briefing_recovery == BriefingRecovery::RoundsExhausted {
                 guidance.push(
                     "Briefing research has ended. Give a concise plain-text briefing using only completed reads. Include source links and identify gaps. Do not write HTML, call tools, or restart research.",
@@ -753,10 +759,11 @@ impl Agent {
                 guidance.push(
                     "State that the HTML edition could not be validated. Give a concise plain-text briefing from the completed evidence. Cover each development once, include source links and identify material gaps. Do not write HTML, call tools, or restart research.",
                 );
-            } else if briefing_recovery == BriefingRecovery::RetryRenderer {
-                guidance.push(
-                    "The last response had unreadable tool arguments. None of its calls ran. Use the collected evidence to submit one complete edition object with a fresh call ID. Set edition.format to the schema's exact value and use only the listed fields. Cover each development once and keep its source link.",
+            } else if let BriefingRecovery::RetryRenderer(remaining) = briefing_recovery {
+                renderer_note = format!(
+                    "The last response had unreadable tool arguments. None of its calls ran. Argument attempts left: {remaining}. Use the collected evidence and any validation feedback to submit one compact, complete edition object with a fresh call ID. Set edition.format to the schema's exact value and use only the listed fields. Cover each development once and keep its source link."
                 );
+                guidance.push(&renderer_note);
             } else if final_synthesis && !retry_renderer {
                 guidance.push(
                     "Finish using the evidence already collected. Render the briefing or return the sourced findings and any explicit gaps.",
@@ -1082,18 +1089,20 @@ impl Agent {
                 {
                     // No call from the rejected batch was admitted. Keep the
                     // last successful receipts and never replay its arguments.
-                    if !retry_renderer
-                        && iterations < prepared.max_iterations
+                    let remaining = validation_recovery.reject(BRIEFING_RENDERER);
+                    if round_available
+                        && remaining > 0
                         && prepared
                             .final_tools
                             .iter()
                             .any(|name| name == BRIEFING_RENDERER)
                         && tools.iter().any(|tool| tool.name == BRIEFING_RENDERER)
                     {
-                        briefing_recovery = BriefingRecovery::RetryRenderer;
+                        briefing_recovery = BriefingRecovery::RetryRenderer(remaining);
                         tracing::warn!(
                             event = "briefing_renderer_retry",
                             model_call,
+                            remaining,
                             reason = "malformed_tool_arguments"
                         );
                     } else {
@@ -1104,6 +1113,25 @@ impl Agent {
                             reason = "malformed_tool_arguments"
                         );
                     }
+                    continue;
+                }
+                Err(Some(error))
+                    if interactive_auto
+                        && round_available
+                        && (partial.is_empty() || withhold_text)
+                        && crate::provider::malformed_html_preview(&error)
+                        && tools.iter().any(|tool| tool.name == SANDBOX_HTML) =>
+                {
+                    // Only the preview call was proposed. Never replay a
+                    // workspace write or a publication to repair its arguments.
+                    let remaining = validation_recovery.reject(SANDBOX_HTML);
+                    preview_guidance = Some(if remaining == 0 {
+                        "The HTML preview arguments remained unreadable. Preview delivery is disabled. Report the gap without claiming delivery.".into()
+                    } else {
+                        format!(
+                            "The HTML preview call had unreadable arguments and did not run. Argument attempts left: {remaining}. Submit the checked workspace path as file_path with a fresh call ID. Do not repeat completed actions."
+                        )
+                    });
                     continue;
                 }
                 Err(error)
@@ -1625,10 +1653,7 @@ impl Agent {
                     .filter(|(_, problem)| !problem.is_empty())
                     .all(|(call, _)| call.function.name.as_str() == BRIEFING_RENDERER);
                 let guidance = if retry_renderer {
-                    if briefing_recovery == BriefingRecovery::RetryRenderer
-                        && round_available
-                        && !recovery_exhausted
-                    {
+                    if round_available && !recovery_exhausted {
                         briefing_recovery = BriefingRecovery::CorrectRenderer;
                         tracing::info!(
                             event = "briefing_renderer_retry",
@@ -1678,6 +1703,23 @@ impl Agent {
                         valid.push(call);
                         continue;
                     }
+                    let name = call.function.name.as_str();
+                    let guidance = if round_available
+                        && validation_recovery.allows(name)
+                        && tools.iter().any(|tool| tool.name == name)
+                    {
+                        match name {
+                            SANDBOX_HTML => {
+                                "Preview delivery did not run. Correct file_path to the checked workspace HTML file and resubmit with a fresh call ID. Do not repeat completed actions."
+                            }
+                            BRIEFING_RENDERER if !prepared.daily_summary => {
+                                "The renderer did not run. Correct the reported edition fields and resubmit with a fresh call ID."
+                            }
+                            _ => guidance,
+                        }
+                    } else {
+                        guidance
+                    };
                     history.push(Message::tool_result(
                         call.id,
                         call.function.name,
@@ -2939,6 +2981,10 @@ mod tests {
 
     async fn catalogue() -> Json<Value> {
         Json(json!({
+            "sandbox_html_response_tool":[{"name":"sandbox_html_response_tool",
+                "description":"Deliver a standalone page.",
+                "parameters":{"type":"object","required":["file_path"],"additionalProperties":false,
+                    "properties":{"file_path":{"type":"string"}}}}],
             "briefing_renderer_tool":[{"name":"briefing_renderer_tool",
                 "description":"Render the briefing edition.",
                 "parameters":{"type":"object","required":["edition"],"additionalProperties":false,
@@ -4325,42 +4371,54 @@ mod tests {
             "lookup_tool":{"_type":"webscrape"}, "briefing_renderer_tool":{"_type":"briefing_renderer"}});
         let workflow = json!({"tools":["clock","lookup_tool", BRIEFING_RENDERER],
             "daily_summary_final_tools":[BRIEFING_RENDERER]});
-        for repair in [
-            completed(vec![call("bad_again", BRIEFING_RENDERER, "{")]),
-            completed(vec![call(
-                "off_menu",
-                "lookup_tool",
-                r#"{"query":"repeat"}"#,
-            )]),
-        ] {
+        for malformed in [true, false] {
+            let mut scripts = vec![
+                completed(vec![call("evidence", "clock", "{}")]),
+                completed(vec![
+                    call("unexecuted", "lookup_tool", r#"{"query":"never run"}"#),
+                    call(
+                        "broken",
+                        BRIEFING_RENDERER,
+                        r#"{"edition":"PRIVATE_FRAGMENT"#,
+                    ),
+                ]),
+            ];
+            if malformed {
+                for id in 2..=6 {
+                    scripts.push(completed(vec![call(
+                        &format!("bad{id}"),
+                        BRIEFING_RENDERER,
+                        "{",
+                    )]));
+                }
+            } else {
+                scripts.push(completed(vec![call(
+                    "off_menu",
+                    "lookup_tool",
+                    r#"{"query":"repeat"}"#,
+                )]));
+            }
+            scripts.push(completed(vec![text(
+                "Sourced briefing from the completed evidence.",
+            )]));
+            let expected = scripts.len();
             let outcome = run(
                 functions.clone(),
                 workflow.clone(),
                 "Prepare my daily briefing",
-                vec![
-                    completed(vec![call("evidence", "clock", "{}")]),
-                    completed(vec![
-                        call("unexecuted", "lookup_tool", r#"{"query":"never run"}"#),
-                        call(
-                            "broken",
-                            BRIEFING_RENDERER,
-                            r#"{"edition":"PRIVATE_FRAGMENT"#,
-                        ),
-                    ]),
-                    repair,
-                    completed(vec![text("Sourced briefing from the completed evidence.")]),
-                ],
+                scripts,
             )
             .await;
             outcome.result.unwrap();
-            assert_eq!(outcome.requests.len(), 4);
-            assert_eq!(tool_names(&outcome.requests[2]), vec![BRIEFING_RENDERER]);
-            assert_eq!(outcome.requests[3]["tool_choice"], "none");
-            assert!(
-                outcome.requests[3]["tools"]
-                    .as_array()
-                    .is_none_or(Vec::is_empty)
-            );
+            assert_eq!(outcome.requests.len(), expected);
+            for retry in &outcome.requests[2..expected - 1] {
+                assert_eq!(tool_names(retry), vec![BRIEFING_RENDERER]);
+                assert_eq!(retry["tool_choice"]["name"], BRIEFING_RENDERER);
+                assert_eq!(retry["parallel_tool_calls"], false);
+            }
+            let fallback = outcome.requests.last().unwrap();
+            assert_eq!(fallback["tool_choice"], "none");
+            assert!(fallback["tools"].as_array().is_none_or(Vec::is_empty));
             assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
             assert!(outcome.tool_calls.is_empty());
             assert!(outcome.stream.contains("Sourced briefing"));
@@ -4472,7 +4530,13 @@ mod tests {
             ];
             let can_correct = max_iterations > 3;
             if can_correct {
-                scripts.push(completed(vec![call("again", BRIEFING_RENDERER, "{}")]));
+                for id in 3..=6 {
+                    scripts.push(completed(vec![call(
+                        &format!("bad{id}"),
+                        BRIEFING_RENDERER,
+                        "{}",
+                    )]));
+                }
             }
             scripts.push(completed(vec![text("Sourced briefing.")]));
             let expected_requests = scripts.len();
@@ -4507,11 +4571,49 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn standalone_html_can_correct_malformed_and_invalid_arguments_without_repeating_reads() {
+        let preview = "sandbox_html_response_tool";
+        let mut scripts = vec![completed(vec![call("evidence", "clock", "{}")])];
+        for (i, arguments) in ["{", "{", "{}", "{}", "{}"].iter().enumerate() {
+            scripts.push(completed(vec![call(
+                &format!("bad{i}"),
+                preview,
+                arguments,
+            )]));
+        }
+        scripts.push(completed(vec![call(
+            "fixed",
+            preview,
+            r#"{"file_path":"index.html"}"#,
+        )]));
+        scripts.push(completed(vec![text("Page received.")]));
+        let outcome = run(
+            json!({"clock":{"_type":"current_datetime"},
+                "sandbox_html_response_tool":{"_type":"sandbox_html_response"}}),
+            json!({"tools":["clock",preview]}),
+            "Show the staged HTML page",
+            scripts,
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 8);
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(
+            outcome.tool_calls[0]["arguments"]["file_path"],
+            "index.html"
+        );
+        for request in &outcome.requests[2..7] {
+            assert!(tool_names(request).contains(&preview));
+        }
+    }
+
     #[test]
     fn only_renderer_validation_errors_report_a_correction_budget() {
         let feedback = json!({"passed":false, "terminal":false,
             "attempts_remaining":1, "failure_type":"validation"});
-        for remaining in 0..=3 {
+        for remaining in 0..=5 {
             let mut actionable = feedback.clone();
             actionable["attempts_remaining"] = json!(remaining);
             assert_eq!(
@@ -4678,24 +4780,24 @@ mod tests {
 
     #[tokio::test]
     async fn briefing_fallback_uses_the_configured_synthesis_deadline() {
+        let mut scripts: Vec<_> = (1..=6)
+            .map(|id| completed(vec![call(&format!("bad{id}"), BRIEFING_RENDERER, "{}")]))
+            .collect();
+        // The text-only synthesis attempt never answers.
+        scripts.push(None);
         let started = Instant::now();
         let outcome = run(
             json!({"briefing_renderer_tool":{"_type":"briefing_renderer"}}),
             json!({"tools":["briefing_renderer_tool"],
                 "daily_summary_synthesis_retry_timeout_seconds":1}),
             "Prepare my daily briefing",
-            vec![
-                completed(vec![call("first", "briefing_renderer_tool", "{}")]),
-                completed(vec![call("second", "briefing_renderer_tool", "{}")]),
-                // The text-only synthesis attempt never answers.
-                None,
-            ],
+            scripts,
         )
         .await;
         let error = outcome.result.unwrap_err();
         assert_eq!(error.root_cause().to_string(), "Model request timed out");
-        assert_eq!(outcome.requests.len(), 3);
-        assert_eq!(outcome.requests[2]["tool_choice"], "none");
+        assert_eq!(outcome.requests.len(), 7);
+        assert_eq!(outcome.requests[6]["tool_choice"], "none");
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "fallback ignored its configured deadline: {:?}",

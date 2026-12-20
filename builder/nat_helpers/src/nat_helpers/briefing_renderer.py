@@ -18,13 +18,12 @@ from daedalus_runtime.tools import (
     ToolRegistry,
     register_tool,
 )
-from nat_helpers.agent_loop_guard import current_agent_run
+from nat_helpers.agent_loop_guard import MAX_HTML_ATTEMPTS, current_agent_run
 from nat_helpers.briefing_images import embed_article_photos
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model
 
 logger = logging.getLogger(__name__)
 
-_MAX_RENDER_ATTEMPTS = 4
 _RESOURCES = {
     "edition-policy.json": "references/edition-policy.json",
     "edition-schema.json": "references/edition-schema.json",
@@ -49,7 +48,7 @@ class BriefingRendererConfig(ToolConfig, name="briefing_renderer"):
         "without AI image analysis. A validated edition is delivered directly. "
         "On validation failure, use the returned edition and field errors to correct "
         "the draft while attempts_remaining is positive. Otherwise give sourced text. "
-        f"At most {_MAX_RENDER_ATTEMPTS} renders per request."
+        f"At most {MAX_HTML_ATTEMPTS} renders per request."
     )
 
 
@@ -256,7 +255,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
             }
 
             def fail(errors, failure_type="validation", *, validation_report=None):
-                remaining = max(0, _MAX_RENDER_ATTEMPTS - run.attempts["briefing"])
+                remaining = max(0, MAX_HTML_ATTEMPTS - run.attempts["briefing"])
                 metadata["failure_type"] = failure_type
                 if failure_type != "attempt_limit":
                     run.briefing_execution = dict(metadata)
@@ -316,7 +315,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                     "input",
                 )
             retained_edition = input_data.edition
-            if run.attempts["briefing"] >= _MAX_RENDER_ATTEMPTS:
+            if run.attempts["briefing"] >= MAX_HTML_ATTEMPTS:
                 return fail(
                     ["Briefing rendering attempt limit reached."], "attempt_limit"
                 )

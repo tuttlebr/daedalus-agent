@@ -66,7 +66,9 @@ For daily summaries, `daily_summary_final_tools` keeps the renderer available
 after research. `builder/runtime/src/agent.rs` controls recovery after unreadable
 arguments. Check the next tool menu as well as the error message. The
 `RENDERER_WIRE_CASES` in `builder/runtime_http_check.py` exercise a fresh
-edition, a schema correction and successive renderer corrections. Check
+edition, repeated unreadable replies, schema errors and successive renderer
+corrections. `RENDERER_AFTER_VALIDATION` checks that two unreadable replies
+after a rejected draft preserve its feedback. Check
 the remaining attempts in the receipts, delivery on the last attempt and
 text fallback after exhaustion. Verify that a forced repair names only the
 renderer and disables parallel calls. Keep parallel research as a control.
@@ -182,6 +184,11 @@ Reopen the dialog after switching origins and check that the old fields,
 key and consent cannot carry over.
 
 For a staged site, `visual_media_tool` resolves the `sandboxHtml` path in an `imageRef` against the current conversation and sends the WebKit screenshot to its comprehension model. The `sandbox_tool` setting selects the execution service. For a requested standalone page, `sandbox_html_response_tool` reads the final file from that conversation and sends it directly to the chat preview. Use the [HTML review example](../../../../builder/visual_media/README.md#review-a-sandbox-site) to exercise the full path.
+
+Test rejected preview arguments separately from file checks. The Rust loop
+counts unreadable proposals and schema rejections together. The Python
+adapter counts checked files. Use `builder/tests/test_llm_sandbox.py` to
+verify the final allowed correction, exhaustion and a fresh request.
 
 Autonomous completion also has a runtime-owned tool: the worker sends the schema
 from `builder/autonomous_agent/src/autonomous_agent/prompt.py` as
