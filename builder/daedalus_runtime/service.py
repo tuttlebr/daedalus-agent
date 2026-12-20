@@ -378,9 +378,11 @@ class ToolService:
                 result.update(
                     content=run.artifacts.terminal_content,
                     terminal=True,
-                    terminal_reason="validated_artifact",
+                    terminal_reason=run.artifacts.terminal_reason
+                    or "validated_artifact",
                 )
                 run.artifacts.terminal_content = None
+                run.artifacts.terminal_reason = None
             if not explicit and not result.get("terminal"):
                 optimized = await optimize_tool_content(
                     result["content"],
@@ -505,6 +507,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
     ):
         request.app.state.oauth.callback(state, code, error)
         return {"status": "authorization_received"}
+
+    @app.post("/v1/browser/review")
+    async def website_review(request: Request):
+        from llm_sandbox.browser import browser_review
+
+        try:
+            if len(await request.body()) > 1024:
+                raise ValueError
+            result = await browser_review(
+                request.app.state.tools.registry, await request.json()
+            )
+            return JSONResponse(
+                result,
+                status_code=422 if "reason" in result else 200,
+                headers={"Cache-Control": "no-store"},
+            )
+        except (KeyError, ValueError, TypeError, httpx.HTTPError):
+            raise HTTPException(422, "Website action unavailable.") from None
 
     @app.post("/v1/browser/sign-in")
     async def website_sign_in(request: Request):

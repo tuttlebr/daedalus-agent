@@ -154,6 +154,23 @@ inside a visible iframe. A link that would open another tab can supply
 `navigateUrl` for an explicit `navigate` in the current tab. Check that the
 model can distinguish a pending search from a confirmed empty result.
 
+Test `options`, `select`, `check` and `read` against a dynamic form. Count
+requests from a POST search and an explicitly authorized submission. For
+`submit`, trace `frontend/components/chat/WebsiteActionReview.tsx` through
+`frontend/pages/api/chat/website-review.ts` to `/v1/browser/review`. The
+model can request a review. Only the owner can retrieve it or decide.
+Verify a single click, a separate read of the website response and a
+cancellation with no click. Include a stale form and a lost response.
+Keep owner decisions out of the tool schema and the review ID out of chat.
+
+Check the transition from a text fetch to Firefox on a temporary
+verification page. The agent can use another source. For a site that
+needs the user, trace `handoff` to `frontend/components/chat/WebsiteCheck.tsx`
+and its private view. Test a check that clears before handoff, an expired
+tab and a return to the agent without resubmitting the form. Verify a
+click-only return with a result held only in the document and a clean
+return after private typing, including after reconnect.
+
 For website sign-in, follow `frontend/components/chat/WebsiteSignIn.tsx` and
 `frontend/pages/api/chat/website-sign-in.ts` to `/v1/browser/sign-in` in
 `builder/daedalus_runtime/service.py`. Only the interactive UI can send the

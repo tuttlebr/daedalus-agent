@@ -51,6 +51,7 @@ function lastPrompt(body) {
 // Every chat request the frontend worker sent, for compatibility API tests
 // that must prove what reached (or never reached) the backend.
 const chatRequests = [];
+const websiteReviews = new Map();
 
 function recordChatRequest(req, body, res) {
   const entry = {
@@ -99,6 +100,34 @@ async function streamChat(req, res) {
     connection: 'keep-alive',
   });
   res.flushHeaders();
+
+  if (prompt.includes('E2E_WEBSITE_CHECK')) {
+    res.write(
+      `intermediate_data: ${JSON.stringify({
+        name: 'Function Complete: browser_tool',
+        id: 'verification-tab',
+        parent_id: 'root',
+        payload: JSON.stringify({
+          url: 'https://example.org/',
+          websiteCheck: 'human',
+        }),
+      })}\n\n`,
+    );
+    sendToken(res, 'The website needs you to complete a check.');
+    return res.end('data: [DONE]\n\n');
+  }
+
+  if (prompt.includes('E2E_WEBSITE_REVIEW')) {
+    websiteReviews.set(req.headers['x-conversation-id'], 'a'.repeat(32));
+    sendToken(res, 'Review the website action in Chat. ');
+    sendToken(res, 'The final click is waiting for your approval.');
+    return res.end('data: [DONE]\n\n');
+  }
+
+  if (prompt.startsWith('I approved one website click.')) {
+    sendToken(res, 'Request received. Pending email confirmation.');
+    return res.end('data: [DONE]\n\n');
+  }
 
   if (prompt.includes('E2E_COMPAT_ANSWER')) {
     // The final answer, the backend's run usage, then its terminal event.
@@ -323,6 +352,34 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/health') {
     return json(res, 200, { status: 'ok' });
+  }
+
+  if (url.pathname === '/v1/browser/sign-in' && req.method === 'POST') {
+    if (!hasTrustedContext(req, res)) return;
+    const body = await readJson(req);
+    if (body.operation !== 'preparePrivateSignIn') return json(res, 400, {});
+    return json(res, 422, { reason: 'no-tab' });
+  }
+
+  if (url.pathname === '/v1/browser/review' && req.method === 'POST') {
+    if (!hasTrustedContext(req, res)) return;
+    const chat = req.headers['x-conversation-id'];
+    const reviewId = websiteReviews.get(chat);
+    if (!chat || !reviewId) return json(res, 422, { reason: 'no-review' });
+    const body = await readJson(req);
+    if (body.operation === 'reviewAction')
+      return json(res, 200, {
+        reviewId,
+        site: 'https://forms.example.org',
+        origin: 'https://forms.example.org',
+        destination: 'https://forms.example.org',
+        label: 'Send request',
+        fields: [{ label: 'Ticket', value: 'CASE-712' }],
+      });
+    if (body.reviewId !== reviewId || body.operation !== 'approveAction')
+      return json(res, 400, {});
+    websiteReviews.delete(chat);
+    return json(res, 200, { clicked: true });
   }
 
   // Test-only ledger on the loopback mock; the real backend has no such route.

@@ -43,6 +43,7 @@ interface Frame {
   field?: 'password' | 'code' | 'username' | 'text';
   token: string;
   skipped?: boolean;
+  canSharePage?: boolean;
   passwords?: MaskedBox[];
   codes?: MaskedBox[];
   passwordFill?: 'matched' | 'cleared' | 'changed' | 'unknown';
@@ -154,13 +155,17 @@ export function PrivateBrowserView({
   conversationId,
   initialChallenge,
   notice,
+  websiteCheck = false,
   onClose,
+  onDiscard,
   onFinish,
 }: {
   conversationId: string;
   initialChallenge?: Challenge;
   notice?: string;
+  websiteCheck?: boolean;
   onClose: () => void;
+  onDiscard?: () => void;
   onFinish: () => void;
 }) {
   const [frame, setFrame] = useState<Frame>();
@@ -197,7 +202,7 @@ export function PrivateBrowserView({
         if (fresh.reason) {
           setError(
             fresh.reason === 'no-tab'
-              ? 'This tab has closed. Open Website sign-in again to start a new one.'
+              ? 'This tab has closed. Ask the agent to open the page again.'
               : 'Couldn’t reach the tab. Try reconnecting in a moment.',
           );
           return;
@@ -210,6 +215,12 @@ export function PrivateBrowserView({
         token: frame?.token ?? '',
         key: btoa(String.fromCharCode(...key)),
         ...command,
+        ...(websiteCheck && command.op === 'view'
+          ? { websiteCheck: true }
+          : {}),
+        ...(websiteCheck && frame?.canSharePage && command.op === 'finish'
+          ? { sharePage: true }
+          : {}),
       });
       if (!active.current) return;
       const result = await signInRequest(
@@ -221,7 +232,7 @@ export function PrivateBrowserView({
       if (command.op === 'finish' && result.submitted === true)
         return onFinish();
       if (command.op === 'discard' && result.discarded === true)
-        return onClose();
+        return (onDiscard ?? onClose)();
       const next = await readFrame(result.sealed, key);
       if (!active.current) return;
       if (command.op !== 'watch') {
@@ -493,10 +504,17 @@ export function PrivateBrowserView({
                   : 'Fill selected field'}
               </Button>
             </form>
-          ) : (
+          ) : !websiteCheck ? (
             <p>
               Click a field to type. Check the address before entering anything.
-              Return control when you see your account.
+              Return control when you’re done.
+            </p>
+          ) : null}
+          {websiteCheck && canFinish && (
+            <p>
+              {frame.canSharePage
+                ? 'Returning control shares this page with the agent. If you type, the agent will resume in a fresh tab instead.'
+                : 'The agent will resume on the site’s home page. Only the site’s cookies move to the new tab.'}
             </p>
           )}
           {!canFinish && (

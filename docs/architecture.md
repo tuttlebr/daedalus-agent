@@ -371,7 +371,9 @@ sends that value in `x-switchyard-previous-target` on later automatic calls.
 
 Switchyard's selected profile determines how to use that history. The blended
 profile evaluates each request, including tool continuations. It starts at
-local low effort and can raise effort to local high during recovery. The
+the local `low` target and can switch to the local `high` target during
+recovery. The switch changes the model from the Codex adapter to the base
+model. Both request high reasoning effort by default. The
 sandbox adapters report `Within time limit: True` or `Timed out: True`, since
 the stage router looks for timeout language in tool output. The briefing
 renderer requires an explicit timing result for every sandbox operation.
@@ -415,14 +417,52 @@ For public sites, [browser_tool](../builder/llm_sandbox/src/llm_sandbox/browser.
 sends signed actions to the separate browser worker. Configure its `base_url` for
 a custom release. The default uses the `sandbox-browser` service in `llm-sandbox`.
 Each chat has one tab. Use `navigate` with a URL, then use a control reference
-from the latest result for `click`, `type` or `download`. A coordinate click
-uses the 1280 by 800 viewport. `press` sends a key and `scroll` takes a signed
-vertical pixel delta. `observe` or a visual question sends the current screenshot
+from the latest result for `click`, `hover`, `type` or `download`. `back` follows
+tab history. A coordinate click uses the 1280 by 800 viewport. `press` sends a
+key and `scroll` takes a signed vertical pixel delta. `options` filters dropdown
+labels by a substring. `select` takes an exact label. `check` sets a checkbox
+or selects a radio button. `read` refreshes text and controls without a
+screenshot. `observe` or a visual question sends the current screenshot
 to the configured comprehension model. The main model receives observations,
 page text and control references. It can keep working from page text if
 screenshot analysis fails. The Agent stages requested downloads up to 4 MiB
 under a unique workspace path. Publication is a separate sandbox action.
 Use `close` to discard the tab, cookies and page state.
+
+Clicks and key presses can submit a form directly. The agent uses them
+for searches and actions the user authorized. It can also offer a review
+before the final click. For review, `submit` stages an HTTPS button or link. The tool
+ends the turn with a fixed message that makes **Review website action**
+visible in Chat. The message carries no authority. The
+[review dialog](../frontend/components/chat/WebsiteActionReview.tsx)
+requests the actual preview from the worker through
+[`/api/chat/website-review`](../frontend/pages/api/chat/website-review.ts)
+and `POST /v1/browser/review`. The same-origin route checks the signed-in
+user and conversation on every request. The preview and single-use decision
+ID stay outside the model conversation. Ordinary tool inputs and page
+observations can still include the user's data.
+
+The worker holds the control for two minutes and checks it again on approval.
+Chat requests a fresh read after the click. A receipt can still require a
+separate verification step. Cancelling closes the tab. Website scripts
+can read a field as soon as the agent fills it. Ask for permission to share
+private details before entering them.
+
+When a site displays a verification screen, Firefox gives the existing
+page time to finish. The worker flags a remaining check in `websiteCheck`
+and omits the screenshot. The agent can read the tab again, visit another
+source or request help with `handoff`. If the check clears before the
+handoff, the worker returns the page. Otherwise the tool ends the turn and
+Chat shows [Finish website check](../frontend/components/chat/WebsiteCheck.tsx)
+above the composer. Chat can also show the button from the latest browser
+result if the agent finished other work while a check remained.
+
+The owner can open the same HTTPS tab through the private view described
+below. For a click-only check, the owner can share the current page on
+return. The worker retires the previous controls and the agent reads the
+result without repeating any submission. Private typing, a change of
+site or a detected password or code field switches the return to a clean
+tab. Reconnecting keeps that restriction.
 
 [Website sign-in](../frontend/README.md#website-sign-in) runs separately from
 the chat queue. The [dialog](../frontend/components/chat/WebsiteSignIn.tsx)
@@ -459,7 +499,7 @@ single-use token from the previous image. A passive update uses a fresh
 token without extending the idle limit. Chat stops automatic updates on
 an editable field or after 30 seconds. Reconnecting replaces the key.
 Hiding the dialog leaves the tab private. Discard closes the tab. Returning
-control requires the original origin. The worker opens that site's home
+control requires the original origin. For sign-in the worker opens that site's home
 page with its cookies in a clean context, just as it does after a completed
 scripted login.
 

@@ -88,6 +88,39 @@ async def _plan_fn(config_overrides=None):
     raise AssertionError("plan_sources was not registered")
 
 
+def test_website_planner_distinguishes_interaction_from_reading():
+    async def _run():
+        plan = await _plan_fn()
+        for action, tool in [
+            ("Fill out the form", "browser_tool"),
+            ("Click the schedule button", "browser_tool"),
+            ("Summarize the text", "webscrape_tool"),
+            ("Get weather", "nws_weather_tool"),
+        ]:
+            result = json.loads(
+                await plan(research_question=action + " at https://example.org")
+            )
+            web = next(
+                item
+                for item in result["recommended_tool_sequence"]
+                if item["source_id"] == "known_url_scrape"
+            )
+            assert web["hints"] == [{"tool": tool}]
+        disabled = json.loads(
+            await plan(
+                research_question="Submit a form at https://example.org",
+                disabled_sources_json='["known_url_scrape"]',
+            )
+        )
+        assert "browser_tool" in disabled["blocked_tools"]
+        assert all(
+            "browser_tool" not in step["tools"]
+            for step in disabled["recommended_tool_sequence"]
+        )
+
+    run(_run())
+
+
 def test_plan_sources_prioritizes_current_source_families():
     async def _run():
         plan_sources = await _plan_fn()
@@ -324,6 +357,7 @@ def test_fetch_source_reports_a_raw_challenge_page(monkeypatch):
     result = _fetch(url, mod.SourceVerifierConfig(), client)
 
     assert result.status == "challenge_page"
+    assert "browser_tool" in result.error
 
 
 @pytest.mark.parametrize(

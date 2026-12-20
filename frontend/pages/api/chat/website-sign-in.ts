@@ -1,19 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
-import {
-  buildBackendBaseUrlForMode,
-  buildBackendUrlFromBase,
-} from '@/utils/app/backendApi';
 import { signInPage } from '@/utils/app/signInPage';
-import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 
-import { isValidConversationId } from '@/server/chat/conversationId';
-import { buildNatRequestHeaders } from '@/server/chat/natMessages';
-import { requireAuthenticatedUser } from '@/server/session/_utils';
-import {
-  ConversationWriteError,
-  readConversationForUser,
-} from '@/server/session/conversationStore';
+import { websiteOwner } from '@/server/chat/website';
 
 export const config = { api: { bodyParser: { sizeLimit: '1kb' } } };
 
@@ -30,17 +19,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
-  res.setHeader('Cache-Control', 'no-store');
-  const session = await requireAuthenticatedUser(req, res);
-  if (!session) return;
-  if (req.method !== 'POST') return res.status(405).end();
-  if (
-    req.headers['sec-fetch-site'] !== 'same-origin' ||
-    req.headers['content-type'] !== 'application/json'
-  )
-    return res.status(403).end();
-
-  const { conversationId, operation, ciphertext, url } = req.body ?? {};
+  const relay = await websiteOwner(req, res);
+  if (!relay) return;
+  const { operation, ciphertext, url } = req.body;
   const opening = operation === 'openPrivateSignIn';
   const prepare =
     opening ||
@@ -48,8 +29,6 @@ export default async function handler(
     operation === 'preparePrivateSignIn';
   const control = operation === 'privateSignIn';
   if (
-    !isValidConversationId(conversationId) ||
-    conversationId === 'autonomous-agent-thoughts' ||
     Object.keys(req.body).length !== (prepare && !opening ? 2 : 3) ||
     (opening && (typeof url !== 'string' || signInPage(url) !== url)) ||
     (!prepare &&
@@ -60,35 +39,13 @@ export default async function handler(
     return res.status(400).end();
 
   try {
-    const conversation = await readConversationForUser(
-      session.username,
-      conversationId,
-    );
-    if (!conversation || conversation.discussion) return res.status(403).end();
-    const response = await fetchWithTimeout(
-      buildBackendUrlFromBase(
-        buildBackendBaseUrlForMode(),
-        '/v1/browser/sign-in',
-      ),
-      {
-        method: 'POST',
-        headers: buildNatRequestHeaders(
-          session.username,
-          { 'Content-Type': 'application/json' },
-          undefined,
-          undefined,
-          conversationId,
-        ),
-        body: JSON.stringify(
-          opening
-            ? { operation, url }
-            : prepare
-            ? { operation }
-            : { operation, ciphertext },
-        ),
-        redirect: 'error',
-      },
-      35000,
+    const response = await relay(
+      'sign-in',
+      opening
+        ? { operation, url }
+        : prepare
+        ? { operation }
+        : { operation, ciphertext },
     );
     if (!control && response.status === 422) {
       const { reason, origin } = await response.json();
@@ -143,9 +100,7 @@ export default async function handler(
       return res.status(200).json({ submitted: true });
     }
     return res.status(502).end();
-  } catch (error) {
-    return res
-      .status(error instanceof ConversationWriteError ? 403 : 502)
-      .end();
+  } catch {
+    return res.status(502).end();
   }
 }

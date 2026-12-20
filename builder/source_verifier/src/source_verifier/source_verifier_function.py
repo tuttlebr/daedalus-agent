@@ -56,6 +56,7 @@ from nat_helpers.url_guard import (
 from pydantic import BaseModel, ConfigDict, Field
 from source_verifier.critic import CriticResponseError, LLMClaimCritic
 from webscrape.webscrape_function import (
+    _CHECK_GUIDANCE,
     _convert_public_resource,
     _count_tokens,
     _describe_retrieval_failure,
@@ -271,8 +272,8 @@ def _default_source_registry() -> list[dict[str, Any]]:
         },
         {
             "id": "known_url_scrape",
-            "name": "Known URL Scrape",
-            "description": "Fetch an observed URL or official structured US weather data.",
+            "name": "Websites and weather",
+            "description": "Read a URL, interact with a public website or get official US weather data.",
             "tools": ["webscrape_tool", "browser_tool", "nws_weather_tool"],
             "default_enabled": True,
             "requires_auth": False,
@@ -529,9 +530,7 @@ async def _fetch_source(url: str, config: SourceVerifierConfig) -> FetchResult:
     if _is_valid_content(article.markdown):
         return FetchResult(status="ok", content=article.markdown)
     if _is_challenge_page(article.markdown):
-        return FetchResult(
-            status="challenge_page", error="The site is blocking automated access."
-        )
+        return FetchResult(status="challenge_page", error=_CHECK_GUIDANCE)
     return FetchResult(
         status="unreachable", error="The page returned too little extractable content."
     )
@@ -692,6 +691,13 @@ def _question_flags(question: str) -> dict[str, bool]:
     q = question.lower()
     return {
         "has_url": bool(_extract_urls(question)),
+        "interactive_site": bool(
+            re.search(
+                r"\b(?:click|dropdown|browser_tool|interact with|sign in to|"
+                r"(?:fill(?: out)?|submit) (?:a |the |this )?(?:web |online )?form)\b",
+                q,
+            )
+        ),
         "current": any(
             token in q
             for token in (
@@ -781,7 +787,7 @@ def _preferred_source_ids(question: str, depth: str) -> list[str]:
             preferred.append(source_id)
     if flags["docs"]:
         preferred.append("nvidia_docs")
-    if flags["has_url"]:
+    if flags["has_url"] or flags["interactive_site"]:
         preferred.append("known_url_scrape")
     if flags["current"]:
         preferred.extend(["curated_feeds", "perplexity_search"])
@@ -808,7 +814,7 @@ def _source_reason(source_id: str, question: str, depth: str) -> str:
         "curated_domains": "Use curated corpora for stable background and primary reference passages.",
         "curated_feeds": "Use recent trusted feeds for current announcements or latest-source checks.",
         "perplexity_search": "Use Perplexity internet search for ranked web sources, snippets, publication dates, and freshness metadata.",
-        "known_url_scrape": "Fetch observed URLs; use structured NWS data for US weather coordinates.",
+        "known_url_scrape": "Read known URLs, interact with websites in Chat or get structured NWS weather data.",
         "uploaded_documents": "Use when the question is about authenticated uploaded documents.",
         "workspace_data": "Use when the question is about authenticated Google Workspace data.",
         "nvidia_docs": "Route official NVIDIA product documentation questions to the docs specialist.",
@@ -852,6 +858,8 @@ def _tool_hints(source_id: str, question: str) -> list[dict[str, str]]:
         return [hint]
 
     if source_id == "known_url_scrape":
+        if _question_flags(question)["interactive_site"]:
+            return [{"tool": "browser_tool"}]
         if "weather" in q:
             return [{"tool": "nws_weather_tool"}]
         return [{"tool": "webscrape_tool"}]
@@ -1168,7 +1176,11 @@ async def source_verifier_function(config: SourceVerifierConfig, builder: ToolRe
                 "name": source["name"],
                 "tools": source["tools"],
                 "reason": _source_reason(source["id"], question, preferred_depth),
-                "hints": _tool_hints(source["id"], question),
+                "hints": [
+                    hint
+                    for hint in _tool_hints(source["id"], question)
+                    if hint["tool"] in source["tools"]
+                ],
             }
             for source in selected_sources
         ]

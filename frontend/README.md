@@ -55,6 +55,38 @@ Redis store and work on installations without a separate memory service.
 The downloaded observation enters the repository’s skill review process when
 a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/README.md).
 
+### Use a website in Chat
+
+Describe the task and include the site address if you know it. For example,
+“On the workshop page, choose Friday, check Indoor only and tell me what’s
+available.” The agent can follow links, use menus, fill ordinary fields and
+read the result. Each chat has its own Firefox tab.
+
+If you want the agent to send a request, tell it which site and details it
+may use. A site can read entries as soon as the agent fills them. For a
+listing removal, check the listing first and share only the information the
+site needs. Keep passwords and codes in [Website sign-in](#website-sign-in).
+
+The agent can send a form directly when you ask it to. If you want to
+check the form first, say “Show me the final step before sending.” Choose
+**Review website action** above the message box. Check the site, any
+separate destination, the button or link and the
+visible form fields. The preview lasts two minutes. **Approve once** clicks
+that control and asks the agent to read the page. The site controls what
+happens next. Check for a receipt or a remaining step such as email
+verification. **Cancel action** closes the tab.
+
+If the result is unclear, ask the agent to check the site before trying again.
+If the form changed or the review expired, ask it to prepare a fresh review.
+
+Firefox waits briefly for automatic checks. If the site needs you, choose
+**Finish website check** above the message box. Check the address in the
+private view, complete the step and choose **Return to agent**. For a
+click-only check you can share the current page with the agent. If you
+type privately, sign in or change sites, the agent gets a clean tab with
+the site’s cookies. Check the note above the buttons before returning
+control. **Hide** keeps the view private. **Discard tab** closes it.
+
 ### Website sign-in
 
 Ask the agent to open the HTTPS login page and say what you want it to

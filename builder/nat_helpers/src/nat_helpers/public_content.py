@@ -40,7 +40,6 @@ CHALLENGE_SIGNATURES = (
     "enable javascript and cookies",
     "cf-browser-verification",
     "challenge-platform",
-    "cdn-cgi/challenge-platform",
     "_cf_chl_opt",
     "ddos-guard",
     "please turn javascript on",
@@ -61,10 +60,47 @@ CHALLENGE_SIGNATURES = (
 )
 
 
+_CHECK_PROMPT = re.compile(
+    r"^(?:just a moment[.!… ]*)?(?:[\w.-]+\.[a-z]{2,} )?(?:"
+    r"(?:please )?(?:verify|confirm|prove) (?:that )?you(?: are|['’]re) "
+    r"(?:a )?(?:human|not a (?:robot|bot))\b|"
+    r"checking your browser(?:[.!…]|$| (?:before|for|to|security)\b)|"
+    r"verifying (?:your browser|you are human)\b|"
+    r"enable javascript and cookies to continue\b|"
+    r"please wait while we verify\b|complete (?:the |this )?captcha\b)"
+)
+
+
+def _check_copy(sample: str) -> str:
+    # Keep the scan bounded for raw HTML and converted text. A script for a
+    # widget in an otherwise readable article is not a second visible prompt.
+    copy = re.sub(r"<(script|style)\b[^>]*>.*?(?:</\1>|$)", " ", sample, flags=re.S)
+    copy = re.sub(r"<[^>]+>|_source: [^\n]+", " ", copy)
+    return " ".join(copy.split()).lstrip("# ")
+
+
+def _verification_response(response: httpx.Response) -> bool:
+    """A 403 or 503 can carry a browser check. Keep ordinary denials separate."""
+    if response.status_code not in (403, 503):
+        return False
+    sample = response.content[:20000].decode("utf-8", errors="ignore")[:5000]
+    copy = _check_copy(sample.lower())
+    return len(copy) <= 1000 and bool(_CHECK_PROMPT.match(copy))
+
+
 def is_challenge_page(text: str) -> bool:
-    """Require two known challenge signatures in the first 5,000 characters."""
-    lower = text[:5000].lower()
-    return sum(signature in lower for signature in CHALLENGE_SIGNATURES) >= 2
+    """Recognize a short verification prompt or distinct interstitial signals."""
+    sample = text[:5000].lower()
+    copy = _check_copy(sample)
+    if len(copy) > 1000:
+        return False
+    if _CHECK_PROMPT.match(copy):
+        return True
+    if sum(marker in sample for marker in CHALLENGE_SIGNATURES) < 2:
+        return False
+    # Some interstitials are script-only. In prose require a leading signal
+    # so an article quoting two messages is still readable.
+    return not copy or copy.startswith(CHALLENGE_SIGNATURES)
 
 
 class ArticleChallengeError(ValueError):
@@ -254,6 +290,11 @@ class PublicContentSession:
                                 allowed_schemes=allowed_schemes,
                                 timeout=httpx.Timeout(timeout, connect=5),
                             )
+                            # Repeating an anonymous GET cannot run a browser check.
+                            if _verification_response(response):
+                                raise ArticleChallengeError(
+                                    "Website verification challenge"
+                                )
                             if (
                                 response.status_code
                                 not in {408, 425, 429, 500, 502, 503, 504}

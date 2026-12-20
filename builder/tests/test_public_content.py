@@ -334,6 +334,7 @@ def test_anonymous_client_disables_client_and_per_call_auth():
     "body",
     [
         "attention required ddos-guard",
+        "Please verify that you are human",
         "just a moment checking your browser",
         "access denied you don't have permission to access",
         "安全验证：访问异常，请完成验证后重试。",

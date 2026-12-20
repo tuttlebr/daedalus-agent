@@ -17,9 +17,17 @@ def operation(required=(), optional=(), one_of=()):
 OPERATIONS = {
     "browser": {
         "navigate": operation(("url",), ("question",)),
+        "back": operation(optional=("question",)),
+        "read": operation(),
+        "handoff": operation(),
         "observe": operation(optional=("question",)),
         "click": operation(optional=("ref", "x", "y", "question")),
+        "hover": operation(("ref",), ("question",)),
         "type": operation(("ref", "text"), ("question",)),
+        "options": operation(("ref", "text")),
+        "select": operation(("ref", "text"), ("question",)),
+        "check": operation(("ref", "checked"), ("question",)),
+        "submit": operation(("ref",)),
         "press": operation(("key",), ("question",)),
         "scroll": operation(("delta",), ("question",)),
         "download": operation(("ref",)),
@@ -170,7 +178,9 @@ def parameters(kind, original, config):
         constraints = {key: False for key in used - allowed}
         for key in contract["required"]:
             # Empty files are valid; their content must still be supplied.
-            if key != "file_content":
+            if kind == "browser" and name == "type" and key == "text":
+                constraints[key] = {"type": "string"}  # Empty text clears the field.
+            elif key != "file_content":
                 constraints[key] = _present(properties[key])
         branch = {"required": list(contract["required"]), "properties": constraints}
         if contract["one_of"]:

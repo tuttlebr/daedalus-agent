@@ -15,6 +15,7 @@ from daedalus_runtime.tools import (
     ToolRegistry,
     register_tool,
 )
+from nat_helpers.agent_loop_guard import current_agent_run
 from nat_helpers.autonomous_llm import is_authenticated_autonomy_request
 from nat_helpers.identity import trusted_request_header_from_context
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -34,12 +35,24 @@ from .llm_sandbox_function import (
     _workspace_id_from_scope,
 )
 
+REVIEW_NOTICE = (
+    "Review the website action in Chat. The final click is waiting for your approval."
+)
+CHECK_NOTICE = (
+    "This site needs your help. Choose Finish website check, then return to the agent."
+)
+
 
 class BrowserConfig(ToolConfig, name="browser"):
     base_url: str = "http://sandbox-browser.llm-sandbox.svc.cluster.local:8080"
     sandbox_tool: str = "llm_sandbox_tool"
     vision_tool: str = "visual_media_tool"
-    description: str = "Interact with a public website in a conversation-scoped tab."
+    description: str = (
+        "Interact with a public site in this chat. Use fresh refs, select by label "
+        "in text, and set checked for check. Click to perform authorized actions. "
+        "Use submit(ref) to request review instead of clicking if approval is needed. "
+        "For a persistent human check use handoff. Never enter secrets."
+    )
 
     @field_validator("base_url")
     @classmethod
@@ -50,13 +63,29 @@ class BrowserConfig(ToolConfig, name="browser"):
 class BrowserInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation: Literal[
-        "navigate", "observe", "click", "type", "scroll", "press", "download", "close"
+        "navigate",
+        "back",
+        "read",
+        "handoff",
+        "observe",
+        "click",
+        "hover",
+        "type",
+        "options",
+        "select",
+        "check",
+        "submit",
+        "scroll",
+        "press",
+        "download",
+        "close",
     ]
     url: str | None = Field(None, max_length=4096)
     ref: str | None = Field(None, pattern=r"^[a-f0-9]{8}-[0-9]{1,2}$")
     x: int | None = Field(None, ge=0, lt=1280)
     y: int | None = Field(None, ge=0, lt=800)
     text: str | None = Field(None, max_length=2000)
+    checked: bool | None = None
     key: (
         Literal[
             "Enter",
@@ -179,8 +208,7 @@ async def _signed_action(
         return await client.post("/v1/action", content=raw, headers=headers, timeout=33)
 
 
-async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
-    """Interactive UI only. The model's BrowserInput cannot request a sign-in."""
+def _interactive_workspace() -> str | None:
     workspace = _workspace_id_from_scope(_trusted_scope_from_context())
     if (
         not workspace
@@ -188,9 +216,73 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
         or trusted_request_header_from_context("x-daedalus-execution-scope").lower()
         not in ("", "chat")
     ):
+        return None
+    return workspace
+
+
+async def _owner_action(builder: ToolRegistry, body: dict) -> httpx.Response:
+    workspace = _interactive_workspace()
+    if not workspace:
         raise ValueError
     if "browser_tool" not in builder.config["workflow"].get("tools", []):
         raise ValueError
+    config = builder.get_function_config("browser_tool")
+    if not isinstance(config, BrowserConfig):
+        raise ValueError
+    return await _signed_action(
+        config, _browser_sandbox(config, builder), workspace, body
+    )
+
+
+class ReviewField(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    label: str = Field(max_length=100)
+    value: str = Field(max_length=2000)
+
+
+class WebsiteReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reviewId: str = Field(pattern=r"^[a-f0-9]{32}$")
+    site: str = Field(pattern=r"^https://[a-z0-9.-]+$", max_length=270)
+    origin: str = Field(pattern=r"^https://[a-z0-9.-]+$", max_length=270)
+    destination: str | None = Field(pattern=r"^https://[a-z0-9.-]+$", max_length=270)
+    label: str = Field(min_length=1, max_length=200)
+    fields: list[ReviewField] = Field(max_length=32)
+
+
+async def browser_review(builder: ToolRegistry, body: object) -> dict:
+    """Owner-only preview and single-use decision, outside the model's tool loop."""
+    if not isinstance(body, dict):
+        raise ValueError
+    operation = body.get("operation")
+    if operation == "reviewAction" and set(body) == {"operation"}:
+        receipt = None
+    elif (
+        operation in ("approveAction", "cancelAction")
+        and set(body) == {"operation", "reviewId"}
+        and isinstance(body["reviewId"], str)
+        and re.fullmatch(r"[a-f0-9]{32}", body["reviewId"])
+    ):
+        receipt = "clicked" if operation == "approveAction" else "cancelled"
+    else:
+        raise ValueError
+    response = await _owner_action(builder, body)
+    if response.status_code == 422:
+        failure = response.json()
+        reason = failure.get("reason") if isinstance(failure, dict) else None
+        if reason in ("no-tab", "no-review", "changed", "busy"):
+            return {"reason": reason}
+    response.raise_for_status()
+    result = response.json()
+    if receipt is None:
+        return WebsiteReview.model_validate(result).model_dump()
+    if not isinstance(result, dict) or result.get(receipt) is not True:
+        raise ValueError
+    return {receipt: True}
+
+
+async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
+    """Interactive UI only. The model's BrowserInput cannot request a sign-in."""
     if not isinstance(body, dict):
         raise ValueError
     operation = body.get("operation")
@@ -218,11 +310,7 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
         prepare = False
     else:
         raise ValueError
-    config = builder.get_function_config("browser_tool")
-    if not isinstance(config, BrowserConfig):
-        raise ValueError
-    sandbox = _browser_sandbox(config, builder)
-    response = await _signed_action(config, sandbox, workspace, body)
+    response = await _owner_action(builder, body)
     if prepare and response.status_code == 422:
         failure = response.json()
         reason = failure.get("reason") if isinstance(failure, dict) else None
@@ -270,11 +358,20 @@ async def browser_sign_in(builder: ToolRegistry, body: object) -> dict:
     return {"submitted": True}
 
 
+def _pause_for_owner(reason: str, notice: str) -> str:
+    # Stop this continuation only when an owner action was requested.
+    # Keep private view data and the review preview out of chat history.
+    if run := current_agent_run():
+        run.terminal_reason = reason
+        run.terminal_content = notice
+    return notice
+
+
 @register_tool(config_type=BrowserConfig)
 async def browser_function(config: BrowserConfig, builder: ToolRegistry):
     async def browser(action: BrowserInput) -> str:
-        workspace = _workspace_id_from_scope(_trusted_scope_from_context())
-        if not workspace or is_authenticated_autonomy_request():
+        workspace = _interactive_workspace()
+        if not workspace:
             return "Error: browser actions require an authenticated interactive conversation."
         try:
             sandbox = _browser_sandbox(config, builder)
@@ -282,13 +379,32 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
             return "Error: browser authentication is unavailable."
         capture = action.operation == "observe" or bool(action.question)
         args = action.model_dump(exclude_none=True, exclude={"question"})
-        args["screenshot"] = capture
+        if action.operation != "handoff":
+            args["screenshot"] = capture
         try:
             response = await _signed_action(config, sandbox, workspace, args)
             if response.status_code == 422:
-                return "Error: " + str(response.json()["error"])[:250]
+                error = response.json()
+                if isinstance(error, dict) and error.get("reason") == "review-pending":
+                    return _pause_for_owner("website_review", REVIEW_NOTICE)
+                if isinstance(error, dict) and error.get("reason") == "check-active":
+                    return _pause_for_owner("website_check", CHECK_NOTICE)
+                return "Error: " + str(error["error"])[:250]
             response.raise_for_status()
             result = response.json()
+            if action.operation == "submit":
+                if (
+                    not isinstance(result, dict)
+                    or result.get("pendingReview") is not True
+                ):
+                    raise ValueError
+                return _pause_for_owner("website_review", REVIEW_NOTICE)
+            if (
+                action.operation == "handoff"
+                and isinstance(result, dict)
+                and result.get("needsUser") is True
+            ):
+                return _pause_for_owner("website_check", CHECK_NOTICE)
             if not isinstance(result, dict) or (
                 not result.get("closed")
                 and not isinstance(result.get("controls"), list)
@@ -305,7 +421,21 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
                 )
             except (KeyError, ValueError, TypeError, httpx.HTTPError):
                 return "Error: download could not be verified in the sandbox. Do not replay the click automatically."
-        if capture:
+        if result.get("websiteCheck") in ("pending", "human"):
+            # A normal page operation can still succeed. The caller can keep
+            # working, find another source, or explicitly offer this tab in Chat.
+            recheck = result["websiteCheck"] == "pending" and action.operation not in (
+                "read",
+                "observe",
+            )
+            result["nextStep"] = (
+                "The browser waited for this check. "
+                + ("Read once more without reloading. " if recheck else "")
+                + "If you still need this site, call handoff now to offer the "
+                "private view in Chat. For research you can use another public source. "
+                "Do not answer a human check or repeat a submission."
+            )
+        elif capture:
             try:
                 vision = builder.get_function_config(config.vision_tool)
                 if not isinstance(vision, VisualMediaFunctionConfig):

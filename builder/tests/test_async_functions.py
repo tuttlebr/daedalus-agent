@@ -257,23 +257,32 @@ class TestWebscrapeFunctionResponseFn:
         assert "HTTP 403 (Forbidden)" in result
         assert "blocking automated access" in result
 
-    def test_raw_challenge_page_is_reported_as_blocking(self, monkeypatch):
+    @pytest.mark.parametrize("status", [200, 403, 503])
+    def test_raw_challenge_suggests_interactive_browser_without_replay(
+        self, monkeypatch, status
+    ):
         import httpx
 
         challenge = (
             b"<html><title>Just a moment...</title>"
             b"<p>Checking your browser before accessing.</p></html>"
         )
-        result = self._fetch_with(
-            monkeypatch,
-            lambda url: httpx.Response(
-                200,
+        calls = []
+
+        def respond(url):
+            calls.append(url)
+            return httpx.Response(
+                status,
                 content=challenge,
                 headers={"content-type": "text/html"},
                 request=httpx.Request("GET", url),
-            ),
-        )
-        assert result == "Error: The site is blocking automated access."
+            )
+
+        result = self._fetch_with(monkeypatch, respond)
+        assert len(calls) == 1
+        assert result.startswith("Error: ") and "browser_tool" in result
+        assert "another public source" in result
+        assert "Just a moment" not in result
 
     def test_page_without_extractable_content_is_reported(self, monkeypatch):
         import httpx

@@ -825,6 +825,9 @@ def test_deployed_tool_surface_is_optimized():
         assert (
             "Website sign-in" in browser and "Never request or type secrets" in browser
         )
+        assert "call handoff" in browser and "use submit(ref)" in browser
+        scrape = functions["webscrape_tool"]["description"]
+        assert "try browser_tool" in scrape and "navigation is disabled" not in scrape
         assert "browser_tool" in static_tools
         assert "browser_tool" not in config["workflow"]["daily_summary_tools"]
         assert _effective_operation_count(config, static_tools) <= 137, path

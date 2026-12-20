@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 
+import reviewHandler from '@/pages/api/chat/website-review';
 import handler from '@/pages/api/chat/website-sign-in';
 
 import { requireAuthenticatedUser } from '@/server/session/_utils';
@@ -27,7 +28,7 @@ const submit = {
   ciphertext: 'a'.repeat(512),
 };
 
-async function call(body: object, site = 'same-origin') {
+async function call(body: object, site = 'same-origin', route = handler) {
   const req = {
     method: 'POST',
     headers: {
@@ -43,7 +44,7 @@ async function call(body: object, site = 'same-origin') {
     end: vi.fn(),
     json: vi.fn(),
   };
-  await handler(req, res as unknown as NextApiResponse);
+  await route(req, res as unknown as NextApiResponse);
   return res;
 }
 
@@ -224,4 +225,99 @@ it('relays private control only to the owner and strips diagnostics from frames 
   expect((await call(control)).status).toHaveBeenCalledWith(502);
   vi.mocked(readConversationForUser).mockResolvedValueOnce(null);
   expect((await call(control)).status).toHaveBeenCalledWith(403);
+});
+
+describe('website reviews', () => {
+  const request = { conversationId: 'chat-1', operation: 'reviewAction' };
+  const reviewId = 'a'.repeat(32);
+  const approve = { ...request, operation: 'approveAction', reviewId };
+  const preview = {
+    site: 'https://example.org',
+    origin: 'https://forms.example.org',
+    destination: null,
+    label: 'Continue',
+    fields: [{ label: 'Email', value: 'reader@example.com' }],
+    reviewId,
+  };
+  const review = (body: object, site = 'same-origin') =>
+    call(body, site, reviewHandler);
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(requireAuthenticatedUser).mockResolvedValue({
+      username: 'alice',
+    } as Awaited<ReturnType<typeof requireAuthenticatedUser>>);
+    vi.mocked(readConversationForUser).mockResolvedValue({ id: 'chat-1' });
+  });
+
+  it('accepts only an owned interactive chat and a known decision with the expected ID', async () => {
+    vi.mocked(requireAuthenticatedUser).mockResolvedValueOnce(null);
+    await review(request);
+    expect((await review(approve, 'cross-site')).status).toHaveBeenCalledWith(
+      403,
+    );
+    vi.mocked(readConversationForUser)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ discussion: {} });
+    for (const body of [request, approve])
+      expect((await review(body)).status).toHaveBeenCalledWith(403);
+    for (const body of [
+      { ...request, conversationId: 'autonomous-agent-thoughts' },
+      { ...request, operation: 'click' },
+      { ...request, reviewId },
+      { ...approve, reviewId: 'xxx' },
+      { ...approve, url: 'https://example.org/' },
+      { ...approve, scope: 'not-allowed' },
+    ])
+      expect((await review(body)).status).toHaveBeenCalledWith(400);
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('forwards only the decision and token, strips diagnostics and never retries', async () => {
+    vi.mocked(fetchWithTimeout)
+      .mockResolvedValueOnce(
+        Response.json({ ...preview, diagnostic: 'private' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ clicked: true, diagnostic: 'private' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ reason: 'changed', error: 'private' }, { status: 422 }),
+      )
+      .mockRejectedValueOnce(new Error('lost'));
+    const first = await review(request);
+    expect(first.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(first.json).toHaveBeenCalledWith(preview);
+    expect((await review(approve)).json).toHaveBeenCalledWith({
+      clicked: true,
+    });
+    const [url, options] = vi.mocked(fetchWithTimeout).mock.calls[1];
+    expect(url).toMatch(/\/v1\/browser\/review$/);
+    expect(options).toMatchObject({
+      headers: { 'x-user-id': 'alice', 'x-conversation-id': 'chat-1' },
+      redirect: 'error',
+    });
+    expect(JSON.parse(String(options?.body))).toEqual({
+      operation: 'approveAction',
+      reviewId,
+    });
+    expect((await review(approve)).json).toHaveBeenCalledWith({
+      reason: 'changed',
+    });
+    expect((await review(approve)).status).toHaveBeenCalledWith(502);
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects malformed origins and receipts', async () => {
+    for (const result of [
+      { ...preview, site: 'https://example.org/token' },
+      { ...preview, origin: 'http://example.org' },
+      { ...preview, destination: 'https://user@example.org' },
+      { ...preview, fields: [{ label: 'private' }] },
+      { clicked: true },
+    ]) {
+      vi.mocked(fetchWithTimeout).mockResolvedValueOnce(Response.json(result));
+      expect((await review(request)).status).toHaveBeenCalledWith(502);
+    }
+  });
 });

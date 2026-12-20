@@ -48,6 +48,10 @@ import {
   reduceStreamingUpdates,
   type BufferedStreamingUpdate,
 } from '@/utils/app/streamingBuffer';
+import {
+  needsWebsiteCheck,
+  needsWebsiteReview,
+} from '@/utils/app/websiteReview';
 
 import { Conversation, Message } from '@/types/chat';
 import { IntermediateStep } from '@/types/intermediateSteps';
@@ -61,6 +65,8 @@ import { ChatInput } from './ChatInput';
 import { ChatTitle, NewChatButton } from './ChatTitle';
 import { DocumentIngestProgress } from './DocumentIngestProgress';
 import { MessageBubble } from './MessageBubble';
+import { WebsiteActionReview } from './WebsiteActionReview';
+import { WebsiteCheck } from './WebsiteCheck';
 
 import { branding } from '@/generated/branding';
 import { useConversationStore, useUISettingsStore } from '@/state';
@@ -1469,6 +1475,12 @@ export const ChatView = memo(() => {
 
   const isAutonomousConversation =
     selectedConversationId === 'autonomous-agent-thoughts';
+  const lastMessage = selectedConversation?.messages.at(-1);
+  const WebsitePrompt = needsWebsiteReview(lastMessage)
+    ? WebsiteActionReview
+    : needsWebsiteCheck(lastMessage)
+    ? WebsiteCheck
+    : null;
   const selectedOAuthPrompts = oauthPrompts.filter(
     (prompt) => prompt.conversationId === selectedConversationId,
   );
@@ -1695,6 +1707,18 @@ export const ChatView = memo(() => {
           </div>
         )}
 
+        {chatActive &&
+          !isStreaming &&
+          selectedConversation &&
+          !isAutonomousConversation &&
+          !selectedConversation.discussion &&
+          WebsitePrompt && (
+            <WebsitePrompt
+              key={selectedConversation.id + ':' + lastMessage?.id}
+              conversationId={selectedConversation.id}
+              onSend={handleSend}
+            />
+          )}
         {/* Input - hidden for autonomous agent conversations (read-only) */}
         {isAutonomousConversation ? (
           <div className="flex-shrink-0 py-3">

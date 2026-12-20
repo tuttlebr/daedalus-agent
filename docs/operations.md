@@ -183,8 +183,9 @@ the selected gateway profile. The full workflow configures `low`, `high` and
 routing before upgrading Switchyard. The minimal local workflow starts with
 one model and no explicit profile map.
 
-On the blended profile, automatic requests start on local low effort. Use
-`high` for difficult work that needs deeper reasoning from the first call.
+On the blended profile, automatic requests start on the local `low` target
+with the `inkling-codex` adapter. Use `high` to start on the base
+`thinkingmachines/Inkling-2-Mini` model. Both default to high reasoning effort.
 Only an explicit `max` profile selects Together. Other gateway profiles have
 their own policies.
 
@@ -382,6 +383,13 @@ MCP connection recovery occurs before subsequent calls; the runtime never
 replays a `tools/call` whose remote result is uncertain.
 
 ## Public article scraping
+
+In an interactive chat, the agent can open a public page in Firefox when
+the text fetch encounters a verification prompt or needs JavaScript. The
+scraper and source verifier exclude verification pages from evidence and
+the article cache. A separate public source can often answer the same
+question. For a site-specific task that needs a person, use
+[Finish website check](../frontend/README.md#use-a-website-in-chat).
 
 The webscraper first fetches the URL directly through its bounded anonymous HTTP
 transport. `functions.webscrape_tool.reader_fallback_hosts` optionally permits

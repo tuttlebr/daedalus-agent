@@ -240,6 +240,34 @@ class TestIsChallengePage:
         # Only 1 match — needs >= 2
         assert not _is_challenge_page("just a moment while we load the page")
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '<script src="/cdn-cgi/challenge-platform/check.js"></script><article>Market hours</article>',
+            "This troubleshooting guide explains 'just a moment' and 'checking your browser'.",
+            "<title>Article</title><script>_cf_chl_opt challenge-platform</script><p>Weather forecast</p>",
+            "# Status codes\n\nUnderstanding forbidden and access denied responses",
+            "Checking your browser settings\n\nA guide to setting your default font.",
+        ],
+    )
+    def test_articles_with_widget_or_quoted_copy_are_readable(self, text):
+        assert not _is_challenge_page(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Verify you are human",
+            "<h1>Please verify that you're human</h1>",
+            "# Verify you’re human\n\n_Source: https://example.org/_\n\nComplete this step",
+            "Checking your browser…",
+            "<title>Just a moment...</title><style>" + "x" * 200 + "</style>"
+            "<p>Enable JavaScript and cookies to continue</p><script>" + "x" * 6000,
+            "<title>example.org</title><h1>Verifying you are human.</h1>",
+        ],
+    )
+    def test_short_verification_prompt_never_counts_as_content(self, text):
+        assert _is_challenge_page(text)
+
     def test_two_signatures_is_challenge(self):
         text = "just a moment... checking your browser before accessing"
         assert _is_challenge_page(text)

@@ -108,10 +108,18 @@ FACTORIES = {
 SAMPLES = {
     "browser_tool": [
         {"operation": "navigate", "url": "https://example.org/"},
+        {"operation": "back"},
+        {"operation": "read"},
         {"operation": "observe", "question": "What is visible?"},
         {"operation": "click", "ref": "1234abcd-2"},
         {"operation": "click", "x": 30, "y": 100},
         {"operation": "type", "ref": "1234abcd-1", "text": "tea"},
+        {"operation": "hover", "ref": "1234abcd-3"},
+        {"operation": "options", "ref": "1234abcd-2", "text": "pick"},
+        {"operation": "select", "ref": "1234abcd-2", "text": "Pickup"},
+        {"operation": "check", "ref": "1234abcd-4", "checked": False},
+        {"operation": "submit", "ref": "1234abcd-5"},
+        {"operation": "handoff"},
         {"operation": "scroll", "delta": 400},
         {"operation": "press", "key": "Enter"},
         {"operation": "download", "ref": "1234abcd-0"},

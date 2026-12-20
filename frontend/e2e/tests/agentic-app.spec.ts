@@ -191,6 +191,50 @@ test.afterEach(async () => {
   await setWebsocketState('start');
 });
 
+test('offers the website check directly in Chat and handles an expired tab', async ({
+  page,
+}) => {
+  await login(page);
+  await sendMessage(page, 'E2E_WEBSITE_CHECK', { expectActive: false });
+  const button = page.getByRole('button', { name: 'Finish website check' });
+  await expect(button).toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button).toBeInViewport();
+  const prepare = page.waitForRequest('**/api/chat/website-sign-in');
+  await button.click();
+  expect((await prepare).postDataJSON().operation).toBe('preparePrivateSignIn');
+  const dialog = page.getByRole('dialog', { name: 'Finish website check' });
+  await expect(dialog.getByRole('alert')).toContainText('This tab has closed');
+  await dialog.getByRole('button', { name: 'Hide' }).click();
+  await expect(button).toBeInViewport();
+});
+
+test('shows a website action in Chat and reads the result after approval', async ({
+  page,
+}) => {
+  await login(page);
+  await sendMessage(page, 'E2E_WEBSITE_REVIEW', { expectActive: false });
+  const button = page.getByRole('button', { name: 'Review website action' });
+  await expect(button).toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button).toBeInViewport();
+  await button.click();
+  const review = page.getByRole('dialog', { name: 'Review website action' });
+  await expect(review).toContainText('https://forms.example.org');
+  await expect(review).toContainText('Send request');
+  await expect(review).toContainText('CASE-712');
+  const continuation = page.waitForRequest('**/api/chat/async');
+  await review.getByRole('button', { name: 'Approve once' }).click();
+  const body = (await continuation).postData()!;
+  expect(body).toContain('I approved one website click.');
+  expect(body).not.toContain('CASE-712');
+  expect(body).not.toContain('a'.repeat(32));
+  await expect(button).toBeHidden();
+  await expect(
+    page.getByText('Request received. Pending email confirmation.'),
+  ).toBeVisible();
+});
+
 test('logs in through the real session boundary', async ({ page }) => {
   await login(page);
 

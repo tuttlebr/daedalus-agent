@@ -57,6 +57,10 @@ _ALLOWED_FETCH_SCHEMES = ("https", "http")
 
 # Status codes reported as the site denying anonymous automated access.
 _ACCESS_DENIED_STATUS_CODES = frozenset({401, 403, 407, 451})
+_CHECK_GUIDANCE = (
+    "The text fetch returned a website check. Try browser_tool on the public "
+    "page if available, or use another public source. Do not cite this check."
+)
 
 
 class WebscrapeFunctionConfig(ToolConfig, name="webscrape"):
@@ -353,7 +357,7 @@ def _describe_retrieval_failure(
             f"Could not connect to the site ({type(exc).__name__}).",
         )
     if isinstance(exc, ArticleChallengeError):
-        return "blocked", "The site is blocking automated access."
+        return "blocked", _CHECK_GUIDANCE
     if isinstance(exc, EmptyArticleError):
         return "no_content", "The page returned no extractable content."
     if isinstance(exc, ReaderResponseError):
@@ -699,7 +703,7 @@ async def webscrape_function(config: WebscrapeFunctionConfig, builder: ToolRegis
                                     + reader_message
                                 )
                     if _is_challenge_page(article.markdown):
-                        return _format_error("The site is blocking automated access.")
+                        return _format_error(_CHECK_GUIDANCE)
                     source = f"_Source: {article.url}_"
                     content = article.markdown.replace(
                         source,
