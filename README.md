@@ -161,6 +161,5 @@ and tracing.
 
 The original work in this repository is licensed under the
 [Apache License, Version 2.0](LICENSE).
-See the [runtime notices](builder/runtime/notices/README.md) and the
-[license for last30days](skills/last30days/LICENSE). Third-party code, skills,
+See the [runtime notices](builder/runtime/notices/README.md). Third-party code, skills,
 fonts and model assets retain their own terms.

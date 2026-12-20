@@ -250,7 +250,10 @@ need instead of switching your local setup to the entire file.
 
 Compose does not start these external integrations or the autonomous worker.
 Credentials and reachable endpoints alone do not register tools: the workflow
-must expose them. Runtime skills provide instructions, not new permissions.
+must expose them. Runtime skills cannot grant access. The dispatcher lists
+names and descriptions, then loads one self-contained procedure on demand.
+Each procedure can request its own resources. Daily briefings receive their
+four guides and runtime clock with the initial load.
 
 ## Where to change things
 
@@ -608,8 +611,8 @@ Unlisted tools and other integrations retain their configured approval policy.
 Operators can restore exact approvals for the entire group or individual tools
 with `approval_policy: approval_required` on the group or a `tool_overrides`
 entry. Such overrides use the standalone flow and end the current agent run.
-The Kubernetes skill requires explicit approval before compatibility-breaking
-network changes and verification from actual client paths.
+The workflow requires explicit approval before breaking connectivity.
+Kubernetes discovery includes rollback and non-node LAN verification steps.
 
 Approving an MCP request executes its exact stored call. Successful execution
 returns the tool output through owner-authenticated status endpoints, and the

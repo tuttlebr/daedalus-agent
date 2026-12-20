@@ -608,7 +608,6 @@ impl Agent {
         let mut edition_day = None;
         let mut discovery_started = false;
         let mut matchups = crate::briefing::MatchupChecks::default();
-        let mut briefing_teams = None;
         let mut weather_backup = None;
         let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
         let mut latest_steering = None;
@@ -727,25 +726,6 @@ impl Agent {
                 && tools.iter().any(|t| t.name == crate::briefing::MATCHUPS)
                 && let Some(note) = matchups.guidance()
             {
-                // Supply the existing mappings only while ESPN and skill reads
-                // are both on the menu. Guidance lives in this request alone.
-                if tools.iter().any(|t| t.name == "agent_skills_tool")
-                    && let Some(teams) = briefing_teams.get_or_insert_with(|| {
-                        if let Some(p) = &preparation {
-                            return p.skill_tools.get("agent_skills_tool")?.briefing_teams();
-                        }
-                        let (cfg, _) = legacy_context.as_ref()?;
-                        let raw = &cfg.raw["functions"]["agent_skills_tool"];
-                        if raw["_type"] != "agent_skills" {
-                            return None;
-                        }
-                        crate::agent_skills::Tool::new(raw, &cfg.env)
-                            .ok()?
-                            .briefing_teams()
-                    })
-                {
-                    guidance.push(teams.as_str());
-                }
                 guidance.push(note);
             }
             if progress_draft.is_some() {

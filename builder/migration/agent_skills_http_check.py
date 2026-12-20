@@ -437,7 +437,7 @@ def main(args):
             "bundled-instructions",
             "load_skill",
             tool="bundled",
-            skill_name="prose-editing",
+            skill_name="image-creation",
         )
         for filename, arguments in [
             ("output.sh", {}),

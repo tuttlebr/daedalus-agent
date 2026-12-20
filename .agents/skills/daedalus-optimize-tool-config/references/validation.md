@@ -80,8 +80,8 @@ python3 tools/skill-memory/memory.py check
 uvx --from pre-commit==3.6.2 --python 3.12 pre-commit run --files <changed-files>
 ```
 
-Use the available skill-creator validator for frontmatter/scaffolding when
-installed. It validates packaging, not instructions or model behavior.
+Check that YAML frontmatter has a nonempty description and the directory's
+name. Exercise the workflow separately from packaging checks.
 
 ## Behavioral comparison
 

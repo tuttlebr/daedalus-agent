@@ -163,7 +163,7 @@ def test_dispatch_lists_then_loads_skill_instructions(tmp_path):
     assert loaded.startswith("Use safely.")
 
 
-def test_bundled_humanizer_loads_through_the_runtime_dispatcher():
+def test_bundled_sandbox_workflow_loads_through_the_runtime_dispatcher():
     async def _run():
         from agent_skills.agent_skills_function import (
             AgentSkillsConfig,
@@ -177,12 +177,14 @@ def test_bundled_humanizer_loads_through_the_runtime_dispatcher():
             ),
             MagicMock(),
         ):
-            return await item.fn(operation="load_skill", skill_name="humanizer")
+            return await item.fn(
+                operation="load_skill", skill_name="bubblewrap-agent-workflow"
+            )
 
     loaded = run(_run())
-    assert loaded.startswith("# Humanizer:")
-    assert "**Embedded mode.**" in loaded
-    assert "references/upstream.md" in loaded
+    assert loaded.startswith("# Sandbox execution and delivery")
+    assert "publish_file" in loaded
+    assert "references/api-contract.md" in loaded
 
 
 def test_sanitized_env_is_allowlist(monkeypatch):

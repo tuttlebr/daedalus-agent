@@ -1,66 +1,53 @@
 ---
 name: use-hue-api
-description: Control Philips Hue lights, rooms, zones and scenes. Explain lighting behavior, the CLIP REST API v2 and RGB to xy color conversion.
+description: Control Philips Hue lights, rooms and scenes. Explain lighting, REST v2 and RGB/xy conversion.
 ---
 
-# Use the Hue CLIP API
+# Philips Hue CLIP v2
 
-## Choose the task
+Answer examples and API questions from supplied state and this contract.
+For actual devices or changes use authorized `hue_mcp_server` reads. Prefer
+a matching convenience tool and discover the advertised schema as needed.
+Daedalus handles credentials and gates. Never pair, ask for keys or bypass
+the connector via sandbox HTTP. Respect background action limits.
 
-- For API questions, color calculations and examples, use the supplied
-  state and the inline contract. No bridge lookup or resource load is needed.
-- For the user's actual lights or a requested change, start with the
-  advertised `hue_mcp_server` reads. Reuse fresh IDs. Resolve the target and
-  capabilities before writing. Use a convenience tool when it expresses
-  the change. Discover extra schemas only as needed.
-- Keep Daedalus calls on the authenticated connector. The runtime supplies
-  credentials and applies its configured gate. Never pair a bridge, request
-  keys or bypass that gate with sandbox HTTP. Background tasks retain their
-  own action limits and non-interactive result contract.
-- For a write, compare requested fields with fresh state after the transition.
-  Report partial outcomes separately. Reconcile an uncertain result before
-  another write. Never blindly replay a scene, delta or creation.
-- For direct REST, use only a separately supplied authorized operator
-  environment. The routes, examples and formulas below are self-contained.
-  The supplied reference describes possible operations. Confirm actual
-  firmware and device support.
+## Resolve and verify
 
-## Choose the transport and credentials
+1. Resolve names to fresh `id` and `type`. Traverse `owner`, `services`,
+   `children` and `{rid,rtype}`. Clarify collisions. For a room or zone use
+   its **grouped_light service ID** for native lighting commands. Check
+   scene group and targets. Recover compacted rows before claiming absence.
+2. Check actual `color.gamut`, effects, gradients and
+   `color_temperature.mirek_schema`. Check sensor validity and measurement
+   time. Send only requested fields supported by the device and method schema.
+   Omit unused fields, including power or brightness for color alone.
+   Never echo GET bodies, guess writable fields or add incidental changes.
+3. After transitions compare requested fields to fresh state, including each
+   member for group claims. Bridge state cannot prove physical effects.
+   Separate accepted, verified, partial, failed and unknown outcomes.
+   Reconcile uncertain writes before retrying. Never blindly repeat creation,
+   deletion, recall or deltas. Stop if still uncertain. Honor Retry-After
+   with bounded backoff for transient reads. Correct auth, IDs or input first.
 
-For direct REST, use the operator's
-HTTPS bridge origin with the base path `/clip/v2`, then append a resource route.
-For example, `GET https://{bridge}/clip/v2/resource/light`. If `HUE_BRIDGE_URL`
-contains only the origin, append `/clip/v2` once. Authenticate with the
-`hue-application-key` header; JSON bodies use `Content-Type: application/json`.
+## Convenience tools
 
-Obtain the key from the configured secret source, commonly `HUE_APPLICATION_KEY`
-or `HUE_APPLICATION_KEY_FILE`. Read file-based secrets locally. Keep keys out of
-conversation text, URLs, shell arguments, and logs. Parse any environment file as
-data rather than sourcing it as shell code; explicit environment settings should
-win. If credentials or trust material are absent, have the operator provision
-those through their authorized Hue setup flow. A lighting request does not
-implicitly request discovery or re-pairing.
+Use `get_bridge_status`, `list_resources` (e.g.
+`{"resource_type":"light","query":"desk","fresh":true}`) and `get_resource`.
+After resolving UUIDs use `set_light_state`, `set_group_state`,
+`recall_scene`, `create_scene`, `update_scene`, `delete_scene`, `update_room`
+or `update_zone` as advertised. Creation saves a scene without activating it.
+Convenience membership replaces the full device ID list. Keep unaffected members.
 
-Verify both the CA chain and bridge identity. `HUE_CA_BUNDLE_FILE` may provide
-vendor trust, and `HUE_BRIDGE_ID` may provide the expected TLS identity when
-connecting by IP. Configure the TLS client to validate that server name as well
-as the chain; for HTTPX, an SSL context plus the request extension
-`{"sni_hostname": bridge_id}` implements that distinction. Use bounded timeouts,
-keep credential-bearing requests on the configured origin, and do not disable
-TLS verification or follow a redirect to another origin to work around a failure.
+Example `set_light_state` arguments are
+`{"light_id":"<UUID>","state":{"on":true,"brightness_percent":35}}`.
+State can include `transition_ms` and either `color_xy` (object with x and y)
+or `color_temperature_kelvin`. Unsupported values are rejected. xy requires a
+valid reported gamut. Verification tolerates 0.005 per xy coordinate and one
+brightness percentage point. Check MCP `status`, `data`, `meta`, `warnings`
+and `errors` even on transport success. `ok` covers reads, `accepted` only
+acknowledges submission and `unknown` may mean the change went through.
 
-For the Hue MCP server, use its configured `/mcp` Streamable HTTP endpoint and
-`Authorization: Bearer <service token>`. The MCP token is separate from the Hue
-application key. Use an MCP client to initialize and discover `tools/list`, or
-inspect the tool definitions already exposed by the host. Follow each discovered
-`inputSchema`; do not assume every installation exposes the complete catalog.
-Use HTTPS or an authenticated loopback tunnel for remote operator access. Native
-clients omit `Origin`; browser origins must be explicitly permitted by the server.
-
-## Map REST operations to native MCP tools
-
-The Hue MCP server described here exposes the 155 native operations plus eleven
-convenience tools. Native calls retain Hue field names and shapes:
+## Native MCP and REST
 
 | REST operation                 | Native MCP tool          | Arguments                                                          |
 | ------------------------------ | ------------------------ | ------------------------------------------------------------------ |
@@ -72,23 +59,19 @@ convenience tools. Native calls retain Hue field names and shapes:
 | `DELETE /resource/{type}/{id}` | `hue_delete_{type}`      | `resource_id`; optional `read_back`                                |
 | `PUT /resource/light`          | `hue_update_batch_light` | Array `body`; optional `read_back`                                 |
 
-Replace `{type}` with an actual service type below. Native collection results
-contain `data.resources`, `data.returned_count`, and `data.next_cursor`. Follow
-`next_cursor` until null when complete coverage matters, retaining the same tool
-and filters; `limit` defaults to 50 and accepts 1–200. These are MCP snapshot
-pagination controls, not Hue REST query parameters. Raw `GET /resource` supports
-`?type=light,room,zone,scene`; do not invent pagination parameters for the bridge.
+MCP collections return `data.resources`, `data.returned_count` and
+`data.next_cursor`. Continue to null with unchanged filters and tool for
+complete results. `limit` is 1–200, default 50. REST supports
+`GET /resource?type=light,room,zone,scene` without MCP pagination.
+Native writes use raw Hue fields and default `read_back=true`.
+`observation_only` returns observed state without checking it against the
+request. Compare each affected light yourself. Inspect REST HTTP status,
+`errors` and `data` arrays (also for one item). HTTP 207 is partial.
+HTTP 200 with errors or only references cannot prove completion.
 
-Native writes default `read_back` to true. `body` is the raw Hue object, except
-batch light PUT which uses an array. A tool's `observation_only` readback does not
-mean its requested fields matched or its physical action completed.
-
-### Resource-method map
-
-All 45 types support collection and item GET. Add only the listed writes.
-POST and batch PUT target the collection. PUT and DELETE otherwise target
-the item. With `GET /resource` this covers 91 GET, 42 PUT, 10 POST and
-12 DELETE operations.
+All 45 types support collection and item GET under `/resource/{type}`.
+POST and batch PUT target collections. Other PUT and DELETE target
+`/resource/{type}/{id}`. With root GET the map covers all 155 operations.
 
 | Additional methods | Resource types                                                                          |
 | ------------------ | --------------------------------------------------------------------------------------- |
@@ -107,99 +90,25 @@ the item. With `GET /resource` this covers 91 GET, 42 PUT, 10 POST and
 | PUT                | `zgp_connectivity`, `zigbee_connectivity`, `zigbee_device_discovery`                    |
 | Read only          | `behavior_script`, `bridge_home`                                                        |
 
-The map establishes routes, not every writable field of every service. For
-specialized configuration beyond the payloads below, inspect the discovered
-native tool's method-specific input schema or an exact request contract supplied
-by the user. Check nested required fields, enums, bounds, and optionality. If the
-needed field contract is unavailable, identify the missing schema before writing;
-do not infer writable fields from a GET response or guess them from a tool name.
-Script-defined automation configuration can be opaque and bridge-validated.
+### Raw writes
 
-### Convenience MCP calls
-
-The eleven convenience tools are `get_bridge_status`, `list_resources`,
-`get_resource`, `set_light_state`, `set_group_state`, `recall_scene`, `create_scene`,
-`update_scene`, `delete_scene`, `update_room`, and `update_zone`. Their normalized
-arguments differ from native Hue fields. Use the discovered schema for the
-selected tool. Recover missing inventory rows with `tool_output_retriever_tool`
-before complete membership or absence claims.
-
-```json
-{ "resource_type": "light", "query": "desk", "fresh": true }
-```
-
-The object above is for `list_resources`. Resolve its results before passing an
-actual UUID to `set_light_state`:
-
-```json
-{
-  "light_id": "<resolved light UUID>",
-  "state": { "on": true, "brightness_percent": 35 }
-}
-```
-
-Convenience state fields include `on`, `brightness_percent`, `color_xy`,
-`color_temperature_kelvin`, and, where supported, `transition_ms`. Do not send
-those wrapper names as raw Hue body fields. xy and Kelvin are mutually exclusive
-in convenience state; unsupported capabilities are rejected rather than clamped.
-Convenience room/zone membership inputs use device IDs and replace the whole
-list. Do not transfer that restriction to native room/zone bodies, which carry
-explicit `{rid,rtype}` references. Native and convenience scene tool contracts
-also differ; a scene creation call does not recall the scene.
-
-## Resolve targets and capabilities
-
-For live requests use current inventory. Resolve names to resource `id` and `type`;
-UUIDs in examples are placeholders. Names can collide, and one physical device
-can own multiple services. Traverse `owner`, `services`, `children`, and
-`{"rid":"...","rtype":"..."}` references. Clarify the intended target when
-those relationships do not uniquely identify it.
-
-For room/zone lighting, use the group's `grouped_light` service ID on the
-`grouped_light` route. The room/zone UUID itself is not that service ID. Check a
-scene's `group` and action targets before recall or modification. For native
-membership, retain each intended reference type: room examples use device
-children, whereas zone examples use light children. Preserve members outside the
-requested change when replacing a list.
-
-Read capabilities from the actual lights: `color.gamut`, supported effects,
-gradient support, and `color_temperature.mirek_schema`. Broad schema limits do
-not imply a light supports the entire range. Treat absent/invalid sensor values
-and their source timestamps separately from the time of the read. A fresh read
-does not make an old measurement new.
-
-## Construct the requested change
-
-Send the smallest body expressing the requested change. Omit untouched properties
-and unused optional fields; do not send null unless the exact field contract
-permits it. Honor nested requirements when including an optional object. Do not
-copy an entire GET resource or illustrative response into a PUT: gamut and
-capability information are not lighting commands.
-
-Common raw Hue request bodies, after resolving IDs and capabilities:
-
-| Intent                   | Method and route                   | Body or field shape                                                                                                                      |
-| ------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Turn on at 35%           | `PUT /resource/light/{id}`         | `{"on":{"on":true},"dimming":{"brightness":35}}`                                                                                         |
-| Turn off a group         | `PUT /resource/grouped_light/{id}` | `{"on":{"on":false}}`, using its service ID                                                                                              |
-| Change chromaticity      | Light or grouped-light item `PUT`  | `{"color":{"xy":{"x":0.3,"y":0.3}}}`, only if those coordinates fit every target; calculate requested RGB colors with the formulas below |
-| Set white temperature    | Light item `PUT`                   | `{"color_temperature":{"mirek":250}}`, within that light's bounds                                                                        |
-| Transition over 1 second | Light item `PUT`                   | Include `"dynamics":{"duration":1000}` alongside the requested state                                                                     |
-| Recall an existing scene | `PUT /resource/scene/{id}`         | `{"recall":{"action":"active"}}`                                                                                                         |
-| Rename a room or zone    | Room/zone item `PUT`               | `{"metadata":{"name":"Office"}}`                                                                                                         |
-| Replace membership       | Room/zone item `PUT`               | `{"children":[{"rid":"<member UUID>","rtype":"device"}]}`; construct the full intended list and use its actual reference types           |
-| Create a room or zone    | Room/zone collection `POST`        | `children` and `metadata` required; metadata needs a 1–32 character `name` and a documented `archetype`, such as `office`                |
-| Remove a resource        | Supported item `DELETE`            | No request body; only when the user requested this deletion and its consequences are resolved                                            |
-
-Brightness uses a percentage; zero is minimum brightness, not off. Use explicit
-`on.on` when power is part of the request. Convert Kelvin to integer mirek as
-`round(1000000 / kelvin)` for positive Kelvin input, then check the light's
-`mirek_minimum` and `mirek_maximum`. xy and white temperature are alternative
-ways to request a simple color change.
-
-Scene creation uses `POST /resource/scene` with required `metadata`, `group`, and
-`actions`. Each action requires a light `target` reference and an `action` object.
-For example, after replacing the placeholders with live UUIDs:
+- Light PUT `{"on":{"on":true},"dimming":{"brightness":35}}`. Zero means
+  minimum brightness. For off use `{"on":{"on":false}}` on light or
+  grouped_light. Add `"dynamics":{"duration":1000}` for one second.
+- Use `{"color":{"xy":{"x":0.3,"y":0.3}}}` only within gamut or
+  `{"color_temperature":{"mirek":250}}`. Check positive Kelvin converted
+  via `round(1000000/K)` against `mirek_minimum` and `mirek_maximum`.
+  Native MCP takes `resource_id` and raw `body`. Batch light PUT takes an
+  array of updates each with `id`, no wrapper. Check each outcome.
+- For effects check `effects_v2.action.effect` and parameters. Write at
+  least two `gradient.points` containing `color.xy`. Respect device and
+  method limits, which can differ for scenes.
+- Room or zone PUT `{"metadata":{"name":"Office"}}`. On POST include
+  `metadata` (1–32 character name and valid archetype such as `office`)
+  and `children`. Replace membership with the complete list of typed
+  references. Rooms typically use devices, zones lights. DELETE only an
+  explicitly requested supported item without a body.
+- Scene POST requires group, metadata and light actions. Resolve placeholders.
 
 ```json
 {
@@ -214,77 +123,41 @@ For example, after replacing the placeholders with live UUIDs:
 }
 ```
 
-Creation saves the scene; a separate scene PUT recalls it. Optional recall fields
-include `recall.duration` and `recall.dimming.brightness`; they are not nested
-under the light's `dynamics` object. `recall.action` may be `active`, `static`, or
-`dynamic_palette`, subject to scene/device support.
+Recall via scene PUT `{"recall":{"action":"active"}}`. Check support for
+`static` and `dynamic_palette`. Optional `recall.duration` and
+`recall.dimming.brightness` belong under recall.
 
-For supported light effects, native `effects_v2.action.effect` selects the effect;
-use actual supported values and the discovered request schema for its parameters.
-For gradients, `gradient.points` entries contain `color.xy`; the contract calls
-for at least two points when writing them, with the relevant schema and device
-setting the maximum. Scene and direct-light schemas can have different bounds.
-Do not substitute arbitrary effect strings, unsupported points, or response-only
-status fields.
+### Operator transport
 
-Batch `PUT /resource/light` takes an array of light updates. Keep the actual light
-`id` with its requested fields in each entry; do not wrap the array in a `data`
-object or treat it as an item PUT. Handle partial results per target.
+Direct REST requires a separate authorized operator environment. Append
+`/clip/v2` once to the configured HTTPS bridge origin (`HUE_BRIDGE_URL`).
+Send JSON with `hue-application-key` from `HUE_APPLICATION_KEY` or
+`HUE_APPLICATION_KEY_FILE`. Parse settings as data with environment precedence.
+Keep keys out of chat, arguments, URLs and logs. Use bounded timeouts and no
+cross-origin redirects. Validate chain and identity with `HUE_CA_BUNDLE_FILE`
+and `HUE_BRIDGE_ID` where needed. For HTTPX to an IP use a trusted SSL
+context and `{"sni_hostname":bridge_id}`. Have the operator provision missing
+trust or credentials.
 
-Perform only the requested mutations with the authorization already established
-in the session. Resolve ambiguous targets or materially broader consequences
-before acting. Device removal, membership changes, and bridge/security
-configuration must not become incidental steps in a lighting task.
+Remote MCP uses Streamable HTTP at `/mcp` over HTTPS or an authenticated
+loopback tunnel with a separate bearer token. Initialize and discover
+`tools/list`. Native clients omit Origin. Browsers require an allowed origin.
 
 ## Color conversion
 
-### Choose a consistent conversion
+Use the prose matrix for ordinary RGB and its derived inverse for preview.
+Use the SDK pair only to reproduce the iOS example. Identify the convention.
+Other color spaces need their own transforms. Keep floating point throughout.
 
-The source contains two different RGB-to-XYZ matrices. Its numbered RGB-to-xy
-section uses the **prose matrix** below, while `calculateXY` in its iOS example
-uses the **SDK matrix**. The published xy-to-RGB matrix matches the SDK matrix,
-not the prose matrix. Do not combine the prose forward conversion with that
-published inverse and describe the result as a round trip.
-
-For ordinary RGB/hex input, follow the numbered RGB-to-xy section (prose matrix).
-For a preview using the same convention, use its derived inverse below. Use the
-SDK pair when explicitly reproducing the SDK example. Preserve the chosen pair
-through a conversion and state which convention an integration uses. An explicitly
-different input color space needs its own conversion; RGB triplets alone do not
-identify a color space.
-
-### Read the target's gamut
-
-Read the current light resource before preparing a write. Color capability is
-represented by `color`; its `gamut` contains `red`, `green`, and `blue` xy vertices.
-Prefer these actual vertices over hardcoded model names, generic A/B/C triangles,
-or a shared default. Some color-capable lights omit gamut information. A missing
-gamut is not proof of a full gamut.
-
-The source's fallback triangle `(1,0), (0,1), (0,0)` represents a generic coordinate
-domain, not a measured lamp capability. If a light omits its gamut, disclose that
-device gamut fitting cannot be verified; do not claim a fitted or reproducible
-color. The convenience tools reject xy when the reported gamut is missing or
-degenerate. Native REST/MCP fields remain subject to the bridge's capabilities.
-
-For groups, inspect each member. A shared xy must fit every participating light
-to represent the same chromaticity across the group. Do not project against one
-member and assume the result fits all others. Individual projections can produce
-different colors; describe that approximation when using them.
-
-### RGB or hex to xy
-
-Parse `#RRGGBB` as three 8-bit channels; divide each by 255. Inputs already in
-`[0,1]` need no division. Validate finite values and the input range. For each
-normalized channel `c`, linearize it before multiplying by either matrix:
+Validate finite channels. Divide #RRGGBB bytes by 255 once. For HSV validate
+S,V in [0,100] and use `colorsys.hsv_to_rgb((H%360)/360,S/100,V/100)`
+directly. V differs from luminance and dimming. Linearize normalized channels
+and multiply the chosen matrix by the linear RGB column.
 
 ```text
 linear(c) = c / 12.92                         if c <= 0.04045
             ((c + 0.055) / 1.055) ** 2.4     otherwise
 ```
-
-Let `r, g, b` denote the linear channels. Each matrix below multiplies the column
-vector `[r, g, b]` to give `[X, Y, Z]`:
 
 ```text
 Prose RGB -> XYZ (from the numbered RGB-to-xy section)
@@ -298,24 +171,19 @@ SDK RGB -> XYZ (from calculateXY in the source's iOS example)
 0.000088  0.072310  0.986039
 ```
 
-For `S = X + Y + Z > 0`, compute `x = X/S`, `y = Y/S`, and retain `Y` separately
-as relative luminance. Fit `(x,y)` to the target gamut as described below. Gamut
-projection changes chromaticity; it does not recalculate the source's `Y`.
+For S=X+Y+Z positive, xy=(X/S,Y/S). Keep Y separately. For black, xy is
+undefined. Use explicit off for black, leaving stored color untouched.
+Before projection, #FF0000 gives xy=(0.6400745,0.3299705), Y=0.2126
+with the default prose matrix or xy=(0.7006062,0.2993010), Y=0.283881
+with the SDK matrix. Use explicit brightness first. Only for requested
+relative luminance use `dimming.brightness=100*clamp(Y,0,1)`, never legacy bri.
 
-For black (`S = 0`), xy is undefined. Do not divide by zero or turn the SDK's
-`(0,0)` NaN fallback into a lamp color request. To request black/off, use
-`{"on":{"on":false}}` and leave the stored color unchanged. Hue brightness zero
-means minimum light output, so it is not an off command.
+### Gamut
 
-As a check before gamut projection, the prose matrix maps `(255,0,0)` to roughly
-`xy=(0.6400745,0.3299705), Y=0.2126`; the SDK matrix maps it to roughly
-`xy=(0.7006062,0.2993010), Y=0.283881`. These are different source conventions,
-not interchangeable constants for “red.”
-
-### Project an out-of-gamut xy onto the triangle
-
-For triangle vertices `A,B,C` and candidate `P`, check containment first. With
-`cross(u,v) = u.x*v.y - u.y*v.x`, calculate:
+Check each target's current red, green and blue vertices A,B,C. Never assume
+a full or model-default gamut. Report missing or degenerate gamut as unverifiable.
+For requested point P use `cross(u,v)=u.x*v.y-u.y*v.x`. Reject nonfinite values
+and abs(D) below 1e-12 before division. Use epsilon=1e-9.
 
 ```text
 D = cross(B-A, C-A)
@@ -324,69 +192,23 @@ t = cross(B-A, P-A) / D
 inside = s >= -epsilon and t >= -epsilon and s+t <= 1+epsilon
 ```
 
-Reject nonfinite vertices and a degenerate triangle (`abs(D) < 1e-12`) before
-division. A small tolerance such as `epsilon=1e-9` includes boundary points
-despite floating-point error. For a point outside the triangle, project onto
-each of the three closed edge segments `A -> B`:
+Outside the triangle project onto each closed edge AB, BC and CA in turn.
 
 ```text
 t = clamp(dot(P-A, B-A) / dot(B-A, B-A), 0, 1)
 Q = A + t * (B-A)
 ```
 
-Choose the candidate `Q` with the smallest squared distance to `P`. Clamping `t`
-includes the vertices when the perpendicular projection lies beyond an edge.
-Reject invalid or degenerate triangles before dividing. Clamping x and y
-independently to `[0,1]` does not fit a color to the lamp's triangular gamut.
-Keep enough precision that rounding does not push a boundary point outside it.
-Report the requested and projected xy when an exact requested color is unavailable.
+Choose the nearest Q by squared distance. Keep boundary precision and Y.
+Report requested and projected xy. Native and convenience calls do no
+projection. Shared xy must fit every member. Individual projections can differ.
+Verify against projected coordinates.
 
-### Map the result to Hue v2 or MCP
+### RGB preview
 
-Chromaticity and brightness are separate inputs. For “change the color,” omit
-brightness and power unless the user also requested those changes. An explicit
-brightness percentage takes precedence over the RGB-derived `Y`. When reproducing
-the RGB color's relative luminance is part of the request, the v2 mapping is
-`dimming.brightness = 100 * clamp(Y, 0, 1)`. This is a control-value mapping, not a
-calibration of physical lamp luminance. Do not send legacy `bri` values on v2.
-
-For a computed in-gamut `x,y`, the following shapes illustrate a color change at
-35% with the light explicitly on. Replace the symbolic coordinates with numbers:
-
-```text
-REST PUT /clip/v2/resource/light/{id} body:
-{"on":{"on":true},"dimming":{"brightness":35},"color":{"xy":{"x":x,"y":y}}}
-
-Native MCP hue_update_light arguments:
-{"resource_id":"<light UUID>","body":{"on":{"on":true},"dimming":{"brightness":35},"color":{"xy":{"x":x,"y":y}}}}
-
-Convenience MCP set_light_state arguments:
-{"light_id":"<light UUID>","state":{"on":true,"brightness_percent":35,"color_xy":{"x":x,"y":y}}}
-```
-
-Native tools forward documented Hue fields; they do not convert RGB or project
-xy. Convenience tools validate xy against the actual light gamut and reject
-unsupported coordinates; they do not silently project them. For a simple color
-change, choose either xy or a white-temperature request. The convenience schema
-rejects simultaneous `color_xy` and `color_temperature_kelvin`.
-
-After a transition, compare the light's returned `color.xy`, power, and any
-requested brightness with the submitted values. The convenience verifier uses
-an absolute tolerance of `0.005` per xy coordinate and 1 brightness percentage
-point. Native `observation_only` readback requires that comparison by the caller.
-Compare xy to the projected target; a clipped RGB color cannot round-trip exactly.
-
-### xy and luminance to an RGB preview
-
-Fit xy to the known target gamut first when previewing that lamp. Use relative
-`Y` in `[0,1]`; `dimming.brightness / 100` supplies the v2 control-value
-approximation. A chromaticity-only preview can deliberately use `Y=1`, as the
-source's iOS example does, but then it does not reproduce the light's brightness.
-An off light renders black. Handle mathematical `Y=0` as black before division,
-but remember that an on lamp at v2 brightness zero still emits its minimum output;
-that control-value approximation does not establish physical black. For `Y>0`,
-reject nonfinite coordinates and invalid xy (`x<0`, `y<=0`, or `x+y>1`) before
-dividing; do not hide a zero y with an arbitrary epsilon.
+Fit xy to the known gamut first. Approximate Y with brightness/100 in [0,1]
+or use 1 for chromaticity alone. Off or mathematical Y=0 yields preview black.
+For Y>0 require finite x≥0, y>0 and x+y≤1. Multiply XYZ by the matching inverse.
 
 ```text
 X = (Y / y) * x
@@ -407,77 +229,21 @@ SDK XYZ -> RGB (the source's published xy-to-RGB coefficients)
  0.051713  -0.121364   1.011530
 ```
 
-For display output, clamp negative linear channels to zero. Following the SDK's
-normalization step, if the largest channel exceeds 1, divide all three by that
-maximum; handle ties as well. This changes intensity to fit the display range.
-Then encode each channel:
+Clip negative linear channels to zero. If the maximum exceeds one, divide
+all channels by it. Encode each channel.
 
 ```text
 encoded(c) = 12.92 * c                         if c <= 0.0031308
              1.055 * c ** (1 / 2.4) - 0.055   otherwise
 ```
 
-Clamp residual numerical error to `[0,1]`, multiply by 255, and round for an 8-bit
-RGB/hex result. Clipping, normalization, lamp brightness response, and rounding
-make this a preview rather than an exact measurement of emitted light. Never
-assert exact round-trip equality after those operations.
+Clamp to [0,1], multiply by 255 and round. Projection, normalization and
+lamp response limit fidelity. This preview is approximate.
 
-### HSV input
+## Sources
 
-Normalize hue modulo 360 and validate saturation/value in `[0,100]`. Convert HSV
-to floating-point RGB in `[0,1]` (for example, Python's
-`colorsys.hsv_to_rgb((H % 360) / 360, S / 100, V / 100)`), then start at gamma
-linearization above. Do not divide those channels by 255 again. The source's
-`int R/G/B` declarations would truncate fractional values; keep floats until
-final display quantization. HSV value is not XYZ luminance or v2 dimming percent.
-
-## Interpret results and stop safely
-
-For direct REST, inspect both HTTP status and the JSON `errors` and `data` arrays.
-Item reads also return an array in `data`. Write data may contain only
-`{"rid":"...","rtype":"..."}` references, which acknowledge affected resources
-rather than prove their final state. HTTP 207 is partial success. HTTP 200 with
-nonempty `errors` is not complete success; retain both successful targets and
-failures.
-
-MCP structured results and their JSON text representation carry `status`, `data`,
-`meta`, `warnings`, and `errors`. Read them rather than relying on HTTP status or
-`isError` alone:
-
-| Status     | Meaning                                                               |
-| ---------- | --------------------------------------------------------------------- |
-| `ok`       | Read/diagnostic completed; inspect dependency state and freshness too |
-| `accepted` | Request acknowledged; final state unverified                          |
-| `verified` | Later bridge-reported state matched the requested fields              |
-| `partial`  | Successful and unresolved/rejected outcomes coexist                   |
-| `failed`   | Invalid input, undispatched failure, or definite bridge rejection     |
-| `unknown`  | Submission may have occurred; acceptance is uncertain                 |
-
-After a write, read the affected resources back, allowing for the requested
-transition. Compare the requested fields, and inspect group member lights when
-the claim concerns all members. Report acknowledgement, observation, matching
-state, partial completion, or uncertainty distinctly. Native `observation_only`
-is not a field-match guarantee. Bridge state is not independent physical proof.
-
-Use bounded backoff for transient reads and rate limiting, honoring `Retry-After`.
-Correct invalid input, authentication failures, stale IDs, and conflicts before
-retrying. If a mutation times out or its connection drops, reconcile with fresh
-reads before another write. Do not blindly replay creation, recall, deletion,
-deltas, or other actions that may already have happened. Stop when the evidence
-cannot establish whether another write is needed.
-
-Distinguish the documented API behavior from observations of the actual bridge.
-This skill describes local resource REST operations and the Hue MCP mapping; it
-does not specify entertainment frame streaming, camera media, cloud access,
-credential-provisioning protocols, or an event-stream implementation.
-
-## Source provenance
-
-Resource routes and request examples are based on the supplied Hue v2 resource
-contract reviewed on 2026-09-19. Color guidance is based on the user-supplied full
-text of the Hue conversion page from that date. The prose-matrix inverse is
-mathematically derived here; it is not presented as a verbatim vendor formula.
-These external links identify the sources and may require a developer login:
-
-- [Hue API v2 resource reference](https://developers.meethue.com/develop/hue-api-v2/api-reference/)
-- [Hue RGB/xy conversion guidance](https://developers.meethue.com/develop/application-design-guidance/color-conversion-formulas-rgb-to-xy-and-back/)
+Supplied September 2026 [Hue v2 routes](https://developers.meethue.com/develop/hue-api-v2/api-reference/)
+and [color guidance](https://developers.meethue.com/develop/application-design-guidance/color-conversion-formulas-rgb-to-xy-and-back/).
+For exact operation details operators can query `references/api-reference.json`
+with `scripts/read_reference.py list` or `show ANCHOR`. See
+[color notes](references/color-conversion.md) for source discrepancies.

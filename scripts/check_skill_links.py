@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check local Markdown resource and cross-skill links without network access."""
+"""Check local Markdown links and runtime skill isolation without network access."""
 
 import re
 from pathlib import Path
@@ -54,8 +54,12 @@ def resource_references(path):
     otherwise fail only at run time, inside the model's tool call."""
     root = skill_directory(path)
     # The documented call form is itself inline code, so keep code spans.
-    text = prose(path.read_text(), keep_inline_code=True)
-    for target in re.findall(r"\bresource=([^\s`'\")\],]+)", text):
+    raw = path.read_text()
+    text = prose(raw, keep_inline_code=True)
+    paths = re.findall(r"""\bresource\s*=\s*["']?([^\s`'")\],]+)""", text)
+    # JSON tool calls also occur inside fenced examples.
+    paths += re.findall(r"""["']resource["']\s*:\s*["']([^"']+)["']""", raw)
+    for target in paths:
         target = target.strip().rstrip(".")
         if not target or any(marker in target for marker in "<>{}$"):
             continue
@@ -65,13 +69,28 @@ def resource_references(path):
 def check(root=ROOT / "skills"):
     errors = []
     for source in sorted(root.rglob("*.md")):
+        owner = skill_directory(source)
+        standalone = root == ROOT / "skills" and owner != root
+        if standalone:
+            for name in re.findall(
+                r"""\bskill_name["']?\s*[:=]\s*["']?([\w-]+)""", source.read_text()
+            ):
+                if name != owner.name:
+                    errors.append(f"{source.relative_to(ROOT)}: requires skill {name}")
         for resource in resource_references(source):
+            if standalone and not resource.is_relative_to(owner.resolve()):
+                errors.append(
+                    f"{source.relative_to(ROOT)}: external resource {resource}"
+                )
+                continue
             if not resource.exists():
                 errors.append(
                     f"{source.relative_to(ROOT)}: missing resource {resource}"
                 )
         for target, anchor in local_links(source):
-            if not target.is_file():
+            if standalone and not target.is_relative_to(owner.resolve()):
+                errors.append(f"{source.relative_to(ROOT)}: external link {target}")
+            elif not target.is_file():
                 errors.append(
                     f"{source.relative_to(ROOT)}: missing local file {target}"
                 )

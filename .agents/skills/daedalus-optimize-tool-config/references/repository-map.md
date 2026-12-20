@@ -59,9 +59,8 @@ a fully silent retry and a stalled text fallback with current weather.
 With ESPN connected, check the standard edition prompts for two distinct
 league reads. A bye counts for one league. Scoped requests, steering and the
 renderer-only phase must stay free of matchup prompts.
-Use fictional IDs to test `Tool::briefing_teams` in
-`builder/runtime/src/agent_skills.rs`. Check the mapping is confined to
-requests where both skill loading and the ESPN lookup are available.
+Test `MatchupChecks` in `builder/runtime/src/briefing.rs` with fictional
+league IDs. Check that unresolved mappings stay out of public searches.
 
 For daily summaries, `daily_summary_final_tools` keeps the renderer available
 after research. `builder/runtime/src/agent.rs` controls recovery after unreadable
@@ -234,8 +233,8 @@ uses the stored run ID and note for follow-ups and keeps tools disabled.
 In `builder/autonomous_agent/src/autonomous_agent/prompt.py`, tasks know they run
 inside the human's Daedalus/Kubernetes environment with partial access. Blocked
 notes give the owner a supported next step and verification in two or three
-sentences; repeated findings reuse the same handoff. Humanizer edits that public
-note, while evidence and recovery context remain private operational records.
+sentences. The worker prompt covers this directly. Reuse unchanged handoffs
+and keep evidence and recovery context private.
 `builder/autonomous_agent/src/autonomous_agent/charter.py` enforces note limits
 (one paragraph, at most three sentences, 80 words and 600 characters) plus short
 proposal titles/benefits. Preserve correction feedback and evidence requirements;
@@ -292,14 +291,13 @@ disclaimers. Keep a caveat when it changes the answer or what the user should
 do. Requested depth, voice and exact formats take precedence. The home
 workflow answers from a sufficient excerpt without looking for the full
 document. Check both workflows in
-`builder/tests/test_backend_config_contracts.py`. The editing guidance in
-`skills/prose-editing/SKILL.md` remains available on demand.
+`builder/tests/test_backend_config_contracts.py`.
 
 The shipped Kubernetes group preauthorizes its explicit allowlist with
 `approval_policy: auto_approve`, including mutation/command tools. Results stay
 in the agent loop; exact-call approval would terminate that run. Task scope and
-compatibility guidance for interactive work live in the workflow instructions and
-`skills/kubernetes-specialist/SKILL.md`; server authentication/RBAC still apply.
+compatibility guidance for interactive work live in the workflow instructions.
+Server authentication and RBAC still apply.
 Autonomous requests additionally require a charter task and pass the scoped
 capability checks in `builder/runtime/src/autonomy_policy.rs`. Skill scripts,
 generic shell/delegation, and software upgrades are unavailable to built-in

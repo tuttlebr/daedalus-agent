@@ -14,59 +14,10 @@
     "pinned": false
   },
   {
-    "name": "devops-engineer",
-    "path": "skills/devops-engineer/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/21d36bf30598c5a00020dd952f4392a51b304eb4/skills/devops-engineer",
-    "pinned": true
-  },
-  {
-    "name": "email-inbox-triage",
-    "path": "skills/email-inbox-triage/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/21d36bf30598c5a00020dd952f4392a51b304eb4/skills/email-inbox-triage",
-    "pinned": false
-  },
-  {
-    "name": "espn-fantasy-football",
-    "path": "skills/espn-fantasy-football/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/6508a3354e643ee25d3e8da3fcb21275a6bbe1a2/skills/espn-fantasy-football",
-    "pinned": false
-  },
-  {
-    "name": "fantasy-football-recap",
-    "path": "skills/fantasy-football-recap/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/3c0de808c4810c3cbf130a8817bf60820d61896b/skills/fantasy-football-recap",
-    "pinned": false
-  },
-  {
-    "name": "humanizer",
-    "path": "skills/humanizer/SKILL.md",
-    "provenance": "imported",
-    "source": "User-supplied humanizer v3.1.0 (MIT), added for UI prose in the 2026-11-08 Autonomy review. The skill attributes its patterns to Wikipedia:Signs_of_AI_writing; an upstream repository was not supplied.",
-    "pinned": false
-  },
-  {
     "name": "image-creation",
     "path": "skills/image-creation/SKILL.md",
     "provenance": "derived",
     "source": "https://github.com/tuttlebr/daedalus-agent/tree/f61ad643a0228258c18244079d1226344d9b1043/skills/image-creation",
-    "pinned": false
-  },
-  {
-    "name": "kubernetes-specialist",
-    "path": "skills/kubernetes-specialist/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/21d36bf30598c5a00020dd952f4392a51b304eb4/skills/kubernetes-specialist",
-    "pinned": true
-  },
-  {
-    "name": "last30days",
-    "path": "skills/last30days/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/d96e33389e7352bddbecdc8603da766c0a8763b3/skills/last30days",
     "pinned": false
   },
   {
@@ -75,13 +26,6 @@
     "provenance": "derived",
     "source": "https://github.com/tuttlebr/daedalus-agent/tree/f61ad643a0228258c18244079d1226344d9b1043/skills/network-health-check",
     "pinned": true
-  },
-  {
-    "name": "prose-editing",
-    "path": "skills/prose-editing/SKILL.md",
-    "provenance": "derived",
-    "source": "https://github.com/tuttlebr/daedalus-agent/tree/cb9872fb9f403800394b2d23cc057efc3048c6d0/skills/prose-editing",
-    "pinned": false
   },
   {
     "name": "unifi-network",

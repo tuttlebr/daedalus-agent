@@ -42,9 +42,8 @@ Before submitting, run the hooks on Python 3.12 as CI does:
 `uvx --from pre-commit==3.6.2 --python 3.12 pre-commit run --files <changed-files>`.
 Python hook results depend on the interpreter that runs pre-commit.
 
-Use [humanizer](skills/humanizer/SKILL.md) when writing or reviewing UI prose,
-including instructions that generate user-visible results. Keep labels and
-summaries short and concrete. A blocked automation should give the human two or
+Keep UI labels, summaries and generated results short and concrete.
+Preserve the reader's context, factual qualifications and output schema. A blocked automation should give the human two or
 three sentences: what is affected, the supported step they can take, and how to
 verify it. Assume the human owns an environment the agent can access only partly.
 Keep operational evidence and audit trails in backend records, out of the UI;

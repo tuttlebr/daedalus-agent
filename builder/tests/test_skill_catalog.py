@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,16 +23,8 @@ SKILLS = Path(__file__).resolve().parents[2] / "skills"
     [
         ("bubblewrap-agent-workflow", "sandbox publish files artifacts preview"),
         ("daily-summary", "briefing morning daily Daedalus weather"),
-        ("devops-engineer", "CI/CD Docker Terraform infrastructure deploy"),
-        ("email-inbox-triage", "Gmail inbox replies urgent message"),
-        ("espn-fantasy-football", "waiver lineup FAAB salary-cap drafts"),
-        ("fantasy-football-recap", "recap newsletter matchup newspaper preseason"),
-        ("humanizer", "UI AI-sounding autonomous tells voice"),
         ("image-creation", "image logo photo GIFs assets"),
-        ("kubernetes-specialist", "Helm K8s pods cluster patch"),
-        ("last30days", "trends research community web topic"),
         ("network-health-check", "health WAN outage client Wi-Fi"),
-        ("prose-editing", "rewrite prose proofread voice formatting"),
         ("unifi-network", "inventory identify naming MAC names"),
         ("unifi-network-setup", "TLS connector authentication bearer controller"),
         ("use-hue-api", "Hue lights RGB lighting REST"),
@@ -46,7 +39,15 @@ def test_task_keywords_find_the_owner(owner, terms):
         results = json.loads(asyncio.run(_list_skills(parser, term)))
         names = {item["name"] for item in results["skills"]}
         assert owner in names, (term, names)
-        if term in {"Helm", "connector", "health", "inventory", "lineup", "recap"}:
+        if term in {
+            "connector",
+            "health",
+            "inventory",
+            "RGB",
+            "sandbox",
+            "GIFs",
+            "briefing",
+        }:
             assert names == {owner}, (term, names)
 
 
@@ -67,15 +68,24 @@ def test_entire_catalog_and_resources_round_trip():
             assert result == (meta.directory / resource).read_text()
 
 
-def test_cross_skill_handoffs_load_target_instead_of_traversing():
+@pytest.mark.parametrize(
+    "name", sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md"))
+)
+def test_each_skill_loads_without_siblings(tmp_path, name):
+    shutil.copytree(SKILLS / name, tmp_path / name, symlinks=True)
+    parser = SkillParser(str(tmp_path))
+    parser.discover_skills()
+    assert parser.get_skill_names() == [name]
+    loaded = asyncio.run(_load_skill(parser, name))
+    assert loaded.startswith(parser.get_skill_instructions(name))
+    for resource in parser.list_skill_resources(name):
+        result = asyncio.run(_load_skill(parser, name, resource))
+        assert result == (SKILLS / name / resource).read_text()
+
+
+def test_resource_cannot_cross_into_another_installed_skill():
     parser = SkillParser(str(SKILLS))
     parser.discover_skills()
-    for source in SKILLS.glob("*/SKILL.md"):
-        import re
-
-        for target in re.findall(r"\]\(\.\./([^/]+)/SKILL\.md\)", source.read_text()):
-            assert target in parser.get_skill_names()
-            assert not asyncio.run(_load_skill(parser, target)).startswith("Error:")
     rejected = asyncio.run(
         _load_skill(parser, "daily-summary", "../unifi-network/SKILL.md")
     )
@@ -117,10 +127,10 @@ def test_daily_summary_bootstrap_contains_exact_canonical_references_once():
 @pytest.mark.parametrize(
     "name, reference",
     [
-        ("humanizer", "references/patterns.md"),
-        ("espn-fantasy-football", "references/drafts.md"),
         ("use-hue-api", "references/api-reference.json"),
-        ("fantasy-football-recap", "assets/newspaper-template.html"),
+        ("unifi-network", "references/client-identification.md"),
+        ("network-health-check", "references/device-states.md"),
+        ("bubblewrap-agent-workflow", "references/api-contract.md"),
     ],
 )
 def test_optional_resources_load_only_on_request(name, reference):

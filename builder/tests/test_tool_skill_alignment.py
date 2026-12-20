@@ -18,18 +18,22 @@ def configuration():
     return yaml.safe_load((ROOT / "backend/tool-calling-config.yaml").read_text())
 
 
-def test_hue_procedure_is_available_before_bridge_discovery():
+def test_dispatcher_names_each_shipped_skill_before_discovery():
     from agent_skills.skill_parser import SkillParser
 
     config = configuration()
     dispatcher = config["functions"]["agent_skills_tool"]
     assert "agent_skills_tool" in config["workflow"]["tools"]
     assert "load_skill" in dispatcher["enabled_operations"]
-    name = "use-hue-api"
-    assert name in dispatcher["description"]
     parser = SkillParser(str(ROOT / "skills"))
-    parser.discover_skills()
-    assert parser.get_skill_instructions(name)
+    shipped = {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
+    assert "use-hue-api" in shipped
+    assert {meta.name for meta in parser.discover_skills()} == shipped
+    for name in shipped:
+        assert re.search(
+            rf"(?<![\w-]){re.escape(name)}(?![\w-])", dispatcher["description"]
+        )
+        assert parser.get_skill_instructions(name)
 
 
 def test_all_native_tools_have_runtime_catalog_fixtures():

@@ -243,7 +243,7 @@ def test_shipped_workflow_leaves_automatic_routing_to_gateway():
     assert not config.request_model_profiles
     assert not config.skill_model_profiles
     selection = ModelSelection.resolve(config, {}, "daily_summary")
-    for name in ("daily-summary", "fantasy-football-recap", "kubernetes-specialist"):
+    for name in ("daily-summary", "image-creation", "network-health-check"):
         selection.skill_loaded(SkillLoadEvent(name), config)
     assert selection.alias(config, "daedalus") == "daedalus"
     assert selection.effective is None

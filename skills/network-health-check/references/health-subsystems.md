@@ -16,6 +16,6 @@ Trace the affected dependency chain, often upstream gateway → switch → AP/cl
 Do not force a WAN investigation for a purely local isolated-device symptom.
 Keep cause as a hypothesis until correlated with current evidence.
 
-For Kubernetes access issues, hand the site/device/path evidence to
-`kubernetes-specialist`; successful controller reads cannot establish NodePort,
-Cilium, VLAN routing or application authentication health.
+For Kubernetes access issues verify NodePort, Cilium policy, VLAN routing
+and application authentication separately from controller access. Use only
+authorized read-only evidence from the affected path.

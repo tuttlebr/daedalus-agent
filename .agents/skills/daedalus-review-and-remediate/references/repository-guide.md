@@ -198,13 +198,13 @@ checks affected by subsequent edits or new evidence.
 
 ## Skill maintenance evidence
 
-Use [capture](../../../../tools/skill-capture/capture.py) for evidence-only observations
-and [evaluation](../../../../tools/skill-eval/evaluate.py) for paired helper checks.
-`make skill-eval-image` prepares the immutable runtime; `make eval` mirrors the
-offline CI job: it runs the standard-library tests in `tools/skill-capture/tests/`,
-`tools/skill-eval/tests/`, `tools/skill-loop/tests/`, and `tools/skill-memory/tests/`,
-the skill-memory `check`, and then measures the installed and absent skill
-against committed baselines with no network access.
+Use [capture](../../../../tools/skill-capture/capture.py) for evidence only.
+`make skill-eval-image` prepares the pinned runtime. `make eval` runs offline
+tooling tests, provenance checks and a [paired helper evaluation](../../../../tools/skill-eval/evaluate.py).
+The adapter targets a retired scoreboard helper. Missing fixtures block that
+gate. Report the gap and keep its tests and baselines intact. For active
+procedures test catalog discovery, isolated loading and representative
+requests through the Agent.
 Use the [bounded loop](../../../../tools/skill-loop/README.md) only for skills with
 evaluation data, and [task-start retrieval](../../../../tools/skill-memory/README.md)
 for budgeted, provenance-linked skill context and reviewed promotion.

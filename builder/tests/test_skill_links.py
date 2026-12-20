@@ -112,3 +112,31 @@ def test_link_hook_runs_without_selected_filenames():
     )
     assert hook["always_run"] is True
     assert hook["pass_filenames"] is False
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "[Other](../../other/SKILL.md)",
+        "`agent_skills_tool(operation=load_skill, skill_name=other)`",
+        "`resource=../other/SKILL.md`",
+        '`resource="../other/SKILL.md"`',
+        '```json\n{"operation":"load_skill","skill_name":"other"}\n```',
+        '```json\n{"skill_name":"demo","resource":"../other/SKILL.md"}\n```',
+    ],
+)
+def test_installed_neighbor_is_not_a_runtime_dependency(
+    tmp_path, monkeypatch, instruction
+):
+    monkeypatch.setattr(links, "ROOT", tmp_path)
+    skills = tmp_path / "skills"
+    for name in ("demo", "other"):
+        (skills / name).mkdir(parents=True)
+        (skills / name / "SKILL.md").write_text(f"# {name}\n")
+    refs = skills / "demo/references"
+    refs.mkdir()
+    (refs / "guide.md").write_text(instruction)
+    errors = links.check(skills)
+    assert len(errors) == 1
+    assert "demo/references/guide.md" in errors[0]
+    assert "other" in errors[0]

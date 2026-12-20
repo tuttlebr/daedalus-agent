@@ -217,11 +217,9 @@ tool schema. Focused prompts and later steering keep their specified scope.
 The model must still follow up when feeds lack local coverage.
 
 Once ESPN exposes `get_matchups` during standard briefing research, the
-Agent prompts the model to check both in-season leagues in parallel. When
-the local skill loader is available, the request also includes the private
-identity section of `espn-fantasy-football`. Keep that section under
-`Resolve identity once`. The skill remains the single source of team IDs.
-If the section is missing, load the skill before making a league read. With
+Agent prompts the model to check both in-season leagues in parallel. Use
+confirmed IDs from the request or authorized personal context. An account
+default covers only one league. Report unresolved mappings as gaps. With
 one distinct league checked, the reminder asks for the other league. A bye,
 a failed read or two weeks of results for one league still leave the second
 league open. The reminder stops after both attempts, on steering or when

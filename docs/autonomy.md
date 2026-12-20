@@ -110,7 +110,7 @@ for review before **Apply JSON**. Omitted fields are preserved, invalid fields
 are rejected, and failed saves retain the upload for retry. JSON configures built-in responsibilities and custom tasks through the same
 schema. Tool availability and service permissions are checked again at execution.
 
-Workers load humanizer before writing public notes. Publication validation limits
+Workers receive writing guidance in the task prompt. Publication validation limits
 outcome notes to one paragraph, three sentences, 80 words and 600 characters.
 Routine success can use one sentence; blockers should name a supported owner
 step and verification. Proposal titles allow ten words/80 characters and benefits

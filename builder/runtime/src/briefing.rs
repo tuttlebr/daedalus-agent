@@ -120,10 +120,10 @@ impl MatchupChecks {
     pub fn guidance(&self) -> Option<&'static str> {
         match self.0.len() {
             0 => Some(
-                "For permitted in-season fantasy coverage, load espn-fantasy-football if needed. Use its two mappings to call get_matchups once per league in parallel. The account default covers only one league.",
+                "If permitted and in season, use confirmed private IDs to call get_matchups for both leagues in parallel. The default covers only one. Never guess IDs. Mention gaps in text fallback.",
             ),
             1 => Some(
-                "Only one fantasy league was checked. A bye or failed read covers only that league. If permitted and in season, use espn-fantasy-football to check the other league now. Keep verified rows and identify any missing league in coverage.",
+                "A bye or failed read covers one league. If permitted and in season, check the other league using its confirmed ID. Keep only verified rows. Mention gaps in text fallback.",
             ),
             _ => None,
         }
