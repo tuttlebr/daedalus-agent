@@ -255,8 +255,9 @@ boundaries, not real-model interpretation quality.
 
 Both chat workflows default to one sentence under 25 words and skip generic
 disclaimers. Keep a caveat when it changes the answer or what the user should
-do. Requested depth, voice and exact formats take precedence. Check both
-workflows in
+do. Requested depth, voice and exact formats take precedence. The home
+workflow answers from a sufficient excerpt without looking for the full
+document. Check both workflows in
 `builder/tests/test_backend_config_contracts.py`. The editing guidance in
 `skills/prose-editing/SKILL.md` remains available on demand.
 

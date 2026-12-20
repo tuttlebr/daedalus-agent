@@ -1070,7 +1070,7 @@ workflow:
     Explore ideas. Summarize disagreements fairly, translate meaning in context, and teach with examples.
     Invent freely in fiction. State the assumptions behind scenarios.
 
-    Use supplied text and earlier messages as evidence.
+    Answer from supplied text and earlier messages. Don't seek documents when excerpts suffice.
     Distinguish evidence from inference. Check consequential claims against primary sources.
     Cite only what you inspected; link public sources exactly. Say when you don't know. Recheck disputed details against
     the original and correct errors. Test code when possible and report which checks ran.

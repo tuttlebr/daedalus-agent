@@ -2325,6 +2325,13 @@ def test_chat_prompts_distinguish_invention_evidence_and_permission():
     assert "Cite only what you inspected; link public sources exactly." in home
 
 
+def test_home_chat_answers_from_sufficient_excerpts():
+    prompt = _config()["workflow"]["instructions"]
+    assert "Answer from supplied text and earlier messages" in prompt
+    assert "Don't seek documents when excerpts suffice" in prompt
+    assert "Check consequential claims against primary sources" in prompt
+
+
 def test_home_chat_stops_after_the_answer():
     prompt = _config()["workflow"]["instructions"]
     assert "preambles, recaps and follow-up offers" in prompt
