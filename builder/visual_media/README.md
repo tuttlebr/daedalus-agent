@@ -149,6 +149,12 @@ rules, exclusions, intended use, and ordered reference descriptions. Per-call
 The backend renders and validates the brief without a second chat-model call.
 Analysis and source-only daily summaries do not trigger image creation.
 
+For assisted edits, Create and chat ask the image model to keep every face
+in the input images unchanged, even if brief preparation fails. To edit a
+face, specify whose face and what to change. For example, “Make the person
+on the left smile” asks for a change to that expression alone. The prompt
+guides the model but cannot guarantee identical pixels.
+
 Create prepares the same brief with one streaming Responses call. The
 text model must finish successfully before Create uses the brief. A final
 snapshot can replace earlier text. `IMAGE_PROMPT_MODEL`,

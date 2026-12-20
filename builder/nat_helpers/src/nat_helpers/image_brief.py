@@ -195,7 +195,12 @@ def render_image_brief(
         segments.append(f"Image {index + 1}: {description}")
     if mode == "edit":
         segments.append(
-            "Apply the requested changes to the supplied image. Preserve everything else unless the current request says otherwise."
+            "Apply the requested changes to the supplied image and preserve everything else. "
+            "Keep every face in the input images unchanged, including identity, facial features "
+            "and proportions, expression, gaze, apparent age, skin tone and skin texture. "
+            "Do not retouch or redraw faces for a general enhancement or style change. "
+            "Apply only the facial changes explicitly requested by the user in this edit, "
+            "and only to the specified faces."
         )
     # Keep the user's literal request, including spelling and quoted text.
     segments.append(

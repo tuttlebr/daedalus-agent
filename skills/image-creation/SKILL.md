@@ -44,10 +44,10 @@ roles afresh.
 
 ## Prompt decisions
 
-Name the requested medium. For photography, describe framing, light, textures,
-and the desired level of retouching; use camera/lens cues for appearance rather
-than claiming a physical simulation. For illustration, logos, or diagrams,
-describe their own visual language instead of imposing photorealism.
+Name the requested medium. For photography, describe framing, light, textures
+and any retouching the user requested. Use camera and lens cues to describe
+appearance without claiming a physical simulation. For illustrations, logos
+or diagrams, describe their own visual language instead of imposing photorealism.
 
 Give concrete subject placement and negative space when layout matters. Put
 exact lettering in `exact_text`, keeping spelling and punctuation intact.
@@ -55,14 +55,28 @@ Describe placement and typography separately. Add exclusions only when the user
 requested them or they resolve a clear ambiguity; do not remove requested
 logos/text or invent blanket stylistic restrictions.
 
-For edits, specify what changes and what must remain. The latest request
-overrides previous preservation rules: rebuild the preserve list when the
-user changes composition, identity treatment, wording, or style. For multiple
-inputs, explain each input's role and how they combine.
+For edits, put the requested changes in `changes` and what must stay the same
+in `preserve`. Remove inherited constraints that conflict with the latest
+request. For multiple inputs, explain each input's role and how they combine.
 
 Use a clear initial brief and bounded corrections. Do not repeatedly generate
 variations unless the requested deliverable or a visible defect warrants it.
 Explore alternative concepts when the user asks for them.
+
+### Faces in input images
+
+Keep every face in every input image unchanged unless the user explicitly
+requests a facial edit. Preserve identity, facial features and proportions,
+expression, gaze, apparent age, skin tone and skin texture. Include these
+details in `preserve` for any faces present, including bystanders. When you
+have only metadata, don't assume who appears. For animations, apply the
+same rule in every frame.
+
+Do not retouch, smooth, reshape, redraw or replace faces as part of a general
+enhancement, lighting adjustment or style change. For an explicit facial edit,
+specify the target and requested change in `changes`. For example, “make the
+person on the left smile” changes only that expression. Preserve the rest of
+that face and every other face.
 
 ## Template and trend steering examples
 
@@ -78,9 +92,9 @@ its rotating share-card feed and reusable product-curated values. These are
 steering references, not requirements to reproduce the source examples. Do not
 blend unrelated recipes. When a recipe needs a source image, use
 `operation=edit`, put the primary `imageRef` first, describe its role in
-`references`, and preserve identity or structure only to the extent the recipe
-and user request require. Ask a recipe's follow-up question only when the user
-has not already supplied the answer.
+`references`, and follow the face preservation rule above. Skip any facial
+changes in a recipe that the user did not explicitly request. Ask a recipe's
+follow-up question only when the user has not already supplied the answer.
 
 ### Templates
 
@@ -92,17 +106,16 @@ the same treatment:
   enrich simple forms through a user-selected medium, material, color, texture,
   and lighting treatment.
 - **Stickers:** Turn the supplied subject into nine distinct meme-reaction
-  stickers in a square 3-by-3 sheet. Use exaggerated expressions, awkward poses,
+  stickers in a square 3-by-3 sheet. Use exaggerated gestures, awkward poses,
   playful emoji cues, lo-fi cutout character, and wide fully transparent gaps;
   exclude a background, cast shadows, and overlap.
 - **’80s flashback:** Preserve the person's recognizable identity, skin tone,
   and age while restyling hair, clothing, accessories, and surroundings for
   circa 1985. Use direct flash, faded color, soft analog grain, a red-orange date
   stamp, and no modern objects or lettering.
-- **Create a caricature:** Exaggerate the person's recognizable features and
-  depict their work through props and setting, using only conversation context
-  the user actually supplied. Keep the result affectionate and readable rather
-  than demeaning or cluttered.
+- **Create a caricature:** Exaggerate the pose and props. Exaggerate facial
+  features only if the user explicitly requests it. Depict the person's work
+  using details the user supplied. Keep the result affectionate and readable.
 - **Dorm redesign:** Preserve room geometry, viewpoint, openings, floor, and
   essential furniture while improving layout, storage, study ergonomics,
   lighting, wall treatment, comfort, and organization at believable scale. Ask
@@ -112,8 +125,8 @@ the same treatment:
   environment. Keep the composition energetic, comedic, and intentionally
   non-photorealistic.
 - **Underwater:** Make an extreme close underwater portrait just after entering
-  a clear pool: calm expression, suspended hair or fabric, refracted light, and
-  an ethereal weightless mood without signs of distress.
+  a clear pool. Use suspended hair or fabric and refracted light to create a
+  calm, weightless mood without signs of distress.
 - **Pin collection:** Create eight cohesive hyperreal enamel-pin designs in a
   4-by-5 composition based on known interests. Include a portrait pin, a single
   descriptive-word pin, and a name pin; use bold flat color and infer nothing
@@ -143,16 +156,14 @@ the same treatment:
   background, objects, crop, and composition exactly while correcting backlight,
   deep shadows, underexposure, or uneven illumination with soft, natural,
   flattering light and realistic skin texture.
-- **Studio headshot:** Use the user's supplied prompt as the canonical example:
-  “Transform this photo into an elevated fashion studio portrait. Choose a
-  complementing-color background that enhances the subject's skin tone. Keep a
-  tight head-and-shoulder composition with the subject centered and facing the
-  camera straight with an optimistic expression. Apply directional lighting
-  with subtle shadows. Preserve natural skin tones while making the image
-  polished, minimal, and editorial—like a magazine photoshoot.” Map this to an
-  edit that preserves identity and natural skin tone.
+- **Studio headshot:** Center the subject in a tight head-and-shoulders crop.
+  Use a complementary background, natural skin tones and directional light
+  with subtle shadows for a minimalist fashion portrait. With no input image,
+  pose the subject facing the camera with an optimistic expression. For an
+  edit, keep the original face, expression and gaze unless the user explicitly
+  asks to change them.
 - **Chibi stickers:** Redraw the supplied person as a vertical chibi sticker
-  pack on clean white, with a thick white cut line, varied cute expressions and
+  pack on clean white, with a thick white cut line, varied playful poses and
   activities, and very short reaction captions. Keep captions sparse enough to
   remain legible.
 - **Cross-section:** Turn the main subject into a scientifically plausible
@@ -201,9 +212,9 @@ the same treatment:
   few short magical or humorous headlines.
 - **Bobblehead:** Turn the subject into an intentionally mass-produced plastic
   soccer bobblehead with an oversized head, tiny body, molded texture, generic
-  country-inspired colors, ball, base, and a real stadium at early evening. Use
-  loose facial inspiration and exclude teams, brands, premium resin, porcelain,
-  anime styling, and pristine CGI character.
+  country-inspired colors, ball, base, and a real stadium at early evening.
+  Exclude teams, brands, premium resin, porcelain, anime styling, and pristine
+  CGI character.
 - **Infographic poster:** Recast the visible subject as a nineteenth-century
   botanical or scientific atlas plate: precise ink and crosshatching, idealized
   source colors on white, one main illustration, inset studies, guide lines,
@@ -269,9 +280,9 @@ Representative trend steering examples:
   period hair and wardrobe, a tight portrait, warm facial key light, magenta and
   cyan rims, a dark neon environment, and subtle analog grain. A follow-up such
   as “believable yearbook, no neon” replaces those lighting and backdrop values.
-- **Anime-style portrait:** Preserve the photographed person's identity cues
-  while translating them into playful anime linework, cel shading, expressive
-  features, and a coherent illustrated background.
+- **Anime-style portrait:** Use playful anime linework and cel shading for
+  clothing, hair and the illustrated background. Keep the face unchanged
+  unless the user asks to stylize it too.
 - **Action figure portrait:** Use the person's photo as identity reference for
   an original boxed 3D hero toy; request a missing display name, and include a
   pet sidekick only when supplied or requested.
@@ -331,7 +342,8 @@ the source-image and mask workflow for regional edits in Create.
 
 Inspect the returned image when an image-viewing/analysis tool is available.
 Check requested content, exact lettering, edit invariants, composition, and
-transparency. Do not assert those checks passed from the prompt alone.
+transparency. Compare each face with its source for unrequested changes.
+Do not assert those checks passed from the prompt alone.
 
 Return the exact generated-image Markdown reference from `visual_media_tool`
 so the frontend can render it. An error or failed persistence is not a

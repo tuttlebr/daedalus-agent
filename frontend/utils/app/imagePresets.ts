@@ -28,7 +28,7 @@ export const IMAGE_PRESETS: ImagePreset[] = [
       'Studio quality portrait with professional lighting and composition.',
     modes: ['generate', 'edit'],
     promptTemplate:
-      "Transform {{subject}} into an elevated fashion studio portrait. Choose a complementing-color background that enhances the subject's skin tone. Keep a tight head-and-shoulder composition with the subject centered and facing the camera straight with an optimistic expression. Apply directional lighting with subtle shadows. Preserve natural skin tones while making the image polished, minimal, and editorial—like a magazine photoshoot.",
+      "Turn {{subject}} into a fashion studio portrait. Center the subject in a tight head-and-shoulders crop. Use a complementary background, directional light and subtle shadows. Preserve natural skin tones. If there is no input image, have the subject face the camera with an optimistic expression. Otherwise, keep each person's face, gaze and original expression unchanged unless I explicitly ask for a facial change.",
     params: { quality: 'high', size: '1024x1024', output_format: 'png' },
   },
   {

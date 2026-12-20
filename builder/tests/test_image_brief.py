@@ -22,14 +22,17 @@ def prepare(**kwargs):
     )
 
 
-def test_exact_prompt_bypasses_skill_and_model_and_preserves_bytes(monkeypatch):
+@pytest.mark.parametrize("mode", ["generate", "edit"])
+def test_exact_prompt_bypasses_skill_and_model_and_preserves_bytes(monkeypatch, mode):
     planner = AsyncMock(side_effect=AssertionError("must not plan"))
     monkeypatch.setattr(mod, "_plan_brief", planner)
     monkeypatch.setattr(
         mod, "photography_guidance", lambda: pytest.fail("must not load")
     )
     prompt = '  Paint "HELLO"\nwith blue ink.  '
-    result = prepare(prompt=prompt, guidance="exact", preserve="face", use_model=True)
+    result = prepare(
+        mode=mode, prompt=prompt, guidance="exact", preserve="face", use_model=True
+    )
     assert result.prompt == result.originalPrompt == prompt
     assert result.guidance == "exact"
     planner.assert_not_called()
@@ -109,7 +112,28 @@ def test_create_and_chat_render_the_same_brief_once(monkeypatch):
     assert create.params == chat.params == {"quality": "high"}
     assert create.skillVersion == chat.skillVersion
     assert "photorealistic" not in create.prompt
+    assert "every face" not in create.prompt
     planner.assert_awaited_once()
+
+
+def test_create_and_chat_protect_all_faces_on_edits_and_allow_targeted_changes(
+    monkeypatch,
+):
+    refs = [{"imageId": "group"}, {"imageId": "backdrop"}]
+    brief = ImageBrief(references=["group photo", "new background"], preserve=[])
+    monkeypatch.setattr(mod, "_plan_brief", AsyncMock(return_value=brief))
+    request = dict(mode="edit", prompt="Replace the background.", refs=refs)
+    create = prepare(**request, use_model=True)
+    chat = prepare(**request, brief=brief)
+    assert create.prompt == chat.prompt
+    assert "Keep every face" in create.prompt
+    assert "expression" in create.prompt and "skin texture" in create.prompt
+
+    prompt = "Make only the person on the left smile."
+    followup = prepare(mode="edit", prompt=prompt, refs=refs[:1], parent=create)
+    assert "only the facial changes explicitly requested" in followup.prompt
+    assert followup.prompt.endswith(prompt)
+    assert followup.originalPrompt == prompt
 
 
 def test_sunburst_accepts_extended_quality_levels():
@@ -189,6 +213,7 @@ def test_preparation_failure_preserves_request_and_explicit_constraints(monkeypa
     assert result.warning
     assert "Make the coat blue" in result.prompt
     assert "face and pose" in result.prompt
+    assert "Keep every face" in result.prompt
 
 
 def test_reference_order_and_literal_lettering_are_preserved():

@@ -128,6 +128,11 @@ in Create and chat share `builder/nat_helpers/src/nat_helpers/image_edit_source.
 Keep these contracts, automatic chat quality, Create controls, and
 `skills/image-creation/SKILL.md` aligned.
 
+For assisted edits, `render_image_brief` keeps the instruction to preserve
+faces even when planning fails. Exact prompts bypass it. Check
+`frontend/utils/app/imagePresets.ts` too. Create keeps the draft when an
+upload switches it to Edit, so test presets before and after adding a photo.
+
 For Sandbox v1, `builder/migration/llm_sandbox_http_check.py` checks the
 model receipt and the publisher requests. Include a failed command with
 changing request IDs, a missing workspace file, a valid preview and

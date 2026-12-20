@@ -71,6 +71,27 @@ describe.each([
     expect(state.preserveList).toBe('face, red collar');
   });
 
+  it.each(['before', 'after'])(
+    'keeps faces unchanged when a photo is added %s choosing Studio Headshot',
+    (order) => {
+      const store = useImagePanelStore.getState();
+      store.clearAll();
+      store.setPrompt('our family');
+      const upload = () =>
+        act(() => store.addInputImages([{ imageId: 'group', sessionId: 's' }]));
+      if (order === 'before') upload();
+      apply('Studio Headshot');
+      if (order === 'after') upload();
+      const { mode, prompt } = useImagePanelStore.getState();
+      expect(mode).toBe('edit');
+      expect(prompt).toContain('our family');
+      expect(prompt).toContain('original expression unchanged');
+      expect(prompt).toMatch(
+        /If there is no input image,[^.]+optimistic expression/,
+      );
+    },
+  );
+
   it('drops a preserve list that another preset supplied', () => {
     useImagePanelStore.setState({
       mode: 'edit',
