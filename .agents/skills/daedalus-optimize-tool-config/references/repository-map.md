@@ -293,11 +293,13 @@ request. Check an unselected sibling write and an allowed write with verificatio
 and switches to submission at exhaustion. In the worker, verify that only
 tasks with the selected Kubernetes listing tool get its coverage guidance.
 
-Both chat workflows default to one sentence under 25 words and skip generic
-disclaimers. Keep a caveat when it changes the answer or what the user should
-do. Requested depth, voice and exact formats take precedence. The home
-workflow answers from a sufficient excerpt without looking for the full
-document. Check both workflows in
+Both chat workflows share six writing rules in the paragraph before the
+answer instructions. Keep the rules within 50 words and preserve the
+exception for awkward or unclear prose. Both workflows default to one
+sentence under 25 words and skip generic disclaimers. Keep a caveat when
+it changes the answer or what the user should do. Requested depth, voice
+and exact formats take precedence. The home workflow answers from a
+sufficient excerpt without looking for the full document. Check both workflows in
 `builder/tests/test_backend_config_contracts.py`.
 
 The shipped Kubernetes group preauthorizes its explicit allowlist with

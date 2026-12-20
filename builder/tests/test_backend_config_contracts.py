@@ -2343,6 +2343,23 @@ def test_home_chat_stops_after_the_answer():
     assert "## Communication style" not in prompt
 
 
+def test_chat_prompts_share_plain_english_writing_rules():
+    home = _config(CONFIG)["workflow"]["instructions"]
+    local = _config(LOCAL_CHAT_CONFIG)["workflow"]["instructions"]
+    rules = home.splitlines()[-2]
+    assert rules == local.splitlines()[-2]
+    for cue in (
+        "Avoid stock metaphors, similes and other figures of speech",
+        "Use short words when they fit",
+        "Cut needless words",
+        "Use the active voice when possible",
+        "foreign phrases, scientific terms and jargon with everyday English",
+        "when the meaning stays the same",
+        "Break these style rules to avoid awkward or unclear prose",
+    ):
+        assert cue in rules
+
+
 def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
     for path in (CONFIG, LOCAL_CHAT_CONFIG):
         output = _config(path)["workflow"]["instructions"].splitlines()[-1]
@@ -2387,7 +2404,9 @@ def test_workflow_instructions_stay_focused_and_tool_schema_neutral():
     for path, word_budget in ((CONFIG, 260), (LOCAL_CHAT_CONFIG, 145)):
         config = _config(path)
         prompt = config["workflow"]["instructions"]
-        assert len(prompt.split()) <= word_budget, path
+        writing_rules = prompt.splitlines()[-2]
+        assert len(writing_rules.split()) <= 50, path
+        assert len(prompt.split()) - len(writing_rules.split()) <= word_budget, path
         for tool_name in config["workflow"]["tools"]:
             assert tool_name not in prompt, (path, tool_name)
 
