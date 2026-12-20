@@ -2325,20 +2325,21 @@ def test_chat_prompts_distinguish_invention_evidence_and_permission():
     assert "Cite only what you inspected; link public sources exactly." in home
 
 
-def test_home_chat_leaves_style_and_length_to_the_request():
+def test_home_chat_stops_after_the_answer():
     prompt = _config()["workflow"]["instructions"]
-    assert "Answer directly. Match the requested depth and voice." in prompt
+    assert "preambles, recaps and follow-up offers" in prompt
+    assert "Stop after the answer" in prompt
     assert "ASD-STE100" not in prompt
     assert "## Communication style" not in prompt
-    assert "under 25 words" not in prompt
 
 
-def test_local_chat_defaults_to_brief_answers_and_both_honor_requested_detail():
-    local = _config(LOCAL_CHAT_CONFIG)["workflow"]["instructions"]
-    assert "Answer directly, usually in one sentence under 25 words" in local
-    assert "Then state any condition, limit, or fallback that governs it" in local
+def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
     for path in (CONFIG, LOCAL_CHAT_CONFIG):
         output = _config(path)["workflow"]["instructions"].splitlines()[-1]
+        assert "Answer directly. Default to one sentence under 25 words" in output, path
+        assert "Skip generic disclaimers" in output, path
+        assert "Include only caveats that change the answer or action" in output, path
+        assert "Then state any condition, limit, or fallback" not in output, path
         assert "Match the requested depth and voice" in output, path
         assert (
             "For exact values or formats, return only the requested content" in output

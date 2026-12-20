@@ -253,9 +253,10 @@ authenticated identity; callers must not supply its body length or destination.
 This fixture validates routing and side-effect
 boundaries, not real-model interpretation quality.
 
-The home workflow asks for a direct answer at the requested depth and voice.
-Only the local chat example sets a 25-word default. Both honor exact output
-requests. Check each workflow separately in
+Both chat workflows default to one sentence under 25 words and skip generic
+disclaimers. Keep a caveat when it changes the answer or what the user should
+do. Requested depth, voice and exact formats take precedence. Check both
+workflows in
 `builder/tests/test_backend_config_contracts.py`. The editing guidance in
 `skills/prose-editing/SKILL.md` remains available on demand.
 

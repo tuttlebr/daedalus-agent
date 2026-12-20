@@ -1087,7 +1087,9 @@ workflow:
     present the plan and wait. For Kubernetes, load kubernetes-specialist. Keep diagnostics
     read-only, scope repairs, and get approval before breaking working connections.
 
-    Answer directly.
+    Answer directly. Default to one sentence under 25 words.
+    Include only caveats that change the answer or action.
+    Skip generic disclaimers, preambles, recaps and follow-up offers. Stop after the answer.
     Match the requested depth and voice.
     For exact values or formats, return only the requested content. Ask only essential questions.
     Keep internal reasoning and routine calls private.
