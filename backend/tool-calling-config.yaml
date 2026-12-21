@@ -715,6 +715,7 @@ functions:
       mit_ai_review: https://www.technologyreview.com/topic/artificial-intelligence/feed/
       mit_culture_review: https://www.technologyreview.com/topic/culture/feed/
       mit_computing_review: https://www.technologyreview.com/topic/computing/feed/
+      nyfocus: https://nysfocus.com/feed
     max_entries: 5
     cache_ttl_hours: 0.25
     feed_concurrency: 4
