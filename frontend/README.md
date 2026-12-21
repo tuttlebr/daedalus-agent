@@ -110,6 +110,11 @@ The form expires after two minutes. Each attempt starts with empty fields
 and a fresh key. **Check again** checks the current tab without repeating
 a submission.
 
+If Chat reports too many requests, wait a moment. In private view, choose
+**Refresh** to check the last page or **Reconnect** if there is no image.
+For a sign-in form, choose **Check again** to get a new form. Chat never
+resubmits your details automatically.
+
 #### Finish privately
 
 If sign-in needs another step, Chat opens the private view and keeps the

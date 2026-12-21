@@ -14,6 +14,7 @@ import { Button, IconButton, Input } from '@/components/primitives';
 
 import {
   type Challenge,
+  SignInRateLimitError,
   decodeBase64,
   encryptCommand,
   signInRequest,
@@ -248,7 +249,16 @@ export function PrivateBrowserView({
       setFrame(next);
     } catch (cause) {
       if (!active.current) return;
-      if (cause instanceof RangeError && command.op === 'fill') {
+      if (cause instanceof SignInRateLimitError) {
+        // Keep the last frame and its token. A new command still has to
+        // pass the worker's single-use token and page identity checks.
+        watchUntil.current = 0;
+        setError(
+          frame
+            ? 'Too many website requests. Wait a moment, then choose Refresh to check the page.'
+            : 'Too many website requests. Wait a moment, then choose Reconnect.',
+        );
+      } else if (cause instanceof RangeError && command.op === 'fill') {
         setError('This value is too long. Use a shorter value.');
       } else {
         challenge.current = undefined;
@@ -443,8 +453,10 @@ export function PrivateBrowserView({
               and try again.
             </p>
           )}
-          {!busy && !frame.skipped && <PasswordFeedback frame={frame} />}
-          {codeEntered && (
+          {!busy && !error && !frame.skipped && (
+            <PasswordFeedback frame={frame} />
+          )}
+          {!error && codeEntered && (
             <p role="status">
               Code entered. Follow the site’s instructions to finish.
             </p>

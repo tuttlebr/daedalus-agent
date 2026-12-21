@@ -408,6 +408,15 @@ routes and the handlers. See [compatibility API](../../docs/compatibility-api.md
   clients, and list the controller's CIDRs in `nginx.config.trustedProxyCidrs`
   so nginx's own per-IP limits do too. Without them, those limits apply to the
   Ingress address shared by every browser.
+- Each private browser command and frame refresh posts to
+  `/api/chat/website-sign-in`. Its separate per-IP limit uses
+  `nginx.config.resourceLimits.apiRate` and `apiBurst`. Keep the exact route
+  ahead of any general chat rules in a custom proxy. Charging frames to
+  `chatStartRate` can block a login and the chat that resumes after it.
+- Gateway updates keep the existing nginx pod available until its replacement
+  is ready. Allow capacity for one extra pod. With `nginx.imageVolume.enabled`,
+  the chart keeps the previous `Recreate` strategy so the two pods never
+  compete for the same volume.
 - `make deploy` restarts the application workloads through `forceRedeploy`;
   Redis is excluded and rolls only when its image, init configuration, or auth
   or TLS configuration changes, including writes to its external Secrets.

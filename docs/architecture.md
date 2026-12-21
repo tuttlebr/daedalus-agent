@@ -476,7 +476,9 @@ site or a detected password or code field switches the return to a clean
 tab. Reconnecting keeps that restriction.
 
 [Website sign-in](../frontend/README.md#website-sign-in) runs separately from
-the chat queue. The [dialog](../frontend/components/chat/WebsiteSignIn.tsx)
+the chat queue. The [nginx gateway](../helm/daedalus/templates/config-nginx.yaml)
+counts private commands and frame refreshes against a separate per-IP limit.
+Only the follow-up chat consumes a chat start. The [dialog](../frontend/components/chat/WebsiteSignIn.tsx)
 requests a one-use public key for the open form. It displays the HTTPS origin
 and encrypts both fields with that origin as the RSA-OAEP label. For a
 site-managed form the worker returns `mode: "site"`. Chat requires consent
@@ -509,6 +511,8 @@ supplies a fresh AES-GCM key for the next image. The worker checks a
 single-use token from the previous image. A passive update uses a fresh
 token without extending the idle limit. Chat stops automatic updates on
 an editable field or after 30 seconds. Reconnecting replaces the key.
+On HTTP 429, Chat stops polling and keeps the last private frame available
+for a manual refresh. It never retries a command or resubmits credentials.
 Hiding the dialog leaves the tab private. Discard closes the tab. Returning
 control requires the original origin. For sign-in the worker opens that site's home
 page with its cookies in a clean context, just as it does after a completed

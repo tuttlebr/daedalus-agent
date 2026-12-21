@@ -193,8 +193,8 @@ def _frontend_budget_seconds(path: str, constant: str) -> int:
     return int(match.group(1).replace("_", "")) // 1000
 
 
-def _nginx_conf():
-    rendered = render()
+def _nginx_conf(*values):
+    rendered = render(*values)
     for item in rendered:
         if item["kind"] != "ConfigMap":
             continue
@@ -204,12 +204,60 @@ def _nginx_conf():
     raise AssertionError("nginx configuration not rendered")
 
 
-def _location_read_timeout(conf: str, location: str) -> int:
+def _location(conf: str, location: str) -> str:
     block = re.search(rf"location {re.escape(location)} \{{(.*?)\n    \}}", conf, re.S)
     assert block, f"no nginx location block for {location}"
-    timeout = re.search(r"proxy_read_timeout (\d+)s;", block.group(1))
+    return block.group(1)
+
+
+def _location_read_timeout(conf: str, location: str) -> int:
+    timeout = re.search(r"proxy_read_timeout (\d+)s;", _location(conf, location))
     assert timeout, f"no proxy_read_timeout in {location}"
     return int(timeout.group(1))
+
+
+@pytest.mark.parametrize("image_volume", [False, True])
+def test_nginx_keeps_a_ready_gateway_unless_sharing_the_image_volume(image_volume):
+    resources = render(f"nginx.imageVolume.enabled={str(image_volume).lower()}")
+    gateway = next(
+        r
+        for r in resources
+        if r["kind"] == "Deployment" and r["metadata"]["name"].endswith("-nginx")
+    )
+    strategy = gateway["spec"]["strategy"]
+    if image_volume:
+        assert strategy == {"type": "Recreate"}
+    else:
+        assert strategy == {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
+        }
+
+
+@pytest.mark.parametrize("restricted", ["true", "false"])
+def test_private_browser_frames_do_not_consume_chat_starts(restricted):
+    conf = _nginx_conf(
+        f"nginx.config.restrictedMode={restricted}",
+        "nginx.config.resourceLimits.apiRate=150r/m",
+        "nginx.config.resourceLimits.apiBurst=23",
+        "frontend.service.port=8085",
+    )
+    sign_in = _location(conf, "= /api/chat/website-sign-in")
+    assert (
+        "limit_req_zone $binary_remote_addr zone=website_sign_in_per_ip:10m rate=150r/m;"
+        in conf
+    )
+    assert "limit_req zone=website_sign_in_per_ip burst=23 nodelay;" in sign_in
+    assert "chat_starts_per_ip" not in sign_in
+    assert "limit_conn executions_total " in sign_in
+    assert (
+        "proxy_pass http://fixture-daedalus-frontend.default.svc.cluster.local:8085;"
+        in sign_in
+    )
+    assert "proxy_next_upstream off;" in sign_in
+    assert "limit_req zone=chat_starts_per_ip " in _location(conf, "/api/chat")
+    assert "limit_req zone=login_per_ip " in _location(conf, "= /api/auth/login")
+    assert "limit_req zone=api_per_ip " in _location(conf, "/api/")
 
 
 @pytest.mark.parametrize(

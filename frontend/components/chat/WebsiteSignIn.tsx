@@ -13,6 +13,7 @@ import { ModalSurface } from '@/components/surfaces/ModalSurface';
 import { PrivateBrowserView } from './PrivateBrowserView';
 import {
   type Challenge,
+  SignInRateLimitError,
   encryptCommand,
   signInRequest,
 } from './signInTransport';
@@ -23,6 +24,9 @@ type Screen =
   | { kind: 'form'; challenge: Challenge }
   | { kind: 'problem'; origin?: string; message: string }
   | { kind: 'private'; start?: Challenge; notice?: string };
+
+const rateLimited =
+  'Too many sign-in requests. Wait a moment, then choose Check again for a fresh form.';
 
 function unavailable(reason: string, origin?: string) {
   switch (reason) {
@@ -124,9 +128,15 @@ export function WebsiteSignIn({
           message: unavailable(result.reason, result.origin),
         });
       else setScreen({ kind: 'form', challenge: result });
-    } catch {
+    } catch (cause) {
       if (generation.current === id)
-        setScreen({ kind: 'problem', message: unavailable('') });
+        setScreen({
+          kind: 'problem',
+          message:
+            cause instanceof SignInRateLimitError
+              ? rateLimited
+              : unavailable(''),
+        });
     }
   }
 
@@ -155,10 +165,12 @@ export function WebsiteSignIn({
         return await prepare();
       if (result.reason) throw new Error();
       setScreen({ kind: 'private', start: result });
-    } catch {
+    } catch (cause) {
       if (id === generation.current)
         setError(
-          'Couldn’t open that page. Check the address or try the site’s homepage.',
+          cause instanceof SignInRateLimitError
+            ? 'Too many sign-in requests. Wait a moment, then open the website again.'
+            : 'Couldn’t open that page. Check the address or try the site’s homepage.',
         );
     } finally {
       sending.current = false;
@@ -219,7 +231,9 @@ export function WebsiteSignIn({
       setScreen({
         kind: 'problem',
         message:
-          'Sign-in could not be confirmed. Check the tab before trying again.',
+          cause instanceof SignInRateLimitError
+            ? rateLimited
+            : 'Sign-in could not be confirmed. Check the tab before trying again.',
       });
     } finally {
       sending.current = false;

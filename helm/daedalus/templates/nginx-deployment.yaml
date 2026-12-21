@@ -9,7 +9,14 @@ spec:
   replicas: 1
   revisionHistoryLimit: 3
   strategy:
+    {{- if .Values.nginx.imageVolume.enabled }}
     type: Recreate
+    {{- else }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+    {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "daedalus.name" . }}

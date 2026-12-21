@@ -6,6 +6,10 @@ export interface Challenge {
   mode?: 'site';
 }
 
+// The gateway can reject a request before it reaches the browser worker.
+// Leave the next action to the owner, even for a passive frame refresh.
+export class SignInRateLimitError extends Error {}
+
 export async function signInRequest(
   conversationId: string,
   operation:
@@ -32,6 +36,10 @@ export async function signInRequest(
     },
     38000,
   );
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => {});
+    throw new SignInRateLimitError();
+  }
   if (response.status === 422) {
     const { reason, origin } = await response.json();
     if (reason) return { reason, origin };

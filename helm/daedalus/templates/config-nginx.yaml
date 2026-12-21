@@ -49,6 +49,7 @@ limit_req_zone $binary_remote_addr zone=uploads_per_ip:10m rate={{ .Values.nginx
 limit_req_zone $chat_rate_limit_key zone=chat_starts_per_ip:10m rate={{ .Values.nginx.config.resourceLimits.chatStartRate }};
 limit_req_zone $binary_remote_addr zone=websockets_per_ip:10m rate={{ .Values.nginx.config.resourceLimits.websocketRate }};
 limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate={{ .Values.nginx.config.resourceLimits.apiRate }};
+limit_req_zone $binary_remote_addr zone=website_sign_in_per_ip:10m rate={{ .Values.nginx.config.resourceLimits.apiRate }};
 {{- if .Values.compatibilityApi.enabled }}
 limit_req_zone $binary_remote_addr zone=compat_api_per_ip:10m rate={{ .Values.compatibilityApi.rate }};
 {{- end }}
@@ -306,6 +307,20 @@ server {
         client_max_body_size {{ .Values.nginx.config.imageUploadMaxBodySize | default "41M" }};
         proxy_pass {{ ._frontendHTTPUpstream }};
         proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # The private browser posts a command for each frame, including passive
+    # refreshes. Keep those requests separate from the chat that resumes it.
+    location = /api/chat/website-sign-in {
+        limit_req zone=website_sign_in_per_ip burst={{ .Values.nginx.config.resourceLimits.apiBurst }} nodelay;
+        limit_conn executions_total {{ .Values.nginx.config.resourceLimits.executionsTotal }};
+        proxy_pass {{ ._frontendHTTPUpstream }};
+        proxy_http_version 1.1;
+        proxy_next_upstream off;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
