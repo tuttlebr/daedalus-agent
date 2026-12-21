@@ -28,6 +28,7 @@ pub fn digest(value: &Value) -> String {
 pub fn identity(prepared: &PreparedRun, workflow: &Value) -> String {
     let context: serde_json::Map<String, Value> = [
         "daily_summary_discovery_queries",
+        "daily_summary_feed_queries",
         "max_history",
         "max_history_tokens",
         "context_management_enabled",
@@ -80,6 +81,13 @@ mod tests {
         assert_ne!(
             original,
             identity(&run, &json!({"tool_output_compaction_enabled":false}))
+        );
+        assert_ne!(
+            original,
+            identity(
+                &run,
+                &json!({"daily_summary_feed_queries":[{"query":"wildlife","feed_scope":"aldf"}]})
+            )
         );
         run.instructions.push_str(" and cite sources");
         assert_ne!(original, identity(&run, &json!({})));

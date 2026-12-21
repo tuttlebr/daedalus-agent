@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import rss_feed.rss_feed_function as rss
+import yaml
 from cachetools import TTLCache
 from pydantic import ValidationError
 
@@ -215,6 +216,45 @@ def test_batch_discovery_overlaps_fetches_and_omits_article_conversion(monkeypat
             assert datetime.fromisoformat(source["fetched_at"]).tzinfo is not None
         harness.article.assert_not_awaited()
         assert harness.client_creations == harness.closed == 2
+
+    asyncio.run(run())
+
+
+def test_daily_summary_batch_keeps_distinct_candidates_when_one_feed_fails(monkeypatch):
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / "backend/tool-calling-config.yaml").read_text())
+    tool = config["functions"]["curated_feed_search_tool"]
+    queries = config["workflow"]["daily_summary_feed_queries"]
+    feeds = {scope: f"https://8.8.8.8/{scope}" for scope in tool["feeds"]}
+
+    async def run():
+        harness = FeedHarness()
+        harness.fail_scopes.add(queries[0]["feed_scope"])
+        async with harness.registered(
+            monkeypatch, feeds=feeds, max_batch_queries=tool["max_batch_queries"]
+        ) as info:
+            request = info.input_schema(mode="discover", queries=queries, top_k=3)
+            batch = json.loads(await info.ainvoke(request))
+
+        assert batch["success"] and not batch["article_content_verified"]
+        assert len(batch["results"]) > 1
+        assert sorted(harness.fetches) == sorted(
+            feeds[q["feed_scope"]] for q in queries
+        )
+        for query, result in zip(queries, batch["results"], strict=True):
+            scope = query["feed_scope"]
+            assert result["query"] == query["query"]
+            if scope in harness.fail_scopes:
+                assert result["status"] == "unavailable"
+                assert not result["sources"]
+                continue
+            assert result["status"] == "ok"
+            assert len(result["sources"]) == 3
+            for source in result["sources"]:
+                assert source["feed_scope"] == scope
+                assert source["url"].startswith(f"{feeds[scope]}/")
+                assert source["evidence"] == "feed_summary"
+        harness.article.assert_not_awaited()
 
     asyncio.run(run())
 

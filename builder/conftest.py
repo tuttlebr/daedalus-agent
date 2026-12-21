@@ -72,6 +72,7 @@ for _mod_name in _EXTERNAL_MOCKS:
 # tests from accessing it (pytest 9.2 and newer).
 for _mod_name, _attributes in {
     "fastapi": ("APIRouter",),
+    "fastfeedparser": ("parse",),
     "pymilvus": ("DataType", "MilvusClient"),
     "redis": ("from_url", "RedisError"),
 }.items():

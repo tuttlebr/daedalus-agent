@@ -222,12 +222,25 @@ health details. It checks source references and dates for personal updates,
 links each team row to its schedule and requires ESPN for fantasy scores.
 The model remains responsible for checking the facts against those sources.
 
-For a standard interactive request such as “Fetch my daily summary,” the
-Agent uses `workflow.daily_summary_discovery_queries` on the first eligible
-discovery call after the daily skill loads. It uses public categories in
-the source plan and checks the resulting arguments against the advertised
-tool schema. Focused prompts and later steering keep their specified scope.
-The model must still follow up when feeds lack local coverage.
+For a standard interactive request such as “Fetch my daily summary,”
+the [sourcing guide](../skills/daily-summary/references/research-and-sourcing.md)
+directs the model to request permitted RSS and web searches together.
+After the skill loads, the Agent handles the two requests independently.
+
+- The first RSS discovery keeps the model’s named feeds and queries. If
+  every scope is `auto` or omitted, the Agent uses the public topic and
+  feed pairs in `workflow.daily_summary_feed_queries` when configured.
+  Keep the pairs within the feed tool’s batch limit. Article reads and
+  later discovery calls keep their arguments.
+- The first broad web search uses `workflow.daily_summary_discovery_queries`
+  for local news, field conditions, music, science fiction and engineering.
+  Targeted lookups with domain or date filters keep their scope.
+
+The Agent checks both batches against the advertised schemas. These
+defaults never initiate a call and do not apply to focused requests or
+after steering. Discovery yields leads. The model must check the publication
+date and article, combine duplicate coverage and fill material gaps from
+permitted sources.
 
 Once ESPN exposes `get_matchups` during standard briefing research, the
 Agent prompts the model to check both in-season leagues in parallel. Use

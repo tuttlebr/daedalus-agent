@@ -606,7 +606,7 @@ impl Agent {
             .map(|p| p.config.workflow())
             .or_else(|| legacy_context.as_ref().map(|(cfg, _)| cfg.workflow()));
         let mut edition_day = None;
-        let mut discovery_started = false;
+        let mut discovery = crate::briefing::Discovery::default();
         let mut matchups = crate::briefing::MatchupChecks::default();
         let mut weather_backup = None;
         let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
@@ -1458,21 +1458,15 @@ impl Agent {
                         && standard_edition
                     {
                         args["research_question"] = json!(format!(
-                            "Daily briefing {day}. Local changes, outdoor photography, music, science fiction, systems engineering, weather, team scores, fantasy scores and permitted personal plans."
+                            "Daily briefing {day}. Current news on local changes, birding, photography, music, science fiction, systems engineering, energy and wildlife policy. Weather, team scores, fantasy scores and permitted personal plans."
                         ));
                         changed = true;
                     }
                     if standard_edition
-                        && !discovery_started
                         && let Some(w) = workflow
-                        && let Some(batch) = crate::briefing::discovery(
-                            name,
-                            args,
-                            &w["daily_summary_discovery_queries"],
-                        )
+                        && let Some(batch) = discovery.batch(name, args, w)
                     {
                         *args = batch;
-                        discovery_started = true;
                         changed = true;
                     }
                 }
@@ -2991,6 +2985,8 @@ mod tests {
                     "properties":{"edition":{"type":"object"}}}}],
             "curated_feed_search_tool":[{"name":"curated_feed_search_tool","description":"Discover.",
                 "parameters":{"type":"object","required":["queries","mode"]}}],
+            "perplexity_search_tool":[{"name":"perplexity_search_tool","description":"Search.",
+                "parameters":{"type":"object","required":["query"]}}],
             "source_verifier_tool":[{"name":"source_verifier_tool","description":"Plan.",
                 "parameters":{"type":"object","required":["research_question","operation"]}}],
             "nws_weather_tool":[{"name":"nws_weather_tool","description":"Weather.",
@@ -4700,6 +4696,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn briefing_feed_and_web_batches_are_independent_in_either_order() {
+        let feeds = json!([
+            {"query":"Wildlife rulings","feed_scope":"aldf"},
+            {"query":"Energy policy","feed_scope":"nyfocus"}
+        ]);
+        let topics = json!(["Local", "Birds", "Music", "Science fiction", "Engineering"]);
+        for web_first in [false, true] {
+            let mut batch = vec![
+                call(
+                    "feeds",
+                    "curated_feed_search_tool",
+                    r#"{"mode":"discover","queries":[{"query":"generic"}]}"#,
+                ),
+                call("web", "perplexity_search_tool", r#"{"query":"generic"}"#),
+            ];
+            if web_first {
+                batch.reverse();
+            }
+            let outcome = run_scripted(
+                // Both searches use the HTTP fixture, never an external service.
+                json!({"lookup_tool":{"_type":"webscrape"},"curated_feed_search_tool":{"_type":"rss_feed"},
+                    "perplexity_search_tool":{"_type":"webscrape"}}),
+                json!({"tools":["lookup_tool","curated_feed_search_tool","perplexity_search_tool"],
+                    "daily_summary_discovery_queries":topics, "daily_summary_feed_queries":feeds}),
+                "Fetch my daily summary",
+                vec![
+                    completed(vec![call("skill","lookup_tool",r#"{"query":"fixture skill"}"#)]),
+                    completed(batch),
+                    completed(vec![text("Done.")]),
+                ],
+                json!({}), None, json!({})
+            ).await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.tool_calls.len(), 3, "{}", outcome.stream);
+            let searches: Vec<_> = outcome.tool_calls[1..]
+                .iter()
+                .map(|c| &c["arguments"])
+                .collect();
+            assert!(
+                searches.iter().any(|args| args["queries"] == feeds),
+                "{searches:?}"
+            );
+            assert!(
+                searches.iter().any(|args| args["query"] == topics),
+                "{searches:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn briefing_research_and_backup_when_even_text_synthesis_stalls() {
         // Use the fixture HTTP peer for the weather receipt as well. The native
         // NWS client validates real coordinates and must not contact a live service.
@@ -4711,24 +4757,20 @@ mod tests {
             "Fetch my daily summary",
             vec![
             completed(vec![call("skill","lookup_tool",r#"{"query":"fixture skill"}"#)]),
-            completed(vec![call("plan","source_verifier_tool",r#"{"operation":"plan_sources","research_question":"PRIVATE_LEAGUE"}"#)]),
-            completed(vec![call("feeds","curated_feed_search_tool",r#"{"mode":"discover","queries":[{"query":"vendor"}]}"#)]),
+            completed(vec![call("plan","source_verifier_tool",r#"{"operation":"plan_sources","research_question":"PRIVATE_LEAGUE","disabled_sources_json":"[\"perplexity_search\"]"}"#)]),
+            completed(vec![call("feeds","curated_feed_search_tool",r#"{"mode":"discover","queries":[{"query":"GPU scheduling","feed_scope":"huggingface"}],"top_k":2}"#)]),
             completed(vec![call("weather","nws_weather_tool",r#"{"query":"fixture weather"}"#)]),
             None,None],json!({"request_timeout":1,"max_retries":0}),None,json!({})
         ).await;
         assert_eq!(outcome.tool_calls.len(), 4, "{}", outcome.stream);
         outcome.result.unwrap();
-        assert!(
-            !outcome.tool_calls[1]["arguments"]
-                .to_string()
-                .contains("PRIVATE_LEAGUE")
-        );
+        let plan = &outcome.tool_calls[1]["arguments"];
+        assert!(!plan.to_string().contains("PRIVATE_LEAGUE"));
+        assert!(plan["research_question"].as_str().unwrap().contains("news"));
+        assert_eq!(plan["disabled_sources_json"], r#"["perplexity_search"]"#);
         assert_eq!(
-            outcome.tool_calls[2]["arguments"]["queries"]
-                .as_array()
-                .unwrap()
-                .len(),
-            5
+            outcome.tool_calls[2]["arguments"],
+            json!({"mode":"discover","queries":[{"query":"GPU scheduling","feed_scope":"huggingface"}],"top_k":2})
         );
         assert_eq!(outcome.requests.len(), 6);
         assert_eq!(outcome.requests[5]["tool_choice"], "none");

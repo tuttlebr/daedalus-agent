@@ -252,7 +252,10 @@ def test_validator_rejects_identity_policy_or_fixed_lead_drift(tmp_path):
             'data-desk-key="culture-leisure"',
             1,
         )
-        .replace('data-policy-version="2026-12-17"', 'data-policy-version="old"')
+        .replace(
+            f'data-policy-version="{_policy()["policy_version"]}"',
+            'data-policy-version="old"',
+        )
     )
 
     result, report = _run_validator(tmp_path, html)

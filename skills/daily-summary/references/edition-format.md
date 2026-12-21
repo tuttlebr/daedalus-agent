@@ -9,7 +9,7 @@ plain language for unknowns. Never encode the edition as a string.
 ```json
 {
   "format": "daily-daedalus/v1",
-  "policy_version": "2026-12-17",
+  "policy_version": "2026-12-21",
   "generated_at": {
     "iso": "2026-10-02T08:11:00-04:00",
     "display": "Friday, October 2, 2026 · 8:11 a.m. EDT",

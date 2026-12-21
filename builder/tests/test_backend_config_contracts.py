@@ -1035,11 +1035,13 @@ def test_daily_summary_uses_a_narrow_catalog_and_reserved_synthesis_phase():
         "agent_skills_tool",
         "briefing_renderer_tool",
         "calendar_mcp_server",
+        "curated_feed_search_tool",
         "current_datetime_tool",
         "espn_mcp_server",
         "get_memory",
         "gmail_mcp_server",
         "k8s_mcp_server",
+        "perplexity_search_tool",
         "source_verifier_tool",
     } <= daily_tools
     assert {
@@ -1071,6 +1073,27 @@ def test_daily_summary_uses_a_narrow_catalog_and_reserved_synthesis_phase():
     # Daily briefings stalled below 128 rounds; the runtime rejects more than
     # 512 (builder/runtime/src/config.rs), so a deployable value lies between.
     assert 128 <= workflow["max_iterations"] <= 512
+
+
+def test_daily_feed_choices_match_the_shipped_catalog_and_public_interests():
+    config = _config()
+    tool = config["functions"]["curated_feed_search_tool"]
+    queries = config["workflow"]["daily_summary_feed_queries"]
+    topics = {item["feed_scope"]: item["query"].lower() for item in queries}
+    assert len(topics) == len(queries) <= tool["max_batch_queries"]
+    assert topics.keys() <= tool["feeds"].keys()
+    # The site's root feed has no items. News lives in the article archive.
+    assert tool["feeds"]["aldf"] == "https://aldf.org/articles/feed/"
+    assert "wildlife" in topics["aldf"]
+    assert "new york" in topics["nyfocus"]
+    assert "inference" in topics["huggingface"]
+    assert "music" in topics["mit_culture_review"]
+
+    guide = (
+        SKILLS_DIR / "daily-summary" / "references" / "research-and-sourcing.md"
+    ).read_text()
+    for scope in tool["feeds"]:
+        assert f"`{scope}`" in guide
 
 
 def test_domain_retriever_applies_no_probability_cutoff_to_raw_logits():

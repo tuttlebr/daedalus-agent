@@ -1,5 +1,5 @@
 {
-  "policy_version": "2026-12-17",
+  "policy_version": "2026-12-21",
   "edition": {
     "title": "The Daily Daedalus",
     "tagline": "One reader. One editor. No filler.",
@@ -114,10 +114,12 @@
       "cadence": "conditional",
       "placement": "ranked",
       "topics": [
-        "Major US developments, including policy, labor markets, travel and energy"
+        "Major US developments, including policy, labor markets, travel and energy",
+        "New York accountability reporting with wider implications for energy, public services or the environment",
+        "Consequential animal welfare and wildlife protection cases, laws and enforcement changes"
       ],
       "rules": [
-        "State the legal or economic mechanism, jurisdiction, effective date, affected parties and implementation status. Explain cost, competition or portfolio consequences.",
+        "State the legal or economic mechanism, jurisdiction, effective date, affected parties and implementation status. Explain practical consequences, including cost, competition or portfolio impact where relevant. Distinguish a complaint or advocacy position from a ruling or enacted law.",
         "Skip campaign coverage unless an outcome has a direct industry or market consequence."
       ]
     },

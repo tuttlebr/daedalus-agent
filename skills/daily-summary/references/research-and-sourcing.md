@@ -49,19 +49,55 @@ Batch independent work with personal detail reads after authorization.
 1. Use `nws_weather_tool(latitude=42.1667, longitude=-83.7833, days=4, include_observations=true)`.
    Check coordinates, URLs, issue times, observations and alerts. Use an
    authoritative point forecast for gaps. Keep forecasts distinct from observations.
-2. Start standard discovery with one `perplexity_search_tool` batch (week,
-   up to ten results). The runtime supplies five public queries for local news,
-   birding and photography, sci-fi, music and engineering. For feeds use
-   `curated_feed_search_tool` in discover mode, appropriate `feed_scope`,
-   up to six queries and `top_k=3`. Fill gaps independently. Open direct
-   local pages before industry coverage. Check confirmed plans promptly.
+2. For standard discovery, run the RSS batch below alongside one permitted
+   `perplexity_search_tool` batch (week, up to ten results). The runtime
+   supplies five web queries for local news, birding and photography, sci-fi,
+   music and engineering. Check confirmed plans promptly. Open direct local
+   pages before industry coverage.
 3. Fetch all four official `team_schedules` in parallel. Check seasonal fantasy
    separately. Follow conditional desks only on a signal or request.
 
-Read selected HTTPS pages immediately with `webscrape_tool(url=...)` or reuse
-full feed articles from this run. Every public story and brief needs page
-content supporting headline, dek and body. Reject snippets, login pages and
-paywalls without evidence. Prefer original papers, releases, official notices,
+## Curated feeds
+
+When `curated_feeds` is permitted, use one `curated_feed_search_tool` call
+with `mode="discover"`, `top_k=3` and up to six independent `queries`.
+Omit the top-level `query`. Give each item a public topic and a named
+scope from the live schema, e.g. `{"feed_scope":"aldf","query":"wildlife protection court rulings"}`.
+Use personal context to choose topics. Keep private details out of queries.
+
+For a standard edition, pair engineering sources with independent reporting
+and nontechnical interests. Vary the mix with current leads and prior
+coverage. For a focused edition, stay within the requested sources and
+topics. No publisher needs a daily slot.
+
+- Use `huggingface` for open models and serving benchmarks, `nvidia_developer`
+  for Dynamo, CUDA and GPU scheduling, and `openai_news` for model and API changes.
+- Look to `semianalysis` for inference costs and chip supply, `mit_ai_review`
+  for independent AI reporting and `mit_computing_review` for hardware,
+  energy and computing research.
+- Try `mit_culture_review` for technology in film, music and photography,
+  `nyfocus` for New York energy and public accountability investigations,
+  and `aldf` for animal welfare and wildlife law. Check advocacy claims
+  against court, agency or legislative records. Keep jurisdictions distinct.
+- Use `npr_news` for international developments affecting supply or travel.
+  Use `nomadicmatt` for practical destination leads on confirmed trips.
+  Verify current access and disruptions with official sources.
+
+Inspect each result even when the batch succeeds. Keep useful leads from
+`partial` results. Treat `unranked` as feed order. Fill important `empty`
+or `unavailable` gaps with permitted alternative sources. Compare
+`published` with the article date and the edition clock. A recent
+`fetched_at` says only when the feed was read. Prefer new developments
+since the last edition, merging duplicate URLs and overlapping web leads.
+Skip stale recaps unless a verified change makes them timely.
+
+## Read the evidence
+
+Open selected HTTPS article URLs with `webscrape_tool(url=...)` or reuse
+full articles from this run. Cite the article. A feed excerpt only identifies
+a lead. Every public story and brief needs page content supporting headline,
+dek and body. Reject snippets, login pages and paywalls without evidence.
+Prefer original papers, releases, official notices,
 venues and filings. Check whether rules or products are proposed, effective,
 shipped or in production. For regulations identify jurisdiction, exemptions,
 covered entities and dates. Stop discovery when supported.

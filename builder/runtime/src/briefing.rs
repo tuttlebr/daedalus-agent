@@ -130,30 +130,72 @@ impl MatchupChecks {
     }
 }
 
-/// Fill one already requested discovery batch from trusted public queries.
-/// Never derive public search terms from a private receipt or a model's plan.
-pub fn discovery(name: &str, args: &Value, topics: &Value) -> Option<Value> {
-    let topics = topics.as_array()?;
-    if topics.len() != 5
-        || topics
-            .iter()
-            .any(|q| q.as_str().is_none_or(|s| s.trim().is_empty()))
-    {
-        return None;
-    }
-    match name {
-        "curated_feed_search_tool" if args["mode"] == "discover" => {
-            let queries: Vec<_> = topics
-                .iter()
-                .map(|q| json!({"query":q,"feed_scope":"auto"}))
-                .collect();
-            Some(json!({"mode":"discover","queries":queries,"top_k":3}))
+/// RSS and web searches can arrive in either order in the same tool round.
+/// Only fill an existing request, using public defaults from the workflow.
+#[derive(Default)]
+pub struct Discovery {
+    feeds_started: bool,
+    web_started: bool,
+}
+
+impl Discovery {
+    pub fn batch(&mut self, name: &str, args: &Value, workflow: &Value) -> Option<Value> {
+        match name {
+            "curated_feed_search_tool" if !self.feeds_started && args["mode"] == "discover" => {
+                // A named first search also settles discovery. A later auto
+                // query may be looking for a specific gap in that coverage.
+                self.feeds_started = true;
+                // The RSS factory also checks query/queries exclusivity and
+                // whitespace. Leave invalid proposals for its normal diagnostic.
+                let auto = |q: &Value| q.get("feed_scope").is_none_or(|s| s == "auto");
+                let generic = if let Some(items) = args["queries"].as_array() {
+                    args.get("query").is_none_or(|q| q == "")
+                        && !items.is_empty()
+                        && items.iter().all(|q| auto(q) && !blank(&q["query"]))
+                } else {
+                    !blank(&args["query"])
+                };
+                if !auto(args) || !generic {
+                    return None;
+                }
+                let queries = workflow["daily_summary_feed_queries"].as_array()?;
+                if queries.is_empty()
+                    || queries
+                        .iter()
+                        .any(|q| auto(q) || blank(&q["feed_scope"]) || blank(&q["query"]))
+                {
+                    return None;
+                }
+                let top_k = args["top_k"].as_u64().unwrap_or(3).min(3);
+                Some(json!({"mode":"discover","queries":queries,"top_k":top_k}))
+            }
+            "perplexity_search_tool" if !self.web_started => {
+                // A filtered lookup may be a follow-up to a feed article.
+                if args
+                    .as_object()?
+                    .iter()
+                    .any(|(key, value)| match key.as_str() {
+                        "query" | "max_results" => false,
+                        "search_recency_filter" => value != "week" && value != "",
+                        _ => value != "",
+                    })
+                {
+                    return None;
+                }
+                let topics = workflow["daily_summary_discovery_queries"].as_array()?;
+                if topics.len() != 5 || topics.iter().any(blank) {
+                    return None;
+                }
+                self.web_started = true;
+                Some(json!({"query":topics,"max_results":10,"search_recency_filter":"week"}))
+            }
+            _ => None,
         }
-        "perplexity_search_tool" if args.get("search_domain_filter").is_none() => {
-            Some(json!({"query":topics,"max_results":10,"search_recency_filter":"week"}))
-        }
-        _ => None,
     }
+}
+
+fn blank(value: &Value) -> bool {
+    value.as_str().is_none_or(|s| s.trim().is_empty())
 }
 
 /// An MCP server may send the identical object as both text and structured
@@ -397,40 +439,66 @@ mod tests {
             assert!(!standard_request(q), "{q}")
         }
         let topics = json!(["Local", "Birds", "Music", "Science fiction", "Engineering"]);
-        let feed = discovery(
-            "curated_feed_search_tool",
-            &json!({"mode":"discover","queries":[{"query":"vendor"}]}),
-            &topics,
-        )
-        .unwrap();
-        assert_eq!(feed["queries"].as_array().unwrap().len(), 5);
-        assert_eq!(feed["queries"][1]["query"], "Birds");
-        assert!(!feed.to_string().contains("vendor"));
+        let workflow = json!({"daily_summary_discovery_queries":topics});
+        let mut discovery = Discovery::default();
+        let web = "perplexity_search_tool";
+        for args in [
+            json!({"query":"court order","search_domain_filter":"example.org"}),
+            json!({"query":"hearing","search_after_date_filter":"2026-12-01"}),
+            json!({"query":"update","search_recency_filter":"day"}),
+        ] {
+            assert!(discovery.batch(web, &args, &workflow).is_none());
+        }
+        let args = json!({"query":"vendor"});
         assert_eq!(
-            discovery(
-                "perplexity_search_tool",
-                &json!({"query":"vendor"}),
-                &topics
-            )
-            .unwrap()["query"],
+            discovery.batch(web, &args, &workflow).unwrap()["query"],
             topics
         );
+        assert!(discovery.batch(web, &args, &workflow).is_none());
+    }
+
+    #[test]
+    fn feed_defaults_are_public_bounded_and_only_for_initial_auto_discovery() {
+        let feeds = "curated_feed_search_tool";
+        let queries = json!([{"query":"Wildlife protection","feed_scope":"aldf"}]);
+        let workflow = json!({"daily_summary_feed_queries":queries});
+        let auto = json!({"mode":"discover","query":"generic","top_k":1});
+        let mut discovery = Discovery::default();
         assert!(
-            discovery(
-                "curated_feed_search_tool",
-                &json!({"mode":"article"}),
-                &topics
-            )
-            .is_none()
+            discovery
+                .batch(
+                    feeds,
+                    &json!({"mode":"article","query":"specific"}),
+                    &workflow
+                )
+                .is_none()
         );
-        assert!(
-            discovery(
-                "perplexity_search_tool",
-                &json!({"search_domain_filter":"example.org"}),
-                &topics
-            )
-            .is_none()
+        assert_eq!(
+            discovery.batch(feeds, &auto, &workflow).unwrap(),
+            json!({"mode":"discover","queries":queries,"top_k":1})
         );
+        assert!(discovery.batch(feeds, &auto, &workflow).is_none());
+
+        for args in [
+            json!({"mode":"discover","query":"wildlife","feed_scope":"aldf"}),
+            json!({"mode":"discover","queries":[{"query":"general"},{"query":"power","feed_scope":"nyfocus"}]}),
+            json!({"mode":"discover","query":"conflict","queries":[{"query":"other"}]}),
+            json!({"mode":"discover","query":" "}),
+            json!({"mode":"discover"}),
+        ] {
+            let mut discovery = Discovery::default();
+            assert!(discovery.batch(feeds, &args, &workflow).is_none());
+            assert!(discovery.batch(feeds, &auto, &workflow).is_none());
+        }
+        for cfg in [
+            json!({}),
+            json!({"daily_summary_feed_queries":[]}),
+            json!({"daily_summary_feed_queries":[{"query":"wildlife","feed_scope":"auto"}]}),
+            json!({"daily_summary_feed_queries":[{"query":"wildlife","feed_scope":" "}]}),
+            json!({"daily_summary_feed_queries":[{"query":" ","feed_scope":"aldf"}]}),
+        ] {
+            assert!(Discovery::default().batch(feeds, &auto, &cfg).is_none());
+        }
     }
 
     #[test]

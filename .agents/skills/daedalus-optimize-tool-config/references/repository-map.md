@@ -50,10 +50,12 @@ when aligning a tool; `builder/tests/test_tool_skill_alignment.py` checks severa
 cross-surface contracts. A source-planning result does not prove its tools are
 reachable, and a read-only label does not override the execution gate.
 
-Check `daily_summary_discovery_queries` against both feed discovery
-and the array input of Perplexity Search. The interactive Agent applies the
-public batch in `builder/runtime/src/briefing.rs`. Test a scoped request,
-the first batch, exact MCP duplicates and a schedule excerpt. In
+Check `daily_summary_discovery_queries` against the Perplexity Search array
+and `daily_summary_feed_queries` against the RSS factory’s named scopes and
+batch limit. The interactive Agent applies these defaults independently in
+`builder/runtime/src/briefing.rs`. Test both call orders, explicit feed scopes,
+a filtered web lookup, a scoped request, exact MCP duplicates and a schedule
+excerpt. Exercise partial feed failures in `builder/tests/test_rss_feed_discovery.py`. In
 `builder/runtime/src/agent.rs` check a long gap after the first event,
 a fully silent retry and a stalled text fallback with current weather.
 With ESPN connected, check the standard edition prompts for two distinct

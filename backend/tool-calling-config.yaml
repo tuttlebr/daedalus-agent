@@ -716,7 +716,7 @@ functions:
       mit_culture_review: https://www.technologyreview.com/topic/culture/feed/
       mit_computing_review: https://www.technologyreview.com/topic/computing/feed/
       nyfocus: https://nysfocus.com/feed
-      aldf: https://aldf.org/feed/
+      aldf: https://aldf.org/articles/feed/
     max_entries: 5
     cache_ttl_hours: 0.25
     feed_concurrency: 4
@@ -1026,14 +1026,28 @@ workflow:
   # A daily briefing needs fewer schemas than general chat. Once the research
   # budget elapses, expose only the renderer so collected evidence becomes an
   # answer while the 30-minute run deadline still has time remaining.
-  # The standard edition uses these public topics for its first discovery
-  # batch. Focused requests retain the reader's topic and source restrictions.
+  # The standard edition uses these public topics for its first broad web search.
   daily_summary_discovery_queries:
     - Saline and Ann Arbor Michigan local changes openings closures this week
     - Washtenaw County Michigan bird sightings wildlife photography this week
     - Ann Arbor Saline Michigan live music concerts and new albums
     - New science fiction series books and films
     - Systems engineering open source inference performance technical deep dives
+  # Only an unscoped first RSS discovery needs defaults. Keep these public
+  # and within curated_feed_search_tool.max_batch_queries. Named searches win.
+  daily_summary_feed_queries:
+    - feed_scope: huggingface
+      query: Open model releases and reproducible inference serving benchmarks
+    - feed_scope: semianalysis
+      query: GPU supply, data center power constraints and inference costs
+    - feed_scope: mit_culture_review
+      query: Technology in science fiction, film, photography and music
+    - feed_scope: npr_news
+      query: International developments affecting chips, energy or travel
+    - feed_scope: nyfocus
+      query: New York investigations into energy costs, public utilities and environmental policy
+    - feed_scope: aldf
+      query: Wildlife protection and animal welfare court decisions and legislation
   daily_summary_research_budget_seconds: 300
   daily_summary_synthesis_retry_timeout_seconds: 75
   daily_summary_tools:
