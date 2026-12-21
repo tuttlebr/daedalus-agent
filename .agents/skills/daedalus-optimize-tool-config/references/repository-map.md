@@ -61,6 +61,15 @@ a fully silent retry and a stalled text fallback with current weather.
 With ESPN connected, check the standard edition prompts for two distinct
 league reads. A bye counts for one league. Scoped requests, steering and the
 renderer-only phase must stay free of matchup prompts.
+
+Follow RSS candidates through `Discovery::record_feeds`, the renderer's
+executor state in `builder/daedalus_runtime/service.py` and the publisher
+host checks in `skills/daily-summary/scripts/render_daybook.py`. Test a
+corrected sparse edition in both rendering paths. Count the actual
+`data-feed-headline` links in validated HTML and check that focused,
+steered and empty cases add no section. See
+`builder/tests/test_briefing_renderer_tool.py`.
+
 Test `MatchupChecks` in `builder/runtime/src/briefing.rs` with fictional
 league IDs. Check that unresolved mappings stay out of public searches.
 

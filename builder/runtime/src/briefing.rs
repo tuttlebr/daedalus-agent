@@ -20,6 +20,7 @@ pub fn standard_request(query: &str) -> bool {
 }
 
 pub const MATCHUPS: &str = "espn_mcp_server__get_matchups";
+pub const FEED: &str = "curated_feed_search_tool";
 
 /// An alternate spelling must never overwrite a different score or section.
 fn put_once(object: &mut Map<String, Value>, key: &str, value: Value) -> Option<()> {
@@ -136,12 +137,86 @@ impl MatchupChecks {
 pub struct Discovery {
     feeds_started: bool,
     web_started: bool,
+    suggested_feeds: bool,
+    suggest_reads: bool,
+    pub headlines: Vec<Value>,
 }
 
 impl Discovery {
+    pub fn guidance(&mut self, feed_available: bool, page_available: bool) -> Option<&'static str> {
+        if self.suggest_reads && page_available {
+            self.suggest_reads = false;
+            return Some(
+                "Open the most promising new feed articles alongside local reads. Look beyond the lead topic, especially for wildlife, energy or culture. Keep supported stories through renderer corrections. The renderer can link additional publisher headlines separately.",
+            );
+        }
+        if feed_available && !self.feeds_started && !self.suggested_feeds {
+            self.suggested_feeds = true;
+            return Some(
+                "Pair curated_feed_search_tool mode=discover with the first public searches for this edition.",
+            );
+        }
+        None
+    }
+
+    /// Keep only public citation fields from successful discovery in this run.
+    /// A rejected renderer call must not consume them or require another search.
+    pub fn record_feeds(
+        &mut self,
+        content: &str,
+        now: chrono::DateTime<chrono::Utc>,
+        seen: impl Fn(&str) -> bool,
+    ) {
+        let Ok(data) = serde_json::from_str::<Value>(content) else {
+            return;
+        };
+        if data["success"] != true || data["mode"] != "discover" {
+            return;
+        }
+        for row in data["results"].as_array().into_iter().flatten() {
+            if row["success"] != true || row["ranking"] != "reranked" {
+                continue;
+            }
+            for (rank, item) in row["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(3)
+                .enumerate()
+            {
+                let (Some(title), Some(url), Some(scope), Some(published)) = (
+                    item["title"].as_str(),
+                    item["url"].as_str(),
+                    item["feed_scope"].as_str(),
+                    item["published"]
+                        .as_str()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()),
+                ) else {
+                    continue;
+                };
+                if item["evidence"] != "feed_summary"
+                    || title.len() > 960
+                    || url.len() > 2048
+                    || scope.len() > 64
+                    || published > now
+                    || published < now - chrono::Duration::days(7)
+                    || self.headlines.iter().any(|old| old["url"] == url)
+                    || seen(url)
+                {
+                    continue;
+                }
+                if self.headlines.len() >= 30 {
+                    return;
+                }
+                self.suggest_reads = true;
+                self.headlines.push(json!({"title":title,"url":url,"feed_scope":scope,"published":published.to_rfc3339(),"rank":rank}));
+            }
+        }
+    }
+
     pub fn batch(&mut self, name: &str, args: &Value, workflow: &Value) -> Option<Value> {
         match name {
-            "curated_feed_search_tool" if !self.feeds_started && args["mode"] == "discover" => {
+            FEED if !self.feeds_started && args["mode"] == "discover" => {
                 // A named first search also settles discovery. A later auto
                 // query may be looking for a specific gap in that coverage.
                 self.feeds_started = true;
@@ -365,6 +440,34 @@ pub fn edition_day(skill: &str) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_headlines_require_recent_ranked_publication_and_never_carry_excerpts() {
+        let mut discovery = Discovery::default();
+        let now = "2026-12-21T12:00:00Z".parse().unwrap();
+        assert!(discovery.guidance(false, true).is_none());
+        assert!(discovery.guidance(true, false).is_some());
+        assert!(discovery.guidance(true, true).is_none());
+        for (date, ranking, success, path) in [
+            ("2026-12-14T11:59:00Z", "reranked", true, "stale"),
+            ("2026-12-21T12:01:00Z", "reranked", true, "future"),
+            ("", "reranked", true, "undated"),
+            ("2026-12-21T09:00:00Z", "unranked", true, "unranked"),
+            ("2026-12-21T09:00:00Z", "reranked", false, "failed"),
+            ("2026-12-21T09:00:00Z", "reranked", true, "seen"),
+            ("2026-12-21T09:00:00Z", "reranked", true, "new"),
+        ] {
+            let source = json!({"evidence":"feed_summary","feed_scope":"aldf","title":"Ruling","url":format!("https://aldf.org/{path}"),"published":date,"excerpt":"discard","fetched_at":now});
+            let result = json!({"success":true,"mode":"discover","results":[{"success":success,"ranking":ranking,"sources":[source,source]}]});
+            discovery.record_feeds(&result.to_string(), now, |url| url.ends_with("/seen"));
+        }
+        assert_eq!(discovery.headlines.len(), 1);
+        assert_eq!(discovery.headlines[0]["url"], "https://aldf.org/new");
+        assert!(discovery.headlines[0].get("excerpt").is_none());
+        assert!(discovery.guidance(false, false).is_none());
+        assert!(discovery.guidance(false, true).is_some());
+        assert!(discovery.guidance(false, true).is_none());
+    }
 
     #[test]
     fn edition_cleanup_preserves_nested_titles_and_fantasy_evidence() {

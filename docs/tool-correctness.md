@@ -242,6 +242,22 @@ after steering. Discovery yields leads. The model must check the publication
 date and article, combine duplicate coverage and fill material gaps from
 permitted sources.
 
+For a standard interactive edition, the Rust runtime keeps up to three
+reranked links per successful discovery result, capped at 30 for the run.
+It checks the RSS publication time against the last seven days and skips
+direct links cited in earlier editions visible in the conversation. It passes
+these fields to each renderer attempt through executor state. Steering
+disables the supplement. The runtime stores no reading history across chats.
+
+The renderer stages these links separately from the model's edition JSON.
+“From your feeds” shows up to four publisher headlines with dates, one per
+publisher, ordered by rank and then recency. The script checks each host
+against the feed scope and removes repeated titles and cited URLs. Maintain
+`_PUBLISHERS` in `render_daybook.py` when a publisher's article host changes.
+These links carry no excerpts and cannot satisfy desk coverage. Compare
+`briefing_feed_candidates` with `briefing_rendered` to check whether links
+reached the validated page without logging article titles or personal data.
+
 Once ESPN exposes `get_matchups` during standard briefing research, the
 Agent prompts the model to check both in-season leagues in parallel. Use
 confirmed IDs from the request or authorized personal context. An account

@@ -157,7 +157,7 @@ def _execution_result(text: str) -> dict:
     }
 
 
-async def _render_locally(config, edition):
+async def _render_locally(config, edition, feed_file=None):
     """Recover transport failures using only the operator-owned canonical scripts.
 
     Model data is JSON in a temporary directory, never executable code. The same
@@ -171,6 +171,8 @@ async def _render_locally(config, edition):
         (directory / "edition.json").write_text(
             json.dumps(edition, ensure_ascii=False, allow_nan=False), encoding="utf-8"
         )
+        if feed_file:
+            (directory / "feed-headlines.json").write_text(feed_file, encoding="utf-8")
         async with asyncio.timeout(config.timeout_seconds):
             for argv in (
                 [
@@ -180,6 +182,7 @@ async def _render_locally(config, edition):
                     "daybook-v4.html",
                     "daily-daedalus.html",
                     "coverage.json",
+                    *(["feed-headlines.json"] if feed_file else []),
                 ],
                 [
                     "validate_daybook.py",
@@ -278,7 +281,8 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                     **metadata,
                     next_step=(
                         "Correct all reported fields together and submit the complete "
-                        "edition. If you cannot correct it, give sourced text with gaps. "
+                        "edition. Keep unrelated verified stories. If you cannot correct "
+                        "it, give sourced text with gaps. "
                         "Do not repeat an unchanged draft or restart research."
                         if remaining and failure_type in {"validation", "input"}
                         else "Do not retry this renderer in this request. Deliver "
@@ -342,6 +346,13 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
             files["edition.json"] = json.dumps(
                 prepared_edition, ensure_ascii=False, allow_nan=False
             )
+            # Only the executor supplies these links. Keep them out of model input.
+            feed_file = None
+            if run.feed_headlines:
+                feed_file = json.dumps(
+                    {"items": run.feed_headlines}, ensure_ascii=False
+                )
+                files["feed-headlines.json"] = feed_file
             directory = f"briefing-{uuid.uuid4().hex}"
             try:
                 async with asyncio.timeout(config.timeout_seconds):
@@ -368,6 +379,7 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                             "daybook-v4.html",
                             "daily-daedalus.html",
                             "coverage.json",
+                            *(["feed-headlines.json"] if feed_file else []),
                         ],
                         [
                             "python3",
@@ -433,7 +445,9 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                 )
                 try:
                     metadata["stage"] = "local_canonical_validation"
-                    html, report = await _render_locally(config, prepared_edition)
+                    html, report = await _render_locally(
+                        config, prepared_edition, feed_file
+                    )
                     if html is None:
                         metadata["stage"] = report.get(
                             "validation_stage", metadata["stage"]

@@ -4,7 +4,8 @@ Rank developments by consequence, freshness, relevance and time to act.
 A local closure, field window, concert or engineering breakthrough can lead.
 Merge overlapping coverage, including a launch and its benchmark. Give a
 separate story only to a distinct development. Keep technical depth and cut
-weak stories first. One strong engineering story usually suffices.
+weak stories first. Keep distinct, substantiated developments across interests
+when repairing a draft. Fix the rejected fields without dropping unrelated reporting.
 
 State what happened in each headline. Add a one-sentence consequence or
 comparison in the dek. Aim for 220 words across one or two lead paragraphs.

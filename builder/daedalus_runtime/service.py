@@ -834,6 +834,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         # state; treat it as empty instead of failing every later call.
         artifacts.attempts = Counter(state.get("attempts") or {})
         artifacts.briefing_execution = dict(state.get("briefing_execution") or {})
+        headlines = state.get("feed_headlines")
+        if body.name == "briefing_renderer_tool" and isinstance(headlines, list):
+            artifacts.feed_headlines = [
+                h for h in headlines[:30] if isinstance(h, dict)
+            ]
         artifacts.nonretryable_mcp_results = dict(
             state.get("nonretryable_mcp_results") or {}
         )

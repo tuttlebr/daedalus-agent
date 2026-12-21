@@ -728,6 +728,17 @@ impl Agent {
                 && self.revision == 0
                 && edition_day.is_some()
                 && !final_synthesis
+                && let Some(note) = discovery.guidance(
+                    tools.iter().any(|t| t.name == crate::briefing::FEED),
+                    tools.iter().any(|t| t.name == "webscrape_tool"),
+                )
+            {
+                guidance.push(note);
+            }
+            if standard_edition
+                && self.revision == 0
+                && edition_day.is_some()
+                && !final_synthesis
                 && tools.iter().any(|t| t.name == crate::briefing::MATCHUPS)
                 && let Some(note) = matchups.guidance()
             {
@@ -1926,7 +1937,14 @@ impl Agent {
                     } else {
                         None
                     };
-                    let context = json!({"version":1,"query":query,"available_tools":prepared.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),"executor_state":executor_states.get(&group).cloned().unwrap_or_else(||json!({})),"autonomy_output":autonomy_output});
+                    let mut context = json!({"version":1,"query":query,"available_tools":prepared.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),"executor_state":executor_states.get(&group).cloned().unwrap_or_else(||json!({})),"autonomy_output":autonomy_output});
+                    if name == BRIEFING_RENDERER
+                        && standard_edition
+                        && self.revision == 0
+                        && !discovery.headlines.is_empty()
+                    {
+                        context["executor_state"]["feed_headlines"] = json!(discovery.headlines);
+                    }
                     active.push(async move {
                         let started = Instant::now();
                         tracing::info!(event = "tool_call_started", tool_call, tool = label(&name));
@@ -2113,6 +2131,15 @@ impl Agent {
                 let approval_boundary =
                     outcome.terminal && outcome.terminal_reason == "mcp_approval_required";
                 if outcome.terminal && terminal.is_none() {
+                    if name == BRIEFING_RENDERER && outcome.terminal_reason == "validated_artifact"
+                    {
+                        tracing::info!(
+                            event = "briefing_rendered",
+                            stories = outcome.content.matches(" data-story ").count(),
+                            feed_headlines =
+                                outcome.content.matches(" data-feed-headline ").count(),
+                        );
+                    }
                     terminal = Some((outcome.content.clone(), outcome.terminal_reason));
                 }
                 if !task_route.pinned()
@@ -2198,6 +2225,29 @@ impl Agent {
                 if interactive_briefing && !outcome.is_error && !outcome.terminal {
                     if outcome.loaded_skills.iter().any(|s| s == "daily-summary") {
                         edition_day = crate::briefing::edition_day(&outcome.content);
+                    }
+                    if standard_edition
+                        && self.revision == 0
+                        && edition_day.is_some()
+                        && name == crate::briefing::FEED
+                        && call.function.arguments["mode"] == "discover"
+                        && preparation.as_ref().is_some_and(|p| {
+                            p.config.raw["functions"][name.as_str()]["_type"] == "rss_feed"
+                        })
+                    {
+                        discovery.record_feeds(&outcome.content, chrono::Utc::now(), |url| {
+                            let citation =
+                                format!("data-source-url=\"{}\"", url.replace('&', "&amp;"));
+                            prepared.messages.iter().any(|m| {
+                                m.role == "assistant"
+                                    && m.content.contains("data-daybook-version=")
+                                    && m.content.contains(&citation)
+                            })
+                        });
+                        tracing::info!(
+                            event = "briefing_feed_candidates",
+                            count = discovery.headlines.len()
+                        );
                     }
                     if name == "nws_weather_tool" && weather_backup.is_none() {
                         weather_backup = crate::briefing::forecast(&outcome.content);

@@ -218,6 +218,62 @@ def test_canonical_transfer_both_gates_and_exact_html_delivery(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("sandbox_python", [True, False])
+def test_feed_headlines_survive_correction_without_becoming_stories(
+    tmp_path, sandbox_python
+):
+    value = edition()
+    value["lead"]["source"]["url"] = "https://aldf.org/covered/?utm_source=rss"
+    sandbox = Sandbox(tmp_path, python=sandbox_python)
+    render = runner(sandbox)
+
+    def candidate(title, url, scope="aldf", rank=0):
+        return dict(
+            title=title,
+            url=url,
+            feed_scope=scope,
+            rank=rank,
+            published="2026-10-01T18:00:00+00:00",
+        )
+
+    async def scenario():
+        with agent_run_scope() as run:
+            run.feed_headlines = [
+                candidate("Already linked", "https://aldf.org/covered#section"),
+                candidate(value["lead"]["headline"], "https://aldf.org/reprint"),
+                candidate("Untrusted host", "https://aldf.org@other.example/a"),
+                candidate("Insecure", "http://aldf.org/http"),
+                candidate("Broken", "https://[oops/a"),
+                candidate("Template @@FOOTER@@", "https://aldf.org/template"),
+                candidate("<script>alert(1)</script>", "https://aldf.org/tag"),
+                candidate("Unranked", "https://aldf.org/bad", rank=None),
+                candidate("Second choice", "https://aldf.org/another", rank=1),
+                candidate("Birds & wetlands", "https://aldf.org/new?a=1&b=2"),
+                candidate("Birds & wetlands", "https://www.npr.org/copy", "npr_news"),
+                candidate("Energy hearing", "https://nysfocus.com/grid", "nyfocus"),
+            ]
+            invalid = edition()
+            invalid["coverage"][0]["status"] = "quiet"
+            assert not json.loads(await render(BriefingRendererInput(edition=invalid)))[
+                "passed"
+            ]
+            result = json.loads(await render(BriefingRendererInput(edition=value)))
+            assert result["passed"], result
+            assert result["execution_path"] == (
+                "sandbox" if sandbox_python else "local_recovery"
+            )
+            html = run.terminal_content
+            assert html.count("data-feed-headline") == 2
+            assert 'href="#from-feeds">From your feeds' in html
+            section = html.split('id="from-feeds"')[1].split("</section>")[0]
+            assert "Birds &amp; wetlands" in section and "Energy hearing" in section
+            assert 'href="https://aldf.org/new?a=1&amp;b=2"' in section
+            assert 'datetime="2026-10-01">Oct 1' in section
+            assert "data-story" not in section and "data-desk-key" not in section
+
+    asyncio.run(scenario())
+
+
 def test_renderer_deadline_does_not_override_adapter_command_timeout(tmp_path):
     sandbox = Sandbox(tmp_path, service_max_timeout=120)
     render = _build_briefing_runner(

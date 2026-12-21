@@ -107,6 +107,7 @@ class AgentRun:
     nonretryable_mcp_results: dict[str, str] = field(default_factory=dict)
     # Bounded operational labels only; no edition content or source identifiers.
     briefing_execution: dict[str, str | None] = field(default_factory=dict)
+    feed_headlines: list[dict] = field(default_factory=list)
 
 
 _CURRENT_RUN: ContextVar[AgentRun | None] = ContextVar(

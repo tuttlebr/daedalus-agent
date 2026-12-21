@@ -461,6 +461,29 @@
       .department-story .dek {
         font-size: 1rem;
       }
+      .feed-headlines {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .feed-headlines li {
+        break-inside: avoid;
+      }
+      .feed-headlines li + li {
+        border-top: 1px solid var(--rule);
+        padding-top: 14px;
+        margin-top: 14px;
+      }
+      .feed-headlines h3 {
+        margin: 0;
+        line-height: 1.25;
+      }
+      .feed-headlines .kicker {
+        margin-bottom: 4px;
+      }
+      .feed-headlines time {
+        color: var(--muted);
+      }
       .department-story p {
         max-width: 74ch;
         margin: 0 0 11px;

@@ -91,6 +91,11 @@ or `unavailable` gaps with permitted alternative sources. Compare
 since the last edition, merging duplicate URLs and overlapping web leads.
 Skip stale recaps unless a verified change makes them timely.
 
+Open strong feed leads alongside local pages. Look for a distinct development
+outside the lead topic. For ordinary interactive editions the renderer can
+include additional dated publisher links under “From your feeds”. Leave this
+section to the renderer. Those links do not establish facts or cover a desk.
+
 ## Read the evidence
 
 Open selected HTTPS article URLs with `webscrape_tool(url=...)` or reuse

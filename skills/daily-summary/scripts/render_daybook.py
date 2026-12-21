@@ -198,13 +198,20 @@ class SourceRegistry:
     def count(self) -> int:
         return len(self._items)
 
+    def articles(self) -> set[tuple | None]:
+        return {_url_key(item.url) for item in self._items if item.kind == "web"}
+
 
 def _article_key(item: dict[str, Any]) -> tuple | None:
     """Compare citations without rewriting the links delivered to the reader."""
     source = item.get("source") or {}
     if source.get("kind") != "web":
         return None
-    url = urlsplit(source["url"])
+    return _url_key(source["url"])
+
+
+def _url_key(link: str) -> tuple | None:
+    url = urlsplit(link)
     query = sorted(
         (key, value)
         for key, value in parse_qsl(url.query, keep_blank_values=True)
@@ -1083,10 +1090,106 @@ def _coverage_manifest(
     return manifest, statuses
 
 
+# Only link articles on the named publisher's site. Feed redirects, unknown
+# scopes and syndicated off-site links need a page read before publication.
+_PUBLISHERS = {
+    "aldf": ("aldf.org", "Animal Legal Defense Fund"),
+    "huggingface": ("huggingface.co", "Hugging Face"),
+    "nomadicmatt": ("www.nomadicmatt.com", "Nomadic Matt"),
+    "npr_news": ("www.npr.org", "NPR"),
+    "nvidia_developer": ("developer.nvidia.com", "NVIDIA Developer"),
+    "nyfocus": ("nysfocus.com", "New York Focus"),
+    "openai_news": ("openai.com", "OpenAI"),
+    "semianalysis": ("newsletter.semianalysis.com", "SemiAnalysis"),
+    **{
+        f"mit_{topic}_review": ("www.technologyreview.com", "MIT Technology Review")
+        for topic in ("ai", "computing", "culture")
+    },
+}
+
+
+def _feed_links(items, edition, registry):
+    """Show dated publisher links separately from verified desk coverage."""
+    if not items:
+        return ""
+    candidates = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title, url, scope, rank = (
+            item.get(k) for k in ("title", "url", "feed_scope", "rank")
+        )
+        if not all(isinstance(s, str) and s.strip() for s in (title, url, scope)):
+            continue
+        if scope not in _PUBLISHERS or type(rank) is not int or rank not in range(3):
+            continue
+        if (
+            len(title) > 240
+            or len(url) > 2048
+            or _contract["copy_issue"](title)
+            or _contract["copy_issue"](url)
+            or any(c in title + url for c in ("<", ">", "`", "@@"))
+            or not (title + url).isprintable()
+            or re.search(r"""[\s\\"']""", url)
+        ):
+            continue
+        host, label = _PUBLISHERS[scope]
+        try:
+            parsed = urlsplit(url)
+            published = datetime.fromisoformat(item.get("published"))
+        except (TypeError, ValueError):
+            continue
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc.lower() != host
+            or not parsed.path.strip("/")
+            or published.tzinfo is None
+        ):
+            continue
+        candidates.append((rank, published, host, label, title.strip(), url))
+
+    articles = registry.articles()
+    titles = {
+        _words_for_comparison(story.get("headline") or story.get("title") or "")
+        for _, story in _stories_and_briefs(edition)
+    }
+    publishers = set()
+    links = []
+    for _, published, host, label, title, url in sorted(
+        candidates, key=lambda row: (row[0], -row[1].timestamp())
+    ):
+        article, words = _url_key(url), _words_for_comparison(title)
+        if not words or article in articles or words in titles or host in publishers:
+            continue
+        articles.add(article)
+        titles.add(words)
+        publishers.add(host)
+        registry.add(Source("web", label, url))
+        links.append(
+            f'<li data-feed-headline data-source-kind="web" data-source-url="{escape(url)}">'
+            f'<p class="kicker">{escape(label)} · <time datetime="{published.date()}">'
+            f"{published:%b} {published.day}</time></p>"
+            f"<h3>{_external_link(url, title)}</h3></li>"
+        )
+        if len(links) == 4:
+            break
+    if not links:
+        return ""
+    return (
+        '<section class="department" id="from-feeds" aria-labelledby="from-feeds-heading">'
+        '<h2 id="from-feeds-heading">From your feeds</h2>'
+        '<ul class="feed-headlines" aria-label="Publisher headlines">'
+        + "".join(links)
+        + "</ul></section>"
+    )
+
+
 def render_daybook(
     edition_value: dict[str, Any],
     policy_value: dict[str, Any],
     template: str,
+    *,
+    feed_headlines=(),
 ) -> tuple[str, dict[str, Any], dict[str, int]]:
     edition, input_errors = _prepare_edition(edition_value)
     if input_errors:
@@ -1188,6 +1291,8 @@ def render_daybook(
         department_ids,
     )
     navigation = main_navigation + feature_navigation + rail_navigation
+    feeds = _feed_links(feed_headlines, edition, registry)
+    departments_html += feeds
     if scoreboard:
         department_ids.anchors["sports"] = "sports"
         navigation.append(("sports", "Sports"))
@@ -1240,6 +1345,8 @@ def render_daybook(
         for key, label in navigation
         if key != lead_key
     ]
+    if feeds:
+        rail_items.insert(1 + len(main_navigation), ("from-feeds", "From your feeds"))
     rail_items.append(("weather", "The Day Ahead"))
     if follow_ups:
         rail_items.append(("follow-ups", "Coming up"))
@@ -1298,14 +1405,14 @@ def render_daybook(
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 6:
+    if len(argv) not in (6, 7):
         print(
             json.dumps(
                 {
                     "passed": False,
                     "errors": [
                         "usage: render_daybook.py EDITION_JSON EDITION_POLICY_JSON "
-                        "TEMPLATE_HTML OUTPUT_HTML COVERAGE_JSON"
+                        "TEMPLATE_HTML OUTPUT_HTML COVERAGE_JSON [FEED_HEADLINES_JSON]"
                     ],
                 }
             )
@@ -1315,7 +1422,10 @@ def main(argv: list[str]) -> int:
         edition = _read_json(Path(argv[1]), "edition JSON")
         policy = _read_json(Path(argv[2]), "edition policy")
         template = Path(argv[3]).read_text(encoding="utf-8")
-        document, manifest, metrics = render_daybook(edition, policy, template)
+        feeds = _read_json(Path(argv[6]), "feed headlines") if len(argv) == 7 else {}
+        document, manifest, metrics = render_daybook(
+            edition, policy, template, feed_headlines=feeds.get("items", [])
+        )
         Path(argv[4]).write_text(document, encoding="utf-8")
         Path(argv[5]).write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
