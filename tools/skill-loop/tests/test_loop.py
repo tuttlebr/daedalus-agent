@@ -19,28 +19,36 @@ class LoopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             loop.edit_text("one one", [{"old": "one", "new": "two"}])
 
+    def register_fixture(self, root):
+        (root / "heldout/example").mkdir(parents=True)
+        self.enterContext(patch.object(loop.gate, "HERE", root))
+        self.enterContext(
+            patch.dict(
+                loop.gate.POLICY["automatic_surfaces"],
+                {"example": ["scripts/helper.py"]},
+            )
+        )
+
     def test_invalid_python_is_restored_and_logged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            self.register_fixture(root)
             paths = []
 
             def fake_git(*args, **kwargs):
                 if args[:2] == ("worktree", "add"):
-                    candidate = (
-                        Path(args[4])
-                        / "skills/fantasy-football-recap/scripts/check_scoreboard.py"
-                    )
+                    candidate = Path(args[4]) / "skills/example/scripts/helper.py"
                     candidate.parent.mkdir(parents=True)
                     candidate.write_text("x = 1\n")
                     paths.append(candidate)
                 return ""
 
             proposal = {
-                "skill": "fantasy-football-recap",
+                "skill": "example",
                 "idea": "invalid-syntax",
                 "edits": [
                     {
-                        "path": "scripts/check_scoreboard.py",
+                        "path": "scripts/helper.py",
                         "old": "x = 1",
                         "new": "x = (",
                     }
@@ -57,21 +65,22 @@ class LoopTests(unittest.TestCase):
 
     def test_repeated_rejection_never_runs_another_evaluation(self):
         with tempfile.TemporaryDirectory() as directory:
+            self.register_fixture(Path(directory))
             history = Path(directory) / "history.jsonl"
             loop.append_log(
                 history,
                 {
-                    "skill": "fantasy-football-recap",
+                    "skill": "example",
                     "idea": "bad-idea",
                     "decision": "reverted",
                 },
             )
             proposal = {
-                "skill": "fantasy-football-recap",
+                "skill": "example",
                 "idea": "bad-idea",
                 "edits": [
                     {
-                        "path": "scripts/check_scoreboard.py",
+                        "path": "scripts/helper.py",
                         "old": "before",
                         "new": "after",
                     }

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = Path(__file__).resolve().parent
 BASELINE = ENGINE / "baseline.json"
 REFERENCE = ENGINE / "reference.json"
-SKILL = "fantasy-football-recap"
+FIXTURE = ENGINE / "tests/fixtures/scoreboard"
 ADAPTER = ENGINE / "adapters/scoreboard.py"
 
 
@@ -316,10 +316,8 @@ def run(skill, case_dir, image, mode="run", private=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["baseline", "reference", "run"])
-    parser.add_argument("--skill", type=Path, default=ROOT / "skills" / SKILL)
-    parser.add_argument(
-        "--cases", type=Path, default=ROOT / "skills" / SKILL / "evals/cases"
-    )
+    parser.add_argument("--skill", type=Path, default=FIXTURE)
+    parser.add_argument("--cases", type=Path, default=FIXTURE / "evals/cases")
     parser.add_argument(
         "--image",
         default=os.environ.get(

@@ -6,9 +6,7 @@
   "retrieval_top_k": 5,
   "max_changed_lines": 60,
   "changed_lines_reason": "Bound replacement size as well as count so one edit cannot replace an entire skill.",
-  "automatic_surfaces": {
-    "fantasy-football-recap": ["scripts/check_scoreboard.py"]
-  },
+  "automatic_surfaces": {},
   "reviewed_surfaces": {
     "daedalus-review-and-remediate": {
       "root": ".agents/skills/daedalus-review-and-remediate",

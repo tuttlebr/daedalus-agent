@@ -8,12 +8,17 @@ cached compatible Python 3.12 image. Measurements record the digest pinned in
 containerd and classic image stores; an unpinned override records the local ID. No source credentials, home directory, Docker
 socket, evaluator, assertions, or sibling skills are mounted into the executor.
 
-This first adapter tests the real fantasy scoreboard helper's input/output and
-exit status. It measures the availability and behavior of that executable skill
-resource. Without the skill the adapter reports `not run` and exits 2: it has no
-scoreboard algorithm. This is an availability baseline, not an LLM ablation study.
-Prose following, retrieval, and model quality are **not run** by this adapter.
-Do not extrapolate these scores to other skills or model behavior.
+The [scoreboard fixture](tests/fixtures/scoreboard/) preserves the helper and
+public cases from the retired fantasy recap skill. The adapter measures its
+output and exit status with the helper present and absent. An absent helper
+reports `not run` with exit code 2. The private gate replays the original
+holdouts against the same fixture. These results cover the evaluator only.
+The fixture stays outside the runtime catalog and the automatic edit policy.
+
+For active skills, run the builder tests in
+[test_skill_catalog.py](../../builder/tests/test_skill_catalog.py) and
+[test_tool_skill_alignment.py](../../builder/tests/test_tool_skill_alignment.py)
+to check discovery, loading, resources and enabled tools.
 
 Case files use JSON-form YAML (the strict JSON subset of YAML, parsed without a
 third-party YAML dependency). Each has `id`, `prompt`, `input`, and nonempty

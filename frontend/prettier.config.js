@@ -6,6 +6,7 @@ module.exports = {
     {
       files: [
         '../skills/*/evals/**/*.yaml',
+        '../tools/skill-eval/tests/fixtures/*/evals/**/*.yaml',
         '../tools/skill-eval/heldout/**/*.yaml',
       ],
       options: { parser: 'json' },

@@ -95,17 +95,21 @@ def fingerprint():
 def evaluate(skill, candidate, private=False):
     if skill not in POLICY["automatic_surfaces"]:
         raise ReviewRequired("No automatic judge for this skill")
+    return _measure(skill, candidate, private)
+
+
+def _measure(skill, candidate, private):
     with tempfile.TemporaryDirectory(prefix="skill-judge-report-") as directory:
         report_path = Path(directory) / "report.json"
         command = [
             sys.executable,
             str(HERE / "evaluate.py"),
             "run",
-            "--skill",
-            str(candidate),
             "--output",
             str(report_path),
         ]
+        if candidate is not None:
+            command += ["--skill", str(candidate)]
         if private:
             command += ["--private", "--cases", str(HERE / "heldout" / skill)]
         run = subprocess.run(
@@ -187,7 +191,9 @@ def check_changed_skills(base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--skill", default="fantasy-football-recap")
+    parser.add_argument(
+        "--skill", help="Evaluate an approved runtime skill instead of the test fixture"
+    )
     parser.add_argument(
         "--base", help="Reject changed skills without an approved evaluation surface"
     )
@@ -195,7 +201,11 @@ def main():
     try:
         if args.base:
             check_changed_skills(args.base)
-        report = evaluate(args.skill, ROOT / "skills" / args.skill, private=True)
+        if args.skill is None:
+            # Replay the original holdouts against the evaluator's frozen helper.
+            report = _measure("fantasy-football-recap", None, private=True)
+        else:
+            report = evaluate(args.skill, ROOT / "skills" / args.skill, private=True)
         print(json.dumps(report, sort_keys=True))
         return int(report["status"] != "pass")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

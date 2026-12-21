@@ -41,7 +41,8 @@ gain the first sub-threshold round already stops; the patience limit is redundan
 review gate. Its only editable files are `SKILL.md` and
 `references/repository-guide.md`. The evaluator, rubric, baselines, approval
 receipts, and standing instructions remain outside that surface. The automatic
-allowlist remains limited to the scoreboard helper.
+allowlist is empty. The offline scoreboard fixture exercises the evaluator
+without granting permission to edit any runtime skill.
 
 Write a proposal array in a local JSON file. Each reviewed proposal requires:
 

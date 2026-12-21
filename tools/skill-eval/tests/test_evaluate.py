@@ -20,10 +20,14 @@ class EvaluationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
 
     def test_bundled_case_files_remain_readable_after_formatting(self):
-        cases = evaluate.cases_at(
-            evaluate.ROOT / "skills" / evaluate.SKILL / "evals/cases"
-        )
-        self.assertTrue(cases)
+        cases = evaluate.cases_at(evaluate.FIXTURE / "evals/cases")
+        case_hash = evaluate.digest(json.dumps(cases, sort_keys=True).encode())
+        for reference in (evaluate.BASELINE, evaluate.REFERENCE):
+            self.assertEqual(
+                case_hash, json.loads(reference.read_text())["case_sha256"]
+            )
+        self.assertTrue((evaluate.FIXTURE / "scripts/check_scoreboard.py").is_file())
+        self.assertFalse(evaluate.FIXTURE.is_relative_to(evaluate.ROOT / "skills"))
 
     def test_identity_is_the_pinned_digest_in_either_image_store(self):
         pinned = "sha256:" + "a" * 64
