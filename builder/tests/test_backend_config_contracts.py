@@ -519,6 +519,32 @@ def test_optional_dependency_metadata_cannot_satisfy_unguarded_import(tmp_path):
     assert "unguarded" not in optional
 
 
+def test_pillow_imagemath_fix_is_pinned_across_install_paths():
+    builder = DOCKERFILE.parent
+    url = (
+        "https://github.com/python-pillow/Pillow/archive/"
+        "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz"
+    )
+    test_lock = tomllib.loads((builder / "uv.lock").read_text())
+    pillow = next(pkg for pkg in test_lock["package"] if pkg["name"] == "pillow")
+    assert pillow["source"] == {"url": url}
+    assert pillow["version"] == "13.1.0.dev0"
+    digest = pillow["sdist"]["hash"].removeprefix("sha256:")
+    assert re.fullmatch("[0-9a-f]{64}", digest)
+    for path in (
+        builder / "pyproject.toml",
+        builder / "nat_helpers" / "pyproject.toml",
+        RUNTIME_REQUIREMENTS,
+        builder.parent / "scripts" / "create_content_credentials.py",
+    ):
+        assert f"pillow @ {url}#sha256={digest}" in path.read_text(), path
+    for path in RUNTIME_LOCKS.values():
+        packages = tomllib.loads(path.read_text())["packages"]
+        runtime = next(pkg for pkg in packages if pkg["name"] == "pillow")
+        assert runtime["version"] == pillow["version"]
+        assert runtime["archive"] == {"url": url, "hashes": {"sha256": digest}}
+
+
 def test_runtime_locks_cover_local_sources_and_registry_hashes():
     requirement_text = RUNTIME_REQUIREMENTS.read_text(encoding="utf-8")
     local_paths = {
@@ -552,9 +578,6 @@ def test_runtime_locks_cover_local_sources_and_registry_hashes():
         assert Version(by_name["transformers"]["version"]) >= Version("5.25.0")
         assert "mcp>=1.30.0,<2" in requirement_text
         assert Version("1.30.0") <= Version(by_name["mcp"]["version"]) < Version("2")
-        assert (
-            Version("13.0.0") <= Version(by_name["pillow"]["version"]) < Version("14")
-        )
         assert by_name["pyjwt"]["version"] == "2.15.1"
         assert by_name["pyopenssl"]["version"] == "26.4.0"
         assert "soupsieve>=4.0,<5" in requirement_text
@@ -2040,7 +2063,6 @@ def test_runtime_omits_legacy_async_job_dependencies():
     assert "certifi>=2026.10.19,<2027" in runtime_requirements
     assert "cryptography>=50.0.0,<51" in runtime_requirements
     assert "fastfeedparser>=0.5.10,<0.6" in runtime_requirements
-    assert "pillow>=13.0.0,<14" in runtime_requirements
     assert "pyjwt>=2.14,<3" in runtime_requirements
     assert "pyopenssl>=26.4,<27" in runtime_requirements
     assert "starlette>=1.3.1,<2" in runtime_requirements

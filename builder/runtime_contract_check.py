@@ -18,7 +18,7 @@ SECURITY_DEPENDENCY_RANGES = {
     "fastfeedparser": (Version("0.5.10"), Version("0.6")),
     "langsmith": (Version("0.18.3"), Version("1")),
     "mcp": (Version("1.30.0"), Version("2")),
-    "pillow": (Version("13.0.0"), Version("14")),
+    "pillow": (Version("13.1.0.dev0"), Version("14")),
     "pyjwt": (Version("2.14"), Version("3")),
     "pymilvus": (Version("2.6.19"), Version("2.7")),
     "pyopenssl": (Version("26.4"), Version("27")),
@@ -48,6 +48,11 @@ def main():
         if not minimum <= installed < maximum:
             raise RuntimeError(f"{name} is outside its security-tested range")
     import certifi
+    from PIL import features
+
+    for codec in ("jpg", "zlib", "webp"):
+        if not features.check(codec):
+            raise RuntimeError(f"Pillow was built without {codec} support")
 
     public_roots = Path(__file__).parent / "runtime-public-ca.pem"
     if public_roots.read_bytes() != Path(certifi.where()).read_bytes():

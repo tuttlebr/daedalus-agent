@@ -98,7 +98,10 @@ jobs:
 
       - name: Install dependencies
         working-directory: builder
-        run: uv pip install --system -e ".[test]"
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libjpeg-dev libwebp-dev zlib1g-dev
+          uv pip install --system -e ".[test]"
 
       # Chart, deploy and network-policy regressions render the real chart.
       # Their Helm gate fails instead of skipping when CI is set.
@@ -137,7 +140,10 @@ jobs:
 
       - name: Install dependencies
         working-directory: builder
-        run: uv pip install --system -e ".[test]" redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libjpeg-dev libwebp-dev zlib1g-dev
+          uv pip install --system -e ".[test]" redis
 
       - name: Run integration tests against real Redis
         working-directory: builder

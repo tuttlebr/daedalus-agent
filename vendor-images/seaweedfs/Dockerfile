@@ -5,7 +5,10 @@ ADD --checksum=sha256:2e042bfe3e0be78c97af2cd3f5502bdf0b204bfc110b68f719e1b5557e
 RUN mkdir /source && tar -xzf /tmp/source.tar.gz --strip-components=1 -C /source
 WORKDIR /source
 COPY go.mod go.sum ./
-RUN go mod download
+# Reject any v1 fallback introduced by future transitive dependencies.
+RUN go mod download && \
+    go list -mod=readonly -m all > /tmp/modules && \
+    ! grep -q '^github.com/grpc-ecosystem/grpc-gateway ' /tmp/modules
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -buildvcs=false -ldflags '-extldflags -static -X github.com/seaweedfs/seaweedfs/weed/util/version.COMMIT=d997fba-security' -o /weed ./weed
 

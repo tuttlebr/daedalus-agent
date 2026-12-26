@@ -65,6 +65,17 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     apt-get install --no-install-recommends -y \
     ca-certificates \
     ffmpeg \
+    libavif16 \
+    libfreetype6 \
+    libjpeg-turbo8 \
+    liblcms2-2 \
+    libopenjp2-7 \
+    libraqm0 \
+    libtiff6 \
+    libwebp7 \
+    libwebpdemux2 \
+    libwebpmux3 \
+    zlib1g \
     python3.12 \
     tzdata && \
     ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && \
@@ -92,7 +103,18 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     clang \
     curl \
     git \
-    jq && \
+    jq \
+    libavif-dev \
+    libfreetype-dev \
+    libjpeg-dev \
+    liblcms2-dev \
+    libopenjp2-7-dev \
+    libraqm-dev \
+    libtiff-dev \
+    libwebp-dev \
+    pkg-config \
+    python3.12-dev \
+    zlib1g-dev && \
     rm -rf /var/lib/apt/lists/*
 
 SHELL ["/bin/bash", "-c"]
@@ -125,7 +147,7 @@ RUN for package in ${BUILDER_PACKAGES}; do \
     touch "/workspace/${package}/src/${package}/__init__.py"; \
     done
 
-# PEP 751 locks verify registry artifacts and every local editable package.
+# PEP 751 locks verify registry artifacts and the pinned Pillow source archive.
 # Fail closed on unsupported targets.
 RUN --mount=type=cache,id=uv_cache,target=/root/.cache/uv,sharing=locked \
     case "${TARGETARCH}" in \

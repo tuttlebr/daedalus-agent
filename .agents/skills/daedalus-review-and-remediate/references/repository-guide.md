@@ -141,7 +141,8 @@ The recorded toolchain is Node.js 22, Python 3.12 with `uv`, Rust 1.95, and
 Helm 3; every setup-helm workflow step pins v3.22.1 because the action otherwise
 installs the latest (Helm 4) release. `make tools-check` reports the Helm major
 and checks that `uv` can find Python 3.12. Use current repository requirements
-if they change. Prepare Python with
+if they change. Install the Pillow build prerequisites in `CONTRIBUTING.md`
+before running either builder test job. Prepare Python with
 `uv venv builder/.venv --python 3.12` if absent; inspect the active environment
 before installing. Frontend installation uses `npm ci --legacy-peer-deps` from
 `frontend/`. Use synthetic local credentials and disposable test services.

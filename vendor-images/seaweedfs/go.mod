@@ -221,7 +221,6 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/gookit/color v1.6.0 // indirect
 	github.com/gopherjs/gopherjs v1.17.2 // indirect
-	github.com/grpc-ecosystem/grpc-gateway v1.16.0 // indirect
 	github.com/hashicorp/go-rootcerts v1.0.2 // indirect
 	github.com/hashicorp/go-secure-stdlib/parseutil v0.2.0 // indirect
 	github.com/hashicorp/go-secure-stdlib/strutil v0.1.2 // indirect
@@ -526,3 +525,7 @@ require (
 // through rclone's internxt backend, which calls IsMnemonicValid and NewSeed.
 // cosmos/go-bip39 is a maintained, API-compatible fork.
 replace github.com/tyler-smith/go-bip39 => github.com/cosmos/go-bip39 v1.0.0
+
+// The optional query parser requires v1. The ./weed binary uses only v2.
+// Keep transitive requirements from selecting the unpatched v1 runtime.
+exclude github.com/grpc-ecosystem/grpc-gateway v1.16.0

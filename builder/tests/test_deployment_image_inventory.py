@@ -18,6 +18,19 @@ inventory_module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(inventory_module)
 
 
+def test_seaweedfs_excludes_unpatched_gateway_v1():
+    vendor = ROOT / "vendor-images" / "seaweedfs"
+    module = "github.com/grpc-ecosystem/grpc-gateway"
+    manifest = (vendor / "go.mod").read_text()
+    assert f"exclude {module} v1.16.0" in manifest
+    assert not re.search(rf"^\s*(?:require\s+)?{re.escape(module)}\s", manifest, re.M)
+    assert not any(
+        line.startswith(f"{module} ")
+        for line in (vendor / "go.sum").read_text().splitlines()
+    )
+    assert f"{module}/v2 v2.29.0 " in manifest
+
+
 def test_new_service_or_changed_digest_is_not_implicitly_trusted():
     with pytest.raises(ValueError, match="unlisted"):
         inventory_module.check_refs("fixture", {"unexpected:latest"}, set())

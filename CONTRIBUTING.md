@@ -32,6 +32,13 @@ CI. The chart, `deploy.sh` and the Redis upgrade test rely on Helm 3 behavior;
 `make tools-check` reports the installed Helm major. Run commands from the
 repository root unless a command changes directory.
 
+The Python tests and `scripts/create_content_credentials.py` build Pillow from
+[the upstream ImageMath fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+until a patched wheel ships. Install a C/C++ compiler and the JPEG, WebP and
+zlib development headers first. On Ubuntu these are `build-essential libjpeg-dev
+libwebp-dev zlib1g-dev`. On macOS use the Xcode command line tools and
+`brew install jpeg-turbo webp`.
+
 For the Python test environment:
 
 ```bash

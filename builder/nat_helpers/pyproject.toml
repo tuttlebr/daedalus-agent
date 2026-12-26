@@ -17,7 +17,7 @@ dependencies = [
   "opentelemetry-sdk>=1.36,<2",
   "opentelemetry-exporter-otlp-proto-http>=1.36,<2",
   "pydantic>=2,<2.14",
-  "pillow>=13.0.0,<14",
+  "pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz#sha256=df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05",
   "redis>=4.3.6,<6",
 ]
 requires-python = ">=3.11,<3.14"

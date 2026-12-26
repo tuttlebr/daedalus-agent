@@ -40,6 +40,11 @@ to 3.5.10-r0. The frontend requires 3.5.9-r2 or later for both libraries.
   [the HTTP Range issue](https://pkg.go.dev/vuln/GO-2026-6609),
   [the TLS ECH issue](https://pkg.go.dev/vuln/GO-2026-6607), and
   [the gRPC issue](https://github.com/grpc/grpc-go/security/advisories/GHSA-2v4p-qf9q-27wj).
+  The `./weed` build uses gRPC-Gateway v2.29.0 and rejects v1 in the module
+  graph because [CVE-2026-37236](https://github.com/advisories/GHSA-6gx8-r37x-4vw8)
+  has no v1 fix. The upstream optional query parser still imports v1. This
+  overlay targets the shipped executable, so recheck that dependency before
+  enabling the parser or regenerating the locks against all upstream packages.
   Existing Rust executables in the upstream image are retained.
   The locked optional rclone and Go module tooling dependencies are also patched
   to 1.75.1 and 0.42.0 so the full source inventory passes its existing gate.

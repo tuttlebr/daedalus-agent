@@ -6,8 +6,10 @@ To add a tool or another service, see the [architecture guide](architecture.md).
 Prerequisites for Kubernetes deployment: a working cluster and `kubectl`
 context, Helm 3, Git, Make, Bash, Docker Compose with BuildKit/buildx and registry
 push access, Python 3.12 with `uv` and PyYAML available to `python3`, and Trivy
-for image scans. The signed release
-path also needs Cosign and the GitHub CLI. The Docker build supplies Node.js 22 and Rust
+for image scans. When `make deploy` prepares Content Credentials, the host also
+needs the [Pillow build prerequisites](../CONTRIBUTING.md#development-and-checks)
+to verify the signed sample image. The signed release path needs Cosign and the
+GitHub CLI. The Docker build supplies Node.js 22 and Rust
 1.95; host versions are needed only for the source checks described in
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 

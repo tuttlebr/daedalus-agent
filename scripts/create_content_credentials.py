@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["c2pa-python==0.37.10", "cryptography>=50,<51", "pillow>=13.0.0,<14"]
+# dependencies = [
+#     "c2pa-python==0.37.10",
+#     "cryptography>=50,<51",
+#     "pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz#sha256=df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05",
+# ]
 # ///
 """Create and verify a private C2PA development certificate bundle.
 
