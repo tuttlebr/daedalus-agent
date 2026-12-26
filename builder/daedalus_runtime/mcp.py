@@ -24,6 +24,44 @@ from mcp.types import CONNECTION_CLOSED
 from nat_helpers.identity import trusted_request_header_from_context
 
 
+def _response_secrets(headers, auth, *, diagnostic=False):
+    """Keep ordinary headers such as X-MCP-Readonly out of result filtering."""
+    secrets = set()
+    if auth.get("_type") == "api_key":
+        secrets.add(auth["raw_key"].strip())
+    names = {
+        "authorization",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+        auth.get("custom_header_name", "").lower(),
+    }
+    for name, value in headers.items():
+        prefix, space, token = value.partition(" ")
+        bearer = space and prefix.lower() == "bearer"
+        if bearer:
+            secrets.add(token.strip())
+        if diagnostic or bearer or name.lower() in names:
+            secrets.add(value)
+    return sorted(secrets - {""}, key=lambda value: (-len(value), value))
+
+
+def _redact(value, secrets):
+    """Redact decoded strings and omit fields named with a credential."""
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "[redacted]")
+    elif isinstance(value, list):
+        return [_redact(item, secrets) for item in value]
+    elif isinstance(value, dict):
+        return {
+            name: _redact(item, secrets)
+            for name, item in value.items()
+            if not any(secret in name for secret in secrets)
+        }
+    return value
+
+
 class Connection:
     """Enter and leave AnyIO transport scopes in the same owning task."""
 
@@ -354,11 +392,10 @@ class MCPManager:
                     httpx.codes.REQUEST_TIMEOUT,
                     CONNECTION_CLOSED,
                 ):
-                    message = exc.error.message
-                    for value in headers.values():
-                        for secret in (value, value.removeprefix("Bearer ")):
-                            if secret:
-                                message = message.replace(secret, "[redacted]")
+                    message = _redact(
+                        exc.error.message,
+                        _response_secrets(headers, self._auth(name), diagnostic=True),
+                    )
                     message = "".join(
                         char for char in message if char.isprintable() or char in "\n\t"
                     )[:2048]
@@ -405,8 +442,17 @@ class MCPManager:
                     "content": "MCP call did not return a confirmed result. Its remote outcome may be unknown; check the current state before repeating a change.",
                     "is_error": True,
                 }
+            content = result.model_dump_json(exclude_none=True)
+            secrets = _response_secrets(headers, self._auth(name))
+            # Preserve the SDK's exact serialization for ordinary responses.
+            if any(json.dumps(s, ensure_ascii=False)[1:-1] in content for s in secrets):
+                content = json.dumps(
+                    _redact(json.loads(content), secrets),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
             return {
-                "content": result.model_dump_json(exclude_none=True),
+                "content": content,
                 "is_error": approval._mcp_result_is_error(result),
             }
 

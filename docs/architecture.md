@@ -108,9 +108,9 @@ disables tools on follow-ups using the stored discussion. See
 [autonomous charter operations](autonomy.md).
 
 Autonomous requests carry the authenticated user identity, a task capability
-boundary, a tool budget and `autonomy_output_schema`. For custom rules the
-Rust runtime restricts both the initial tool list and each discovery result
-to selected operations and supporting tools. It checks permissions again at
+boundary, a tool budget and `autonomy_output_schema`. The Rust runtime limits
+initial and discovered tools to the responsibility or the custom rule's
+selected operations and supporting tools. It checks permissions again at
 dispatch. At the call limit, only the report tool remains. The runtime exposes
 `submit_autonomous_result` for that run and validates the final arguments.
 Completion must be submitted alone after the action's tools finish. For charter
@@ -126,7 +126,13 @@ requires a replacement. An optional `fallback_summary` can cover a format
 violation after correction ends for a [verified read](autonomy.md#fallback-notes).
 The runtime checks the caller's schema again before publishing. Validation
 service failures fail closed.
-The worker checks the result against current state in a fenced transaction.
+On the first rejected standalone submission, the runtime sends the worker
+an `autonomy_report_correction` stream event with reason `summary_format` or
+`report_validation`. The worker saves that category separately from the
+model's report, even on eventual success. Older workers ignore this event.
+Older runtimes still supply the terminal report failure when available.
+[Later checks](autonomy.md#how-scheduled-work-learns) use this record to
+select guidance. The worker checks the result against current state in a fenced transaction.
 A rejected batch leaves existing work intact. A fresh transaction records
 the failed or uncertain attempt without dispatching another tool. The worker
 logs `run_committed` with the saved status and backend run ID after commit.
@@ -566,12 +572,16 @@ catalogues, avoiding sending unrelated schemas on every model round. Gmail and
 Calendar schemas stay in every request. Discovery retains existing
 allowlists, per-user sessions and exact-call approval policies.
 
-MCP calls have three result classes. A normal tool result, including
-`isError: true`, retains its content. A JSON-RPC error retains its bounded code
-and message as `mcp_rpc_error`; echoed request credentials and arbitrary error
-data are excluded. A timeout, lost transport, or invalid result remains
-unconfirmed because its remote effects are unknown. RPC errors retain the usable
-session; uncertain calls discard it. Neither path automatically replays a call.
+MCP calls have three result classes. A normal tool result retains the server's
+content and `isError` flag. A JSON-RPC error retains its bounded code and
+message as `mcp_rpc_error` and excludes arbitrary error data. Before either
+result reaches the model, user or output cache, both clients redact exact
+echoes of the call's bearer token, configured API key and authentication
+header values in strings, including nested metadata. Fields containing a
+credential in their name are omitted. A timeout, lost transport, or invalid
+result remains unconfirmed because its remote effects are unknown. RPC errors
+retain the usable session and uncertain calls discard it. Neither path
+automatically replays a call.
 The retained Python client applies the same distinction, including its SDK's
 locally synthesized timeout and connection-closed errors.
 

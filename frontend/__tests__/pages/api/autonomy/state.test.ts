@@ -12,6 +12,7 @@ vi.mock('@/server/session/redis', () => ({
 vi.mock('@/server/autonomy/store', () => ({
   autonomyKey: vi.fn(),
   setResultAlert: vi.fn(),
+  setRunFeedback: vi.fn(),
   getState: vi.fn(),
   getConfig: vi.fn(),
   saveConfig: vi.fn(),
@@ -266,4 +267,54 @@ it('scopes alert changes to the session and rejects an old result', async () => 
   );
   expect(res.status).toHaveBeenCalledWith(409);
   expect(store.verifyAutomation).not.toHaveBeenCalled();
+});
+
+it('scopes feedback and clearing to the authenticated account and retained run', async () => {
+  const comment = 'a'.repeat(298) + '👍';
+  for (const feedback of [{ rating: 'needs_work', comment }, null]) {
+    for (const saved of [true, false]) {
+      vi.mocked(store.setRunFeedback).mockResolvedValueOnce(saved);
+      const { req, res } = request('POST', {
+        operation: 'feedback',
+        userId: 'victim',
+        runId: 'attempt',
+        feedback,
+      });
+      await stateHandler(req, res);
+      expect(store.setRunFeedback).toHaveBeenLastCalledWith(
+        'alice',
+        'attempt',
+        feedback,
+      );
+      expect(res.status).toHaveBeenCalledWith(saved ? 200 : 409);
+      expect(JSON.stringify(res.json.mock.calls)).not.toContain(comment);
+    }
+  }
+  expect(store.verifyAutomation).not.toHaveBeenCalled();
+  expect(store.requestResponsibility).not.toHaveBeenCalled();
+});
+
+it('rejects malformed feedback without clearing or storing it', async () => {
+  const valid = { rating: 'helpful', comment: '' };
+  for (const fields of [
+    { runId: '', feedback: valid },
+    { runId: 'x'.repeat(257), feedback: null },
+    {},
+    { feedback: { rating: 'helpful' } },
+    { feedback: { rating: 'approve', comment: '' } },
+    { feedback: { ...valid, comment: false } },
+    { feedback: { ...valid, comment: 'broken\ud800' } },
+    { feedback: { ...valid, comment: '\udfffbroken' } },
+    { feedback: { ...valid, comment: 'x'.repeat(301) } },
+    { feedback: { ...valid, verified: true } },
+  ]) {
+    const { req, res } = request('POST', {
+      operation: 'feedback',
+      runId: 'run',
+      ...fields,
+    });
+    await stateHandler(req, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  }
+  expect(store.setRunFeedback).not.toHaveBeenCalled();
 });

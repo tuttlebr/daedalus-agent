@@ -119,6 +119,8 @@ fn error_limit() -> usize {
 const COMPLETION_ROUNDS: usize = 2;
 /// The initial submission can be followed by at most two corrections.
 const MAX_REPORT_CORRECTIONS: usize = 2;
+/// Give automatic chat one chance to switch to an available tool or connector.
+const UNAVAILABLE_BATCH_LIMIT: usize = 2;
 const TOOL_BUDGET_REACHED: &str =
     "Tool budget reached. Submit the verified outcome now. Identify unfinished work.";
 
@@ -441,7 +443,7 @@ impl Agent {
         };
         tracing::info!(
             event = "prepare_finished",
-            harness_version = 1,
+            harness_version = crate::harness::VERSION,
             harness_digest = crate::harness::identity(
                 &prepared,
                 &preparation
@@ -556,6 +558,7 @@ impl Agent {
         let mut search_revision = self.revision;
         let mut error_counts = HashMap::<String, usize>::new();
         let mut invalid_batches = 0;
+        let mut unavailable_batches = 0;
         let mut validation_recovery = crate::tool_contracts::Recovery::default();
         let mut iterations = 0;
         let mut retry_attempt = 0;
@@ -638,9 +641,12 @@ impl Agent {
                 retrying_decode = false;
                 progress_draft = None;
                 preview_guidance = None;
+                unavailable_batches = 0;
             }
             iterations += 1;
             let briefing_text_fallback = briefing_recovery.text_only();
+            let handback = unavailable_batches >= UNAVAILABLE_BATCH_LIMIT;
+            let text_only = briefing_text_fallback || handback;
             let retry_renderer = matches!(
                 briefing_recovery,
                 BriefingRecovery::RetryRenderer(_) | BriefingRecovery::CorrectRenderer
@@ -681,14 +687,14 @@ impl Agent {
                 && self.revision == 0
                 && matches!(requirement, crate::tool_contracts::Requirement::Auto)
                 && initial_menu.is_some();
-            let withhold_text = briefing_text_fallback
+            let withhold_text = text_only
                 || response_policy.final_only()
                 || requirement.pending()
                 || review_tool_omission
                 || retry_renderer
                 || progress_draft.is_some();
             let available = |tool: &&ToolDefinition| {
-                !briefing_text_fallback
+                !text_only
                     && (!retry_renderer || tool.name == BRIEFING_RENDERER)
                     && (!final_synthesis || prepared.final_tools.contains(&tool.name))
                     && requirement.allows(&tool.name)
@@ -717,6 +723,11 @@ impl Agent {
                 crate::autonomy_output::SummaryRepair::advertise(tool);
             }
             let mut guidance = Vec::new();
+            if handback {
+                guidance.push(
+                    "The last two batches requested only unavailable tools. Use completed results and hand control back to the user now. State what remains unverified and ask for the specific information or action needed to finish. Omit internal call details. Do not call tools or promise more work.",
+                );
+            }
             let preview_note: Option<String> = preview_guidance.take();
             if let Some(note) = preview_note.as_deref() {
                 guidance.push(note);
@@ -786,6 +797,7 @@ impl Agent {
                     .then(|| task_route.window())
                     .flatten();
                 let allow_edit = matches!(requirement, crate::tool_contracts::Requirement::Auto)
+                    && !text_only
                     && !final_synthesis
                     && charter_task.is_none()
                     && validation_recovery.allows(crate::context_management::TOOL);
@@ -842,7 +854,7 @@ impl Agent {
             }
             let mut request = CompletionRequest::new("unused")
                 .tools(tools.clone())
-                .tool_choice(if briefing_text_fallback {
+                .tool_choice(if text_only {
                     rig_core::message::ToolChoice::None
                 } else if retry_renderer {
                     rig_core::message::ToolChoice::Specific {
@@ -1310,6 +1322,13 @@ impl Agent {
                 output_tokens = completed.usage.output_tokens
             );
             self.drain().await?;
+            if handback && !calls.is_empty() {
+                // Discard even the text from a reply that ignored tool_choice.
+                if !self.pending.is_empty() || !self.handle.finish_if_idle(&self.inbox).await {
+                    continue;
+                }
+                bail!("Model response did not complete");
+            }
             if retry_renderer
                 && (calls.len() != 1 || calls[0].function.name.as_str() != BRIEFING_RENDERER)
             {
@@ -1385,7 +1404,7 @@ impl Agent {
                     response_text.block()
                 };
                 let progress = !final_synthesis
-                    && tool_count > 0
+                    && (tool_count > 0 || handback)
                     && crate::tool_contracts::announces_work(
                         reply,
                         latest_steering.as_deref().unwrap_or(&query),
@@ -1396,7 +1415,8 @@ impl Agent {
                         model_call,
                         repeated = progress_draft.is_some()
                     );
-                    if progress_draft.is_none() {
+                    if progress_draft.is_none() && !handback {
+                        unavailable_batches = 0;
                         progress_draft = Some(reply.to_owned());
                         continue;
                     }
@@ -1451,6 +1471,19 @@ impl Agent {
                 call.function.arguments = repair.merge(&call.function.arguments);
             }
             let mut problems = catalog.check_batch(&calls, &tools)?;
+            // Count only batches that could not possibly execute. A connector,
+            // an advertised call needing correction or a temporarily hidden
+            // first-round tool still has a path to progress.
+            if interactive_auto
+                && calls.iter().all(|call| {
+                    let name = call.function.name.as_str();
+                    !menu_hidden.contains(name) && !tools.iter().any(|tool| tool.name == name)
+                })
+            {
+                unavailable_batches += 1;
+            } else {
+                unavailable_batches = 0;
+            }
             // Do not dispatch a malformed or unavailable call by rewriting
             // it. Recheck any public defaults against the advertised schema.
             if interactive_briefing
@@ -1562,6 +1595,16 @@ impl Agent {
             let mut revised_report = false;
             if repairing_report {
                 if rejected_reports == 0 {
+                    // The worker can learn from a corrected run even if it finishes
+                    // successfully. Keep the rejected draft and diagnostics private.
+                    let reason = if summary_repair.is_some() {
+                        "summary_format"
+                    } else {
+                        "report_validation"
+                    };
+                    self.events
+                        .event("autonomy_report_correction", json!({"reason": reason}))
+                        .await?;
                     requirement = crate::tool_contracts::Requirement::Named(
                         crate::autonomy_output::TOOL.into(),
                     );
@@ -1657,7 +1700,16 @@ impl Agent {
                     .zip(&problems)
                     .filter(|(_, problem)| !problem.is_empty())
                     .all(|(call, _)| call.function.name.as_str() == BRIEFING_RENDERER);
-                let guidance = if retry_renderer {
+                let guidance = if unavailable_batches >= UNAVAILABLE_BATCH_LIMIT {
+                    tracing::warn!(
+                        event = "unavailable_tool_limit",
+                        model_call,
+                        unavailable_batches
+                    );
+                    "None of these calls ran. The requested tools are unavailable."
+                } else if unavailable_batches > 0 {
+                    "These calls did not run. Choose an advertised alternative with a fresh call ID, or answer from completed results and explain what remains unverified."
+                } else if retry_renderer {
                     if round_available && !recovery_exhausted {
                         briefing_recovery = BriefingRecovery::CorrectRenderer;
                         tracing::info!(
@@ -1709,7 +1761,21 @@ impl Agent {
                         continue;
                     }
                     let name = call.function.name.as_str();
-                    let guidance = if round_available
+                    let connector_note;
+                    let guidance = if unavailable_batches == 1
+                        && round_available
+                        && validation_recovery.allows(name)
+                        && let Some((group, _)) = name.split_once("__")
+                        && let Some(connector) = tools
+                            .iter()
+                            .find(|tool| tool.name.strip_suffix("__connect") == Some(group))
+                    {
+                        connector_note = format!(
+                            "This operation did not run. If the user requested this access, use {} to discover available operations. Use only returned names and schemas with fresh call IDs.",
+                            connector.name
+                        );
+                        connector_note.as_str()
+                    } else if round_available
                         && validation_recovery.allows(name)
                         && tools.iter().any(|tool| tool.name == name)
                     {
@@ -2156,16 +2222,16 @@ impl Agent {
                     }
                     model_name = alias.clone();
                 }
-                let repeated_errors = if outcome.is_error {
-                    let signature = format!(
-                        "{name}:{}:{}",
-                        call.function.arguments,
-                        if outcome.error_signature.is_empty() {
-                            &outcome.content
-                        } else {
-                            &outcome.error_signature
-                        }
-                    );
+                let repeated_errors = if outcome.is_error && prepared.repeated_error_limit > 0 {
+                    // Canonicalize nested object keys while preserving array
+                    // order. Keep only digests of arguments and diagnostics.
+                    let error = if outcome.error_signature.is_empty() {
+                        &outcome.content
+                    } else {
+                        &outcome.error_signature
+                    };
+                    let signature =
+                        crate::harness::digest(&json!([name, call.function.arguments, error]));
                     let count = error_counts.entry(signature).or_default();
                     *count += 1;
                     *count
@@ -3044,7 +3110,7 @@ mod tests {
             "lookup_tool":[{"name":"lookup_tool",
                 "description":"Look up a query.",
                 "parameters":{"type":"object","required":["query"],"additionalProperties":false,
-                    "properties":{"query":{"type":"string"}}}}]
+                    "properties":{"query":{"type":"string"},"filter":{"type":"object"}}}}]
         }))
     }
 
@@ -4310,6 +4376,140 @@ mod tests {
     fn lookup_and_clock() -> Value {
         json!({"lookup_tool":{"_type":"webscrape","max_concurrency":1},
             "clock":{"_type":"current_datetime"}})
+    }
+
+    #[tokio::test]
+    async fn repeated_failure_ignores_object_key_order_but_preserves_array_order() {
+        let outcome = run(
+            lookup_and_clock(),
+            json!({"tools":["lookup_tool","clock"], "loop_guard":{"repeated_error_limit":2}}),
+            "Look it up",
+            vec![
+                completed(vec![call(
+                    "a",
+                    "lookup_tool",
+                    r#"{"query":"fail","filter":{"x":1,"y":[1,2]}}"#,
+                )]),
+                completed(vec![call(
+                    "b",
+                    "lookup_tool",
+                    r#"{"query":"fail","filter":{"x":1,"y":[2,1]}}"#,
+                )]),
+                completed(vec![call(
+                    "c",
+                    "lookup_tool",
+                    r#"{"filter":{"y":[1,2],"x":1},"query":"fail"}"#,
+                )]),
+                completed(vec![text("The lookup failed.")]),
+            ],
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.tool_calls.len(), 3);
+        assert_eq!(tool_names(&outcome.requests[2]), ["lookup_tool", "clock"]);
+        assert_eq!(tool_names(&outcome.requests[3]), ["clock"]);
+    }
+
+    #[tokio::test]
+    async fn unavailable_calls_hand_back_with_evidence_and_no_more_tools() {
+        let outcome = run(
+            lookup_and_clock(),
+            json!({"tools":["lookup_tool","clock"]}),
+            "Check the registration and start time.",
+            vec![
+                completed(vec![call("miss", "absent", "{}")]),
+                completed(vec![
+                    call("read", "lookup_tool", r#"{"query":"thread-42"}"#),
+                    call("other", "absent", "{}"),
+                ]),
+                completed(vec![call("again", "absent", "{}")]),
+                completed(vec![call("another", "unavailable", "{}")]),
+                completed(vec![text(
+                    "Bib 317 is confirmed. Can you share the start time?",
+                )]),
+            ],
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.requests.len(), 5);
+        assert!(
+            !outcome.requests[1]["input"]
+                .to_string()
+                .contains("to discover available operations")
+        );
+        assert_eq!(outcome.requests[3]["tool_choice"], "auto");
+        let handback = &outcome.requests[4];
+        assert_eq!(handback["tool_choice"], "none");
+        assert!(handback["tools"].as_array().is_none_or(Vec::is_empty));
+        let input = handback["input"].as_array().unwrap();
+        assert_no_runtime_user_turn(input, "hand control back");
+        assert!(
+            input
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("hand control back")
+        );
+        assert!(handback["input"].to_string().contains("bib 317"));
+        assert!(outcome.stream.contains("Bib 317 is confirmed."));
+    }
+
+    #[tokio::test]
+    async fn unavailable_handback_never_dispatches_or_leaks_a_violating_reply() {
+        for reply in [
+            vec![text("UNVERIFIED"), call("late", "clock", "{}")],
+            vec![text("Let me check.")],
+        ] {
+            let outcome = run(
+                clocks(),
+                json!({"tools":["clock"], "max_iterations":3}),
+                "Check the time.",
+                vec![
+                    completed(vec![call("a", "absent", "{}")]),
+                    completed(vec![call("b", "absent", "{}")]),
+                    completed(reply),
+                ],
+            )
+            .await;
+            assert_eq!(
+                outcome.result.unwrap_err().to_string(),
+                "Model response did not complete"
+            );
+            assert_eq!(outcome.requests.len(), 3);
+            assert!(!outcome.stream.contains("Function Start:"));
+            assert!(!outcome.stream.contains("UNVERIFIED"));
+            assert!(!outcome.stream.contains("Let me check."));
+        }
+    }
+
+    #[tokio::test]
+    async fn steering_interrupts_unavailable_handback_and_restores_the_menu() {
+        let outcome = run_scripted(
+            clocks(),
+            json!({"tools":["clock"]}),
+            "Check a schedule.",
+            vec![
+                completed(vec![call("a", "absent", "{}")]),
+                completed(vec![call("b", "absent", "{}")]),
+                None,
+                completed(vec![call("read", "clock", "{}")]),
+                completed(vec![text("The time was checked.")]),
+            ],
+            json!({}),
+            Some((3, "Check the time instead.")),
+            json!({}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests[2]["tool_choice"], "none");
+        assert_eq!(tool_names(&outcome.requests[3]), ["clock"]);
+        assert!(
+            !outcome.requests[3]["input"]
+                .to_string()
+                .contains("hand control back")
+        );
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
     }
 
     #[tokio::test]

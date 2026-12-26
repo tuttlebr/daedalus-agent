@@ -126,6 +126,20 @@ async fn rpc(
     }
     if method == "tools/call" {
         match mode.as_str() {
+            "echo" | "echo_sse" => {
+                let auth = headers["authorization"].to_str().unwrap();
+                let token = auth.strip_prefix("Bearer ").unwrap();
+                let key = headers["x-fixture"]
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix("Key ")
+                    .unwrap();
+                result["content"][0]["text"] = json!(format!("雪 {auth}, {key}, true"));
+                result["structuredContent"] =
+                    json!({"nested":[token, true, null, 7, "synthetic-near-match"]});
+                result["extension"] = json!({"detail":key, (token):"private member"});
+                result["_meta"] = json!({"debug":auth});
+            }
             "null_error" => result["isError"] = Value::Null,
             "missing_content" => {
                 result.as_object_mut().unwrap().remove("content");
@@ -135,7 +149,7 @@ async fn rpc(
         }
     }
     let body = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
-    let mut response = if method == "tools/call" && mode == "sse" {
+    let mut response = if method == "tools/call" && matches!(mode.as_str(), "sse" | "echo_sse") {
         (
             [("content-type", "text/event-stream")],
             format!("event: message\r\ndata: {body}\r\n\r\n"),
@@ -1163,6 +1177,54 @@ async fn exposure_filters_match_names_like_the_approval_policy() {
         .catalogue(&["fixture".into()], "synthetic", false)
         .await;
     assert_eq!(names(&schemas), ["fixture__inspect", "fixture__mutate"]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn mcp_results_keep_evidence_and_error_flags_without_echoing_credentials() {
+    let peer = Arc::new(Peer::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/mcp", post(rpc))
+        .with_state(peer.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut config = config(&url);
+    config.raw["function_groups"]["fixture"]["server"]["custom_headers"] =
+        json!({"Authorization":"Bearer synthetic-credential","X-MCP-Readonly":"true"});
+    config.raw["authentication"] = json!({"fixture":{
+        "_type":"api_key",
+        "raw_key":r#"synthetic-"quoted""#,
+        "custom_header_name":"X-Fixture",
+        "custom_header_prefix":"Key"
+    }});
+    config.raw["function_groups"]["fixture"]["server"]["auth_provider"] = json!("fixture");
+    let manager = Mcp::new(&config).unwrap();
+    let (emit, _receiver) = emit();
+    for mode in ["echo", "echo_sse"] {
+        *peer.mode.lock().unwrap() = mode.into();
+        for (name, failed) in [("fixture__inspect", false), ("fixture__remote_error", true)] {
+            let outcome = manager
+                .call(name, &json!({"value":1}), "alice", "", &emit, false)
+                .await;
+            assert_eq!(outcome.is_error, failed);
+            assert!(!outcome.content.contains("synthetic-credential"));
+            assert!(!outcome.content.contains("quoted"));
+            let value: Value = serde_json::from_str(&outcome.content).unwrap();
+            assert_eq!(value["isError"], failed);
+            assert_eq!(
+                value["content"][0]["text"],
+                "雪 [redacted], [redacted], true"
+            );
+            assert_eq!(
+                value["structuredContent"]["nested"],
+                json!(["[redacted]", true, null, 7, "synthetic-near-match"])
+            );
+            assert_eq!(value["extension"], json!({"detail":"[redacted]"}));
+            assert_eq!(value["meta"]["debug"], "[redacted]");
+        }
+    }
+    assert_eq!(count(&peer, "tools/call"), 4);
     server.abort();
 }
 

@@ -30,8 +30,13 @@ import type {
 } from '@/types/autonomy';
 import type { Conversation } from '@/types/chat';
 
-import { AutomationComposer, describeWindow } from './AutomationComposer';
+import {
+  AutomationComposer,
+  describeWindow,
+  type DraftTarget,
+} from './AutomationComposer';
 import { AutonomyJson, buttonClass } from './AutonomyJson';
+import { ResultFeedback } from './ResultFeedback';
 
 import { useConversationStore, useUISettingsStore } from '@/state';
 
@@ -138,14 +143,14 @@ function ResultAlerts({
 
 function AutomationResult({
   actions,
-  discuss,
+  resultControls,
   busy,
   verify,
 }: {
   busy: boolean;
   verify: (id: string, runId: string) => void;
   actions: AutonomyView['actions'][string][];
-  discuss: (runId?: string) => React.ReactNode;
+  resultControls: (item?: AutonomyView['actions'][string]) => React.ReactNode;
 }) {
   const latest = actions
     .filter((item) => item.outcome)
@@ -183,7 +188,7 @@ function AutomationResult({
         )}
       </dl>
       {latest?.outcome && <p>{outcomeNote(latest.outcome)}</p>}
-      {discuss(latest?.runId)}
+      {resultControls(latest)}
       {latest && heldRun && (
         <VerifyResult
           key={heldRun}
@@ -203,6 +208,8 @@ export function AutonomyDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [ideaPage, setIdeaPage] = useState(0);
+  const composer = useRef<HTMLDetailsElement>(null);
+  const [draftTarget, setDraftTarget] = useState<DraftTarget | null>(null);
   const active = useUISettingsStore((s) => s.activeView === 'autonomy');
   const preferredArea = useUISettingsStore((s) => s.autonomyArea);
   const setSelectedArea = useUISettingsStore((s) => s.setAutonomyArea);
@@ -339,21 +346,38 @@ export function AutonomyDashboard() {
       working.current = false;
     }
   }
-  const discuss = (runId?: string) =>
-    runId && (
-      <button
-        className={buttonClass}
-        disabled={!!pending}
-        onClick={() => void openDiscussion(runId)}
-      >
-        {pending === 'discuss:' + runId ? 'Opening…' : 'Discuss in chat'}
-      </button>
-    );
   const save = (key: string, patch: unknown, message: string) =>
     perform(key, '/api/autonomy/config', patch, message, 'PUT');
   const operate = (key: string, body: unknown, message: string) =>
     perform(key, '/api/autonomy/state', body, message);
   const busy = !!pending;
+  const resultControls = (item?: AutonomyView['actions'][string]) => {
+    if (!item?.runId) return null;
+    const { runId } = item;
+    return (
+      <div className="mt-2 flex flex-wrap gap-2" key={runId}>
+        <button
+          className={buttonClass}
+          disabled={busy}
+          onClick={() => void openDiscussion(runId)}
+        >
+          {pending === 'discuss:' + runId ? 'Opening…' : 'Discuss in chat'}
+        </button>
+        <ResultFeedback
+          feedback={item.feedback}
+          busy={busy}
+          saving={pending === 'feedback:' + runId}
+          save={(feedback) =>
+            operate(
+              'feedback:' + runId,
+              { operation: 'feedback', runId, feedback },
+              feedback ? 'Feedback saved.' : 'Feedback cleared.',
+            )
+          }
+        />
+      </div>
+    );
+  };
   const actions = Object.values(state?.actions || {}).sort(
     (a, b) => b.updatedAt - a.updatedAt,
   );
@@ -363,7 +387,12 @@ export function AutonomyDashboard() {
   );
   const proposals = Object.values(state?.proposals || {})
     .filter((item) => item.status === 'proposed')
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(({ id, title, benefit }) => ({
+      id,
+      title: shortText(title, 10, 80),
+      benefit: shortText(benefit, 35, 240),
+    }));
   const page = Math.min(
     ideaPage,
     Math.max(0, Math.ceil(proposals.length / 3) - 1),
@@ -545,11 +574,15 @@ export function AutonomyDashboard() {
                 </button>
               </section>
             )}
-            <details className="rounded-2xl border border-separator bg-panel p-4">
+            <details
+              ref={composer}
+              className="rounded-2xl border border-separator bg-panel p-4"
+            >
               <summary className="min-h-touch-min cursor-pointer py-2 font-medium">
                 Add automation
               </summary>
               <AutomationComposer
+                onDraftTarget={setDraftTarget}
                 lightingPaused={!config.responsibilities.lighting.enabled}
                 automationsPaused={!config.responsibilities.automations.enabled}
                 busy={busy}
@@ -733,7 +766,7 @@ export function AutonomyDashboard() {
                                         'Hold cleared. The schedule and pause settings are unchanged.',
                                       )
                                     }
-                                    discuss={discuss}
+                                    resultControls={resultControls}
                                     actions={actions.filter(
                                       (item) =>
                                         item.kind === 'automation' &&
@@ -825,7 +858,7 @@ export function AutonomyDashboard() {
                             >
                               {outcomeNote(latest.outcome)}
                             </p>
-                            {discuss(latest.runId)}
+                            {resultControls(latest)}
                           </div>
                         )}
                         {active.map((item) => (
@@ -963,18 +996,36 @@ export function AutonomyDashboard() {
                       No new ideas.
                     </p>
                   )}
+                  {!!proposals.length && !busy && !draftTarget && (
+                    <p className="text-sm text-dark-text-secondary">
+                      Finish or clear your draft in Add automation to start
+                      another.
+                    </p>
+                  )}
                   {proposals.slice(page * 3, page * 3 + 3).map((proposal) => (
                     <article
                       key={proposal.id}
                       className="space-y-3 rounded-xl border border-separator p-4"
                     >
-                      <h3 className="font-medium">
-                        {shortText(proposal.title, 10, 80)}
-                      </h3>
+                      <h3 className="font-medium">{proposal.title}</h3>
                       <p className="text-sm leading-relaxed">
-                        {shortText(proposal.benefit, 35, 240)}
+                        {proposal.benefit}
                       </p>
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={buttonClass}
+                          disabled={busy || !draftTarget}
+                          onClick={() => {
+                            if (!draftTarget || !composer.current) return;
+                            composer.current.open = true;
+                            draftTarget.start(
+                              `${proposal.title}\n${proposal.benefit}`,
+                            );
+                          }}
+                        >
+                          Draft automation
+                        </button>
                         {(['accept', 'dismiss'] as const).map((operation) => {
                           const key = `${operation}:${proposal.id}`;
                           return (

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from daedalus_runtime import mcp
 from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, ErrorData
+from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData
 
 
 @pytest.mark.parametrize("abort", [False, True])
@@ -303,6 +303,86 @@ def test_background_calendar_reuses_grant_without_emitting_consent(
         manager._connection.assert_not_awaited()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_mcp_results_redact_only_credentials_before_delivery(monkeypatch, failed):
+    key = 'synthetic-"quoted"'
+    config = {
+        "authentication": {
+            "fixture": {
+                "_type": "api_key",
+                "raw_key": key,
+                "custom_header_name": "X-Fixture",
+                "custom_header_prefix": "Key",
+            }
+        },
+        "function_groups": {
+            "fixture": {
+                "server": {
+                    "auth_provider": "fixture",
+                    "custom_headers": {
+                        "Authorization": "Bearer synthetic-credential",
+                        "X-MCP-Readonly": "true",
+                    },
+                }
+            }
+        },
+    }
+    result = CallToolResult.model_validate(
+        {
+            "content": [
+                {"type": "text", "text": f"雪 Bearer synthetic-credential, {key}, true"}
+            ],
+            "structuredContent": {
+                "nested": [
+                    "synthetic-credential",
+                    True,
+                    None,
+                    7,
+                    "synthetic-near-match",
+                ]
+            },
+            "extension": {"detail": key, "synthetic-credential": "private member"},
+            "_meta": {"debug": "Bearer synthetic-credential"},
+            "isError": failed,
+        }
+    )
+    call = AsyncMock(return_value=result)
+    connection = SimpleNamespace(
+        session=AsyncMock(return_value=SimpleNamespace(call_tool=call)),
+        tools={
+            "read": SimpleNamespace(
+                name="read",
+                description="Read",
+                inputSchema={"type": "object"},
+                annotations=None,
+            )
+        },
+    )
+    monkeypatch.setattr(mcp, "trusted_request_header_from_context", lambda _: "")
+    monkeypatch.setattr(
+        mcp.approval, "_validate_mcp_approval", lambda *a, **k: (True, "")
+    )
+    manager = mcp.MCPManager(config, SimpleNamespace())
+    manager._connection = AsyncMock(return_value=connection)
+    outcome = asyncio.run(manager.call("fixture__read", {}, "alice", AsyncMock()))
+    assert outcome["is_error"] is failed
+    assert "synthetic-credential" not in outcome["content"]
+    assert "quoted" not in outcome["content"]
+    value = json.loads(outcome["content"])
+    assert value["isError"] is failed
+    assert value["content"][0]["text"] == "雪 [redacted], [redacted], true"
+    assert value["structuredContent"]["nested"] == [
+        "[redacted]",
+        True,
+        None,
+        7,
+        "synthetic-near-match",
+    ]
+    assert value["extension"] == {"detail": "[redacted]"}
+    assert value["meta"]["debug"] == "[redacted]"
+    call.assert_awaited_once()
 
 
 @pytest.mark.parametrize("code", [-32603, 408, CONNECTION_CLOSED])

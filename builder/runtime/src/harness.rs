@@ -3,6 +3,8 @@ use crate::agent::PreparedRun;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+pub const VERSION: u8 = 2;
+
 pub fn digest(value: &Value) -> String {
     fn canonical(value: &Value) -> Value {
         match value {
@@ -45,7 +47,7 @@ pub fn identity(prepared: &PreparedRun, workflow: &Value) -> String {
     .filter_map(|key| workflow.get(key).map(|v| (key.into(), v.clone())))
     .collect();
     digest(&json!({
-        "version": 1,
+        "version": VERSION,
         "instructions": prepared.instructions,
         "tools": prepared.tools,
         "policy": *crate::tool_contracts::POLICY,
@@ -53,6 +55,7 @@ pub fn identity(prepared: &PreparedRun, workflow: &Value) -> String {
         "api_type": prepared.model.api_type,
         "endpoint_digest": digest(&json!(prepared.model.base_url)),
         "max_iterations": prepared.max_iterations,
+        "repeated_error_limit": prepared.repeated_error_limit,
         "parallel_tool_calls": prepared.parallel_tool_calls,
         "context_policy": context,
     }))
@@ -89,6 +92,10 @@ mod tests {
                 &json!({"daily_summary_feed_queries":[{"query":"wildlife","feed_scope":"aldf"}]})
             )
         );
+        let previous_limit = run.repeated_error_limit;
+        run.repeated_error_limit = 0;
+        assert_ne!(original, identity(&run, &json!({})));
+        run.repeated_error_limit = previous_limit;
         run.instructions.push_str(" and cite sources");
         assert_ne!(original, identity(&run, &json!({})));
         assert_eq!(digest(&json!({"a":1,"b":2})), digest(&json!({"b":2,"a":1})));

@@ -178,11 +178,44 @@ The autonomous worker owns built-in responsibilities and user-created tasks:
 - **Continual improvement:** use preferences and outcomes to propose additional
   responsibilities. A proposal does not grant new execution authority.
 
-Improvement reviews receive up to six recent actions from each responsibility,
-their configured boundaries, continuity notes and proposal feedback. This keeps
-frequent cluster checks from crowding out calendar and home outcomes. Other
-tasks retain their own scoped context. Notes and diagnostics remain untrusted
-evidence, never instructions or permission.
+### How scheduled work learns
+
+Use **Give feedback** beside a retained result to choose **Helpful** or
+**Needs work** and optionally leave a comment of up to 300 characters.
+**Edit feedback** lets you revise or clear it while that result is displayed.
+For example, you can tell a forecast check to compare hourly readings.
+Keep secrets out of comments. Future checks send relevant feedback to the
+configured model. The worker takes a snapshot when it claims a task, so a
+change applies to later claims. Feedback expires with its detailed run.
+
+The worker builds a comparison from the signed-in account's run history.
+It matches the task kind and rule, including the saved version for custom
+automations and the event identity for calendar updates and game activations.
+Each check can see the three most recent ratings and comments for that scope.
+It counts outcomes across the last eight matching attempts. After a partial,
+failed, deferred, uncertain or negatively rated result, the next check can
+compare a previous completed result and a short description of its evidence.
+After two consecutive setbacks it checks the missing prerequisite first and
+looks for another permitted approach. A clean completion resets the streak.
+
+If a report needed a correction, the next matching check gets specific
+guidance for writing a short note or validating the report. A clean report
+ends that reminder. The worker derives these signals from stored outcomes,
+including corrections on successful runs. It never uses a rejected draft as
+an example. Feedback and past results cannot authorize changes, verify a
+write, clear a hold or alter a schedule.
+
+The improvement review gets counts for up to 30 attempts per responsibility,
+up to six recent action summaries per area, settings and continuity notes.
+It sees aggregate ratings from other tasks. Their comments, raw observations
+and evidence references stay out of this comparison. Up to ten prior idea
+decisions have reserved places in its list of 30 ideas. A matching title and
+benefit cannot revive a dismissed or accepted idea under a new ID.
+
+From **Ideas**, choose **Draft automation** to copy the displayed title and
+benefit into an empty composer. Add the schedule and any conditions, preview
+the plan and review its tools before saving. Drafting and **Mark useful**
+leave scheduling unchanged.
 
 Cluster checks include Daedalus's own services when within configured scope.
 They discover actual workloads, correlate logs with previous outcomes, recheck
@@ -353,12 +386,30 @@ and identify gaps. A Kubernetes check that covers all namespaces can use
 one compact `listResources` call per kind. Check `matched`, `returned` and
 `truncated` before claiming full coverage. Keep narrower scope restrictions.
 
-`autonomy:<user>:charter:state` stores scheduled actions, run outcomes, managed
-calendar records, notes, proposals, daily reports and reporting fingerprints.
-`autonomy:<user>:charter:config` stores operator settings. All worker changes are
-transactional and fenced by the per-user lease; claiming an action also watches
-configuration so a racing pause is rechecked before dispatch. The frontend uses
-compare-and-set writes against the same state.
+The frontend and autonomous worker share Redis. The frontend derives the
+account from the signed-in session. The worker uses the configured login,
+with one lease per account. The Helm chart grants the worker access to
+`autonomy:*` across accounts. The backend and chat stream worker cannot
+read those keys directly. Application code separates users within that
+shared keyspace. See [Redis access rules](../helm/daedalus/templates/redis-init-configmap.yaml).
+
+| Redis key                          | Contents                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `autonomy:<user>:charter:state`    | Actions, retained runs and their feedback, calendar records, notes, ideas and alert preferences |
+| `autonomy:<user>:charter:config`   | Saved settings and rules                                                                        |
+| `autonomy:<user>:charter:personal` | Tools approved for personal scheduling                                                          |
+| `autonomy:<user>:charter:lease`    | Current worker's lease token                                                                    |
+
+Worker transactions check the lease and configuration again before commit.
+The frontend uses compare-and-set writes against the same state. Feedback
+attaches to an exact completed attempt. The worker does not copy it into a
+shared knowledge base or train model weights. Explicit memory calls still
+use the authenticated account's Hindsight bank.
+
+After a custom task changes, the worker excludes advice from other revisions
+and older notes without a recorded revision. It keeps identifiers for earlier
+possible changes so it can check for duplicate effects. Holds still apply
+across revisions.
 
 An idle worker poll checks the state, configuration and lease at commit time.
 It skips the state write when the serialized contents already match Redis.
@@ -407,7 +458,10 @@ no-write receipt can be reconsidered after the discovery interval if a fresh
 discovery returns the same event. The attempt limit, dismissal and remote
 marker checks still apply.
 
-The runtime enforces the selected task's tool boundary and budget. Discovery
+The runtime filters the initial and discovered tool lists for each built-in
+responsibility. It checks actual arguments again before execution. A cluster
+check can use `getRolloutStatus` to read workload state after a restart.
+Service authorization still applies. Discovery
 cannot execute calendar or lighting writes. The built-in responsibilities cannot use generic
 shell/delegation tools or skill scripts, Helm mutations, software image changes or
 persistent-volume deletion. Custom tasks can use explicitly selected tools that
@@ -497,7 +551,10 @@ missing evidence, event ordering and oversized observed state. Successful
 reports also pass through the scheduler. The check covers task ownership and
 recovery of completed checks after repeated formatting errors. It verifies
 that a summary correction cannot remove an observation or repeat a write. Correction
-reuses completed research within the same run. The Docker / Compose Smoke CI job runs
+reuses completed research within the same run. Three successive worker runs
+verify that the next request includes the correction and rating, then drops
+the reminder after a clean report and omits the cleared rating.
+The Docker / Compose Smoke CI job runs
 this check on the built backend with both preparation modes before release. It
 holds an interactive chat open across a failed automation and verifies the chat
 still delivers its answer.

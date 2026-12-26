@@ -1,10 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
+import { isRunFeedback } from '@/utils/app/autonomyPresentation';
+
 import { dashboardState } from '@/server/autonomy/presentation';
 import {
   cancelAction,
   reviewProposal,
   setResultAlert,
+  setRunFeedback,
   verifyAutomation,
   getConfig,
   getState,
@@ -51,6 +54,22 @@ export default async function handler(
   if (req.method === 'POST') {
     if (!(await enforceRateLimit(res, limit, session.username))) return;
     try {
+      if (req.body?.operation === 'feedback') {
+        const { runId, feedback } = req.body;
+        if (
+          typeof runId !== 'string' ||
+          !runId.trim() ||
+          runId.length > 256 ||
+          (feedback !== null && !isRunFeedback(feedback))
+        )
+          return res.status(400).json({ error: 'Invalid result feedback.' });
+        if (!(await setRunFeedback(session.username, runId, feedback)))
+          return res.status(409).json({
+            error:
+              'This result is unavailable. Refresh to see the latest check.',
+          });
+        return res.status(200).json({});
+      }
       if (
         ['watch', 'unwatch', 'seen'].includes(req.body?.operation) &&
         typeof req.body.id === 'string'

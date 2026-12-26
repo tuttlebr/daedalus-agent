@@ -26,6 +26,76 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const UNCONFIRMED: &str = "MCP call did not return a confirmed result. Its remote outcome may be unknown; check the current state before repeating a change.";
+
+/// Use only the current call's credentials. Other headers can contain ordinary
+/// data (e.g. X-MCP-Readonly: true) that must survive in a tool result.
+fn response_secrets<'a>(
+    headers: &'a HashMap<HeaderName, HeaderValue>,
+    auth: &'a Value,
+    diagnostic: bool,
+) -> Vec<&'a str> {
+    let mut secrets = Vec::new();
+    if auth["_type"] == "api_key"
+        && let Some(key) = auth["raw_key"].as_str()
+    {
+        secrets.push(key.trim());
+    }
+    for (name, header) in headers {
+        let Ok(value) = std::str::from_utf8(header.as_bytes()) else {
+            continue;
+        };
+        let bearer = value
+            .split_once(' ')
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("Bearer"));
+        if let Some((_, token)) = bearer {
+            secrets.push(token.trim());
+        }
+        if diagnostic
+            || bearer.is_some()
+            || matches!(
+                name.as_str(),
+                "authorization" | "proxy-authorization" | "x-api-key" | "x-auth-token"
+            )
+            || auth["custom_header_name"]
+                .as_str()
+                .is_some_and(|key| key.eq_ignore_ascii_case(name.as_str()))
+        {
+            secrets.push(value);
+        }
+    }
+    secrets.retain(|secret| !secret.is_empty());
+    secrets.sort_unstable_by_key(|secret| (std::cmp::Reverse(secret.len()), *secret));
+    secrets.dedup();
+    secrets
+}
+
+fn redact_text(text: &mut String, secrets: &[&str]) {
+    for secret in secrets {
+        if text.contains(secret) {
+            *text = text.replace(secret, "[redacted]");
+        }
+    }
+}
+
+/// Operate on decoded strings so quotes in a key cannot corrupt JSON. Drop
+/// fields named with credentials instead of merging them into a duplicate key.
+fn redact_result(value: &mut Value, secrets: &[&str]) {
+    match value {
+        Value::String(text) => redact_text(text, secrets),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| redact_result(item, secrets)),
+        Value::Object(fields) => fields.retain(|name, value| {
+            if secrets.iter().any(|secret| name.contains(secret)) {
+                return false;
+            }
+            redact_result(value, secrets);
+            true
+        }),
+        _ => {}
+    }
+}
+
 /// Run preparation waits at most this long for a session another run holds
 /// (an in-flight call or connection) before using its open session's
 /// catalogue, or the `__connect` schema when there is none.
@@ -714,15 +784,6 @@ impl Mcp {
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or("")
             .to_owned();
-        // A remote error can echo authentication headers. Never return our
-        // credentials with its diagnostic, or include arbitrary RPC error data.
-        let secrets: Vec<String> = headers
-            .values()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| [value, value.strip_prefix("Bearer ").unwrap_or(value)])
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .collect();
         if tool_name == "connect" {
             let schemas = self.schemas(name, &connection)?;
             if args.as_object().is_none_or(|a| !a.is_empty()) {
@@ -802,9 +863,10 @@ impl Mcp {
                 // does not establish that a multi-step operation had no effect.
                 guard.0 = None;
                 let mut message = error.message.into_owned();
-                for secret in secrets {
-                    message = message.replace(&secret, "[redacted]");
-                }
+                redact_text(
+                    &mut message,
+                    &response_secrets(&headers, self.auth(name), true),
+                );
                 let message: String = message
                     .chars()
                     .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -850,7 +912,7 @@ impl Mcp {
             }
             _ => None,
         };
-        let Some(value) = result else {
+        let Some(mut value) = result else {
             self.connections.lock().unwrap().remove(&key);
             connection.close();
             guard.0 = None;
@@ -869,6 +931,10 @@ impl Mcp {
         };
         let failed = value["isError"] == true;
         guard.0 = None;
+        let secrets = response_secrets(&headers, self.auth(name), false);
+        if !secrets.is_empty() {
+            redact_result(&mut value, &secrets);
+        }
         let content = crate::output::compact(&value);
         Ok(ToolOutcome {
             is_error: failed,

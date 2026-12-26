@@ -183,6 +183,87 @@ it('preserves the result time while an automation retries', () => {
   expect(view.actions.retry.outcome?.status).toBe('deferred');
 });
 
+it('projects feedback only for the displayed result and never includes older attempts', () => {
+  const state = emptyState();
+  state.actions.latest = action('latest', 30);
+  state.actions.retry = action('retry', 40, 'running');
+  const feedback = { rating: 'helpful', comment: 'Keep the time.' } as const;
+  const hidden = { rating: 'needs_work', comment: 'OLD_COMMENT' } as const;
+  const latest = {
+    id: 'current',
+    actionId: 'latest',
+    kind: 'cluster_maintenance',
+    responsibility: 'cluster',
+    status: 'deferred',
+    startedAt: 1,
+    completedAt: 30,
+    outcome: state.actions.latest.outcome,
+    feedback,
+  } as const;
+  state.runs = [
+    latest,
+    { ...latest, id: 'old', completedAt: 20, feedback: hidden },
+    {
+      ...latest,
+      id: 'prior',
+      actionId: 'retry',
+      completedAt: 10,
+      feedback: hidden,
+    },
+  ];
+  const view = dashboardState(state);
+  expect(view.actions.latest.feedback).toEqual(feedback);
+  expect(view.actions.retry).not.toHaveProperty('feedback');
+  expect(JSON.stringify(view)).not.toMatch(/OLD_COMMENT|DIAGNOSTIC/);
+});
+
+it('skips incomplete legacy ideas while keeping complete proposals visible', () => {
+  const state = emptyState();
+  state.proposals = JSON.parse(`{
+    "accepted": {"id":"accepted","status":"accepted","updatedAt":1},
+    "dismissed": {"id":"dismissed","status":"dismissed","updatedAt":1},
+    "empty": {"id":"empty","status":"proposed","updatedAt":1},
+    "invalid": {"id":"invalid","status":"proposed","title":"Broken","benefit":42,"updatedAt":2},
+    "valid": {"id":"valid","status":"proposed","title":"Weather","benefit":"Pack an umbrella","updatedAt":3}
+  }`);
+  expect(Object.keys(dashboardState(state).proposals)).toEqual(['valid']);
+});
+
+it.each(['accepted', 'dismissed'] as const)(
+  'hides a duplicate of an %s idea under a new ID',
+  (status) => {
+    const state = emptyState();
+    const prior = {
+      id: 'reviewed',
+      title: 'Check the forecast',
+      benefit: 'Plan a trip',
+      status,
+      updatedAt: 10,
+      trigger: '',
+      actions: '',
+      requiredAccess: '',
+      limits: '',
+    };
+    state.proposals = {
+      duplicate: {
+        ...prior,
+        id: 'duplicate',
+        title: 'CHECK  the forecast',
+        status: 'proposed',
+        updatedAt: 20,
+      },
+      reviewed: prior,
+      distinct: {
+        ...prior,
+        id: 'distinct',
+        status: 'proposed',
+        benefit: 'Choose a running route',
+      },
+    };
+    expect(Object.keys(dashboardState(state).proposals)).toEqual(['distinct']);
+  },
+);
+
 it('keeps a saved weekly result when 50 removed rules have newer outcomes', () => {
   const state = emptyState();
   for (let index = 0; index <= 50; index++) {

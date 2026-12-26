@@ -24,6 +24,7 @@ from .charter import (
     task_note_key,
     task_settings,
 )
+from .learning import remember_proposals
 
 PERIODIC = {
     "calendar_discovery": "calendar",
@@ -100,6 +101,7 @@ def schedule(state: dict, config: CharterConfig, timestamp: int) -> None:
     for mapping, prefix in [
         (state["schedules"], "automation:"),
         (state["notes"], "automations:"),
+        (state.get("noteRevisions", {}), "automations:"),
     ]:
         for name in list(mapping):
             if name.startswith(prefix) and name[len(prefix) :] not in automation_ids:
@@ -432,17 +434,12 @@ def accept_observations(
         )
     for item in candidates:
         state["actions"][item["id"]] = item
-    for proposal in output.proposals:
-        existing = state["proposals"].get(proposal.id)
-        if existing and existing["status"] != "proposed":
-            continue
-        state["proposals"][proposal.id] = {
-            **proposal.model_dump(),
-            "status": "proposed",
-            "updatedAt": timestamp,
-        }
+    remember_proposals(state["proposals"], output.proposals, timestamp)
     if output.notes:
-        state["notes"][task_note_key(task)] = output.notes
+        key = task_note_key(task)
+        state["notes"][key] = output.notes
+        if task["kind"] == "automation":
+            state.setdefault("noteRevisions", {})[key] = task["payload"]["ruleRevision"]
 
 
 def finish(

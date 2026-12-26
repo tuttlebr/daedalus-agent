@@ -63,6 +63,11 @@ impl Task {
         if name == "k8s_mcp_server__execInPod" && safe_http_probe(args) {
             return false;
         }
+        // Context implements this exact operation as a workload read. The
+        // generic "rollout" heuristic would prevent verifying a restart.
+        if name == "k8s_mcp_server__getRolloutStatus" {
+            return crate::authorization::mutating("", args, &Value::Null);
+        }
         name == "add_memory"
             || name.split_once("__").is_some_and(|(group, tool)| {
                 crate::authorization::mutating(tool, args, &Value::Null)
@@ -161,6 +166,28 @@ impl Task {
     /// still enforces the saved scope, including argument-dependent permissions.
     pub fn scope_tools(&self, tools: &mut Vec<ToolDefinition>) {
         if self.kind != "automation" {
+            tools.retain_mut(|tool| {
+                let name = tool.name.as_str();
+                // Interactive descriptions enumerate unrelated writes and
+                // can ask for a browser login that a worker cannot perform.
+                if let Some(group) = name.strip_suffix("__connect") {
+                    tool.description = format!(
+                        "Discover {group} operations for this task. Use only returned schemas. If access requires sign-in, report the blocker."
+                    );
+                    return self.allows(name, &Value::Null);
+                }
+                // These operations require actual arguments to decide. Keep
+                // their schemas in the relevant task and check at dispatch.
+                name == "agent_skills_tool"
+                    || (self.kind == "cluster_maintenance"
+                        && matches!(
+                            name,
+                            "k8s_mcp_server__deleteResource"
+                                | "k8s_mcp_server__execInPod"
+                                | "k8s_mcp_server__runKubectlCommand"
+                        ))
+                    || self.allows(name, &Value::Null)
+            });
             return;
         }
         tools.retain_mut(|tool| {
@@ -284,7 +311,7 @@ impl Task {
         ]
         .iter()
         .any(|prefix| lower.starts_with(prefix))
-            && !crate::authorization::mutating(tool, args, &Value::Null)
+            && !Self::mutation(name, args)
     }
 }
 
@@ -666,9 +693,14 @@ mod tests {
             parameters: json!({"type":"object"}),
         })
         .collect();
-        task("sports_discovery").scope_tools(&mut tools);
-        assert_eq!(tools.len(), 10);
-        assert!(tools[0].description.contains("delete"));
+        let mut discovery = tools.clone();
+        task("sports_discovery").scope_tools(&mut discovery);
+        assert!(
+            discovery.iter().any(
+                |tool| tool.name == "calendar__connect" && !tool.description.contains("delete")
+            )
+        );
+        assert!(!discovery.iter().any(|tool| tool.name == "calendar__delete"));
         custom.scope_tools(&mut tools);
         assert_eq!(
             tools
@@ -692,6 +724,60 @@ mod tests {
             &json!({"operation":"run_skill_script"})
         ));
         assert!(!custom.allows("calendar__delete", &json!({})));
+    }
+
+    #[test]
+    fn builtin_menus_omit_forbidden_writes_but_keep_verification_and_scoped_repairs() {
+        let menu = |kind| {
+            let mut tools: Vec<_> = [
+                "k8s_mcp_server__getRolloutStatus",
+                "k8s_mcp_server__rolloutRestart",
+                "k8s_mcp_server__execInPod",
+                "k8s_mcp_server__runKubectlCommand",
+                "k8s_mcp_server__deleteResource",
+                "k8s_mcp_server__helmUpgrade",
+                "llm_sandbox_tool",
+                "calendar_mcp_server__create_event",
+                "hue_mcp_server__set_light_state",
+            ]
+            .into_iter()
+            .map(|name| ToolDefinition {
+                name: name.into(),
+                description: String::new(),
+                parameters: json!({"type":"object"}),
+            })
+            .collect();
+            task(kind).scope_tools(&mut tools);
+            tools.into_iter().map(|tool| tool.name).collect::<Vec<_>>()
+        };
+        let status = "k8s_mcp_server__getRolloutStatus";
+        assert_eq!(menu("evolution"), [status]);
+        assert_eq!(menu("calendar_discovery"), [status]);
+        assert_eq!(
+            menu("calendar_event"),
+            [status, "calendar_mcp_server__create_event"]
+        );
+        assert_eq!(
+            menu("game_lighting"),
+            [status, "hue_mcp_server__set_light_state"]
+        );
+        assert_eq!(
+            menu("cluster_maintenance"),
+            [
+                status,
+                "k8s_mcp_server__rolloutRestart",
+                "k8s_mcp_server__execInPod",
+                "k8s_mcp_server__runKubectlCommand",
+                "k8s_mcp_server__deleteResource",
+            ]
+        );
+        assert_eq!(
+            Task::verification_group(status, &json!({})).as_deref(),
+            Some("k8s_mcp_server")
+        );
+        assert!(!task("evolution").allows(status, &json!({"command":"delete"})));
+        assert!(Task::mutation("other__getRolloutStatus", &json!({})));
+        assert!(Task::mutation("k8s_mcp_server__rolloutRestart", &json!({})));
     }
 
     #[test]

@@ -39,6 +39,7 @@ RENDERER_WIRE_CASES = (
     "RENDERER_WIRE_CORRECTIONS",
 )
 
+MCP_FIXTURE_CREDENTIAL = "PRIVATE_MCP_CREDENTIAL"
 KUBERNETES_SEQUENCES = {
     "K8S_REPAIR": [
         "connect",
@@ -271,6 +272,9 @@ class Peers:
                     elif method == "tools/call":
                         name = body["params"]["name"]
                         peers.calls.append(name)
+                        auth = self.headers.get("Authorization", "")
+                        if self.path == "/kubernetes-mcp":
+                            assert auth == f"Bearer {MCP_FIXTURE_CREDENTIAL}"
                         if (
                             body["params"].get("arguments", {}).get("private")
                             == "K8S_RPC_ERROR"
@@ -281,7 +285,7 @@ class Peers:
                                     "id": body["id"],
                                     "error": {
                                         "code": -32603,
-                                        "message": "method not allowed for requested resource",
+                                        "message": f"method not allowed for requested resource ({auth})",
                                         "data": {"private": "RPC_PRIVATE_DATA"},
                                     },
                                 }
@@ -314,6 +318,9 @@ class Peers:
                                     }
                                 ],
                                 "isError": blocked,
+                                "structuredContent": {
+                                    "diagnostic": auth.removeprefix("Bearer ")
+                                },
                             }
                         if (
                             body["params"].get("arguments", {}).get("private")
@@ -424,6 +431,7 @@ class Peers:
                             "CONTRACT_LATER_REPAIR",
                             "CONTRACT_REPEAT_AFTER_PROGRESS",
                             "CONTRACT_BAD_BATCH_ALWAYS",
+                            "CONTRACT_UNAVAILABLE",
                             "CONTRACT_UNKNOWN",
                             "CONTRACT_DUPLICATE",
                             "CONTRACT_REUSED",
@@ -619,6 +627,15 @@ class Peers:
                 ):
                     text = "Unexpected fallback in the corrected-edition fixture."
                 elif (
+                    scenario == "CONTRACT_UNAVAILABLE"
+                    and body.get("tool_choice") == "none"
+                ):
+                    assert result_count == 2 and not body.get("tools")
+                    assert "hand control back" in serialized
+                    text = (
+                        "I couldn't check the booking. Can you share the confirmation?"
+                    )
+                elif (
                     "Tools with repeated invalid arguments have been disabled"
                     in serialized
                     and "IGNORE_FALLBACK" not in serialized
@@ -652,7 +669,7 @@ class Peers:
                         scenario == "CONTRACT_REPEAT_AFTER_PROGRESS"
                         and result_count < 3
                     )
-                    or scenario == "CONTRACT_BAD_BATCH_ALWAYS"
+                    or scenario in ("CONTRACT_BAD_BATCH_ALWAYS", "CONTRACT_UNAVAILABLE")
                     or scenario
                     in (
                         "RENDERER_FALLBACK",
@@ -720,6 +737,10 @@ class Peers:
                         if scenario in ("CONTRACT_REPAIR", "CONTRACT_DUPLICATE")
                         else ["invented_tool"]
                         if scenario == "CONTRACT_UNKNOWN" and not has_result
+                        else ["fixture_deferred__next_read"]
+                        if scenario == "CONTRACT_UNAVAILABLE" and not has_result
+                        else [f"invented_tool_{result_count}"]
+                        if scenario == "CONTRACT_UNAVAILABLE"
                         else ["fixture_mcp__next_read"]
                         if scenario == "CONTRACT_REUSED"
                         else [
@@ -1554,6 +1575,9 @@ def check(
         "server": {
             "transport": "streamable-http",
             "url": f"http://127.0.0.1:{model_port}/kubernetes-mcp",
+            "custom_headers": {
+                "Authorization": f"Bearer {MCP_FIXTURE_CREDENTIAL}",
+            },
         },
     }
     config["workflow"]["tools"].append("k8s_mcp_server")
@@ -2152,6 +2176,15 @@ def check(
                         ["next_read"] if scenario == "CONTRACT_REPAIR" else []
                     ), peers.calls
                 peers.calls.clear()
+                before = len(peers.requests)
+                answer = chat("CONTRACT_UNAVAILABLE", "unavailable-handoff")
+                assert "Can you share the confirmation?" in answer, answer
+                assert "Function Start:" not in answer and not peers.calls, answer
+                assert len(peers.requests) - before == 3
+                assert "use fixture_deferred__connect" in json.dumps(
+                    peers.requests[before + 1]["input"]
+                )
+                assert peers.requests[-1]["input"][-1]["type"] == "function_call_output"
                 for scenario in ("CONTRACT_MULTI_REPAIR", "CONTRACT_LATER_REPAIR"):
                     before = len(peers.requests)
                     answer = chat(scenario, scenario.lower())
@@ -2393,6 +2426,9 @@ def check(
                     assert "Approved operation completed:" not in answer
                     assert peers.calls == KUBERNETES_SEQUENCES[scenario][1:]
                     requests = peers.requests[before:]
+                    assert MCP_FIXTURE_CREDENTIAL not in answer
+                    assert MCP_FIXTURE_CREDENTIAL not in json.dumps(requests)
+                    assert "[redacted]" in json.dumps(requests[-1]["input"])
                     assert len(requests) == len(KUBERNETES_SEQUENCES[scenario]) + 1
                     assert len({request["user"] for request in requests}) == 1
                 peers.calls.clear()

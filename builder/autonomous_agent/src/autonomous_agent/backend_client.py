@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import threading
+from dataclasses import dataclass
 
 import httpx
 
@@ -13,6 +14,13 @@ from .prompt import output_schema
 
 MAX_RESPONSE_CHARS = 4 * 1024 * 1024
 DEFAULT_TIMEZONE = "America/Detroit"
+
+
+@dataclass
+class RunDiagnostics:
+    """Private signals from the runtime, separate from model-authored results."""
+
+    report_correction: str | None = None
 
 
 class RunAbortedError(RuntimeError):
@@ -88,12 +96,14 @@ class BackendClient:
         execution_id: str = "",
         abort: threading.Event | None = None,
         charter_task: dict,
+        diagnostics: RunDiagnostics | None = None,
     ) -> str:
         return self._call_stream(
             messages,
             execution_id=execution_id,
             abort=abort,
             charter_task=charter_task,
+            diagnostics=diagnostics,
         )
 
     def _headers(self, *, execution_id: str = "") -> dict[str, str]:
@@ -121,6 +131,7 @@ class BackendClient:
         execution_id: str = "",
         abort: threading.Event | None = None,
         charter_task: dict,
+        diagnostics: RunDiagnostics | None,
     ) -> str:
         async def run():
             async def check_abort():
@@ -132,7 +143,10 @@ class BackendClient:
                 raise RunAbortedError("backend request aborted")
             reader = asyncio.create_task(
                 self._read_stream(
-                    messages, execution_id=execution_id, charter_task=charter_task
+                    messages,
+                    execution_id=execution_id,
+                    charter_task=charter_task,
+                    diagnostics=diagnostics,
                 )
             )
             cancellation = asyncio.create_task(check_abort())
@@ -157,7 +171,7 @@ class BackendClient:
 
         return asyncio.run(run())
 
-    async def _read_stream(self, messages, *, execution_id, charter_task):
+    async def _read_stream(self, messages, *, execution_id, charter_task, diagnostics):
         url = f"{self.base_url}{self.api_path}"
         payload = {
             "messages": messages,
@@ -232,6 +246,15 @@ class BackendClient:
                                 submissions=error.get("submissions"),
                             )
                         raise RunAbortedError("backend stream reported an error")
+                    if current_sse_event == "autonomy_report_correction":
+                        reason = chunk.get("reason")
+                        if (
+                            diagnostics is not None
+                            and diagnostics.report_correction is None
+                            and reason in ("summary_format", "report_validation")
+                        ):
+                            diagnostics.report_correction = reason
+                        continue
                     if current_sse_event == "mcp_approval_required":
                         raise ApprovalRequiredError(
                             "The backend requires user approval to continue."

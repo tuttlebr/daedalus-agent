@@ -112,6 +112,21 @@ available memory rather than guessed. Required-tool requests still fail if the
 required capability cannot succeed. The final charter submission uses the bounded
 report repair described in [Autonomy](autonomy.md#validation).
 
+During automatic chat the model can recover from asking for an unavailable
+tool by choosing an advertised alternative. If the same service advertises
+a connector and the operation still allows correction, the first rejected
+batch names the connector so the model can discover the operation. After two
+consecutive batches containing only unavailable tools, the next round has
+no tools. The model must use completed results, explain what remains
+unverified and give the user a concrete next step. This round counts toward
+the existing iteration limit. An attempted call or progress-only reply in
+that round fails without dispatching or publishing the reply.
+
+An advertised call in the batch interrupts the streak, even if it needs
+argument correction. Steering resets the count. Tools hidden only for the
+initial menu do not count. Daily briefings, autonomous tasks and explicit
+tool requirements keep their own completion rules.
+
 The two HTML delivery tools have separate allowances for arguments and
 validation. Each tool can receive up to six rejected argument batches per
 request. An unreadable proposal and a schema rejection count against the
@@ -125,15 +140,17 @@ preview call can be corrected in automatic chat when it was the only call
 in the response. The Agent never replays file writes or publication for it.
 
 Executed calls have a separate loop guard. When the same tool, arguments and
-error recur `workflow.loop_guard.repeated_error_limit` times (an integer from
-0 to 100; 0 turns the guard off, and other values fail configuration validation),
-the runtime disables only that tool for the rest of the run. Calls already
-started finish and report their results; queued calls of that tool are skipped
-as not executed. Valid calls accepted in the batch whose invalid sibling
-exhausted its correction still run. The
-failed call's result tells the model to continue with other tools and report the
-gap. The run ends only through its other limits, or fails explicitly if a
-required tool can no longer run.
+error recur `workflow.loop_guard.repeated_error_limit` times, the runtime
+disables only that tool for the rest of the run. The limit accepts integers
+from 0 to 100, with 0 disabling the guard. Reordering object keys in the
+arguments has no effect on the count. Changing an array's order or an
+argument value starts a separate count.
+
+Calls already started finish and report their results. Queued calls of the
+disabled tool are marked as skipped. Valid siblings of a call that exhausted
+its argument corrections still run. The failed call's result directs the
+model to continue with other tools and report the gap. A required tool that
+can no longer run still causes an explicit failure.
 Missing, duplicate, and reused provider call IDs end
 the run immediately. IDs from rejected batches must not be reused. Interrupted
 or undecodable model responses still never execute proposed calls.

@@ -15,8 +15,12 @@ COPY runtime/resources ./resources
 COPY runtime/tests ./tests
 # Match the checkout layout for the page rules shared with the Python adapter.
 COPY nat_helpers/src/nat_helpers/hindsight_page_rules.json /nat_helpers/src/nat_helpers/hindsight_page_rules.json
+# A different checkout can have older source timestamps than the cached
+# executable. Rebuild this package in both profiles, retaining dependencies.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/runtime/target,sharing=locked \
+    cargo clean --locked -p daedalus-runtime && \
+    cargo clean --release --locked -p daedalus-runtime && \
     cargo test --locked && cargo build --release --locked && \
     cp target/release/daedalus-runtime /daedalus-runtime
 

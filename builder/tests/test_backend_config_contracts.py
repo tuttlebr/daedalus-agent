@@ -542,6 +542,14 @@ def test_runtime_locks_cover_local_sources_and_registry_hashes():
         assert Version(by_name["certifi"]["version"]) >= Version("2026.10.19")
         assert by_name["cryptography"]["version"] == "50.0.0"
         assert by_name["fastfeedparser"]["version"] == "0.5.10"
+        assert "orjson" not in by_name
+        assert Version(by_name["langsmith"]["version"]) >= Version("0.18.3")
+        assert (
+            Version("2.6.19")
+            <= Version(by_name["pymilvus"]["version"])
+            < Version("2.7")
+        )
+        assert Version(by_name["transformers"]["version"]) >= Version("5.25.0")
         assert "mcp>=1.30.0,<2" in requirement_text
         assert Version("1.30.0") <= Version(by_name["mcp"]["version"]) < Version("2")
         assert (
@@ -633,7 +641,12 @@ def test_backend_uses_rust_runtime_and_owned_python_tools():
     assert _config()["workflow"]["_type"] == "daedalus_rust_agent"
     assert "general" not in _config()
     dockerfile = DOCKERFILE.read_text()
-    assert "cargo test --locked" in dockerfile
+    assert (
+        dockerfile.index("cargo clean --locked -p daedalus-runtime")
+        < dockerfile.index("cargo clean --release --locked -p daedalus-runtime")
+        < dockerfile.index("cargo test --locked")
+        < dockerfile.index("cargo build --release --locked")
+    )
     assert "COPY --from=rust_build /daedalus-runtime" in dockerfile
     assert "COPY daedalus_runtime " in dockerfile
 

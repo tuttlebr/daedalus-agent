@@ -190,6 +190,73 @@ it('records useful-idea feedback without representing it as new action authority
   expect(container.textContent).toContain('No automation enabled.');
 });
 
+it('drafts only the displayed idea text and protects the existing draft and preview', async () => {
+  state.proposals.idea = {
+    id: 'idea',
+    title: 'Morning rain',
+    benefit: 'Pack an umbrella.',
+    trigger: 'HIDDEN',
+    requiredAccess: 'HIDDEN',
+    actions: 'HIDDEN',
+    limits: 'HIDDEN',
+    status: 'proposed',
+    updatedAt: 1,
+  };
+  // Even a legacy server returning the entire proposal cannot populate hidden fields.
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    response(String(url).endsWith('/config') ? config : state),
+  );
+  await render();
+  const field = container.querySelector<HTMLTextAreaElement>(
+    '#automation-instructions',
+  )!;
+  const panel = field.closest('details')!;
+  expect(panel.open).toBe(false);
+  act(() => button('Draft automation').click());
+  expect(panel.open).toBe(true);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('Morning rain\nPack an umbrella.');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(button('Draft automation').disabled).toBe(true);
+
+  const edit = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  edit('My own instructions');
+  const pending = deferred<Response>();
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
+  act(() => button('Preview automation').click());
+  expect(button('Draft automation').disabled).toBe(true);
+  await act(async () =>
+    pending.resolve(
+      response({
+        type: 'settings',
+        responsibility: 'calendar',
+        settings: { enabled: true },
+        baseRevision: 'old',
+      }),
+    ),
+  );
+  act(() => button('Draft automation').click());
+  expect(field.value).toBe('My own instructions');
+  expect(button('Save automation').disabled).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(fetch).mock.calls[2]).toEqual([
+    '/api/autonomy/plan',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ instructions: field.value }),
+    }),
+  ]);
+  edit('');
+  expect(button('Draft automation').disabled).toBe(false);
+});
+
 function button(name: string) {
   const match = Array.from(container.querySelectorAll('button')).find(
     (node) =>
@@ -696,6 +763,123 @@ it('binds confirmation to the displayed attempt and requires checking again afte
   expect(container.textContent).toContain('Reviewed by you');
   expect(container.textContent).not.toContain('Clear hold');
   expect(container.textContent).not.toContain('DIAGNOSTIC');
+});
+
+it.each([false, true])(
+  'saves, edits and clears feedback for a displayed result (custom=%s)',
+  async (custom) => {
+    const task = automationAction('item', 'cleanup', 'uncertain', 10);
+    if (custom) {
+      config.responsibilities.automations.rules = [
+        automation('cleanup', 'Pod cleanup'),
+      ];
+    } else {
+      task.kind = 'cluster_maintenance';
+      task.responsibility = 'cluster';
+    }
+    state.actions.item = { ...task, runId: 'first' };
+    state.runs.push({
+      id: 'first',
+      actionId: task.id,
+      kind: task.kind,
+      responsibility: task.responsibility,
+      status: task.status,
+      startedAt: 5,
+      completedAt: 10,
+      outcome: task.outcome,
+    });
+    const writes: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, options) => {
+      if (url === '/api/autonomy/state' && options?.method === 'POST') {
+        const data = JSON.parse(String(options.body));
+        writes.push(data);
+        state.runs[0].feedback = data.feedback ?? undefined;
+        return response({});
+      }
+      return dashboardResponse(url);
+    });
+    await render();
+    if (custom) act(() => button('Custom automations').click());
+    expect(button('Discuss in chat')).toBeTruthy();
+    act(() => button('Give feedback').click());
+    expect(button('Save feedback').disabled).toBe(true);
+    expect(container.textContent).toContain('send your feedback to the model');
+    expect(container.textContent).toContain(
+      'Permissions and holds stay unchanged',
+    );
+    const field = () =>
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[maxlength="300"]',
+      )!;
+    act(() => {
+      container
+        .querySelector<HTMLInputElement>('input[value="needs_work"]')!
+        .click();
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )!.set!.call(field(), 'Include the time.');
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('Save feedback').click());
+    act(() => button('Edit feedback').click());
+    expect(field().value).toBe('Include the time.');
+    act(() =>
+      container
+        .querySelector<HTMLInputElement>('input[value="helpful"]')!
+        .click(),
+    );
+    await act(async () => button('Save feedback').click());
+    act(() => button('Edit feedback').click());
+    await act(async () => button('Clear feedback').click());
+    expect(button('Give feedback').getAttribute('aria-expanded')).toBe('false');
+    expect(writes).toEqual([
+      {
+        operation: 'feedback',
+        runId: 'first',
+        feedback: { rating: 'needs_work', comment: 'Include the time.' },
+      },
+      {
+        operation: 'feedback',
+        runId: 'first',
+        feedback: { rating: 'helpful', comment: 'Include the time.' },
+      },
+      { operation: 'feedback', runId: 'first', feedback: null },
+    ]);
+    if (custom) expect(button('Clear hold').disabled).toBe(true);
+  },
+);
+
+it('keeps feedback on a failed save and resets the editor when the result changes', async () => {
+  const task = automationAction('item', 'cleanup', 'completed', 10);
+  state.actions.item = task;
+  config.responsibilities.automations.rules = [
+    automation('cleanup', 'Pod cleanup'),
+  ];
+  state.runs.push({
+    id: 'first',
+    actionId: task.id,
+    kind: task.kind,
+    responsibility: task.responsibility,
+    status: task.status,
+    startedAt: 5,
+    completedAt: 10,
+    outcome: task.outcome,
+  });
+  await render();
+  act(() => button('Custom automations').click());
+  act(() => button('Give feedback').click());
+  const helpful = () =>
+    container.querySelector<HTMLInputElement>('input[value="helpful"]')!;
+  act(() => helpful().click());
+  vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'));
+  await act(async () => button('Save feedback').click());
+  expect(helpful().checked).toBe(true);
+  state.runs.unshift({ ...state.runs[0], id: 'second', completedAt: 20 });
+  await act(async () => button('Refresh').click());
+  expect(button('Give feedback').getAttribute('aria-expanded')).toBe('false');
+  act(() => button('Give feedback').click());
+  expect(helpful().checked).toBe(false);
 });
 
 it('lets a personal account review saved tasks before opting in, with no built-in checks', async () => {

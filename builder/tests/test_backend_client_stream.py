@@ -11,6 +11,7 @@ from autonomous_agent.backend_client import (
     InvalidReportError,
     OAuthRequiredError,
     RunAbortedError,
+    RunDiagnostics,
 )
 
 _PARTIAL = 'data: {"choices":[{"delta":{"content":"partial answer"}}]}\n\n'
@@ -51,13 +52,14 @@ def backend_stream():
         request_timeout=5,
     )
 
-    def invoke(stream, *, hold_open=False, status=200):
+    def invoke(stream, *, hold_open=False, status=200, diagnostics=None):
         nonlocal body, keep_open, status_code
         body = stream.encode("utf-8")
         keep_open = hold_open
         status_code = status
         return backend.call(
             [{"role": "user", "content": "test"}],
+            diagnostics=diagnostics,
             charter_task={
                 "id": "test",
                 "kind": "calendar_discovery",
@@ -223,3 +225,22 @@ def test_report_failure_diagnostics_are_bounded(backend_stream):
             backend_stream("event: error\ndata: " + json.dumps(frame) + "\n\n")
         assert (error.value.reason, error.value.submissions) == expected
         assert "PRIVATE" not in str(error.value)
+
+
+def test_correction_event_records_only_the_first_typed_issue(backend_stream):
+    diagnostics = RunDiagnostics()
+    content = backend_stream(
+        'event: autonomy_report_correction\ndata: {"reason":"PRIVATE"}\n\n'
+        'event: autonomy_report_correction\ndata: {"reason":"summary_format"}\n\n'
+        'event: autonomy_report_correction\ndata: {"reason":"report_validation"}\n\n'
+        + _PARTIAL
+        + "data: [DONE]\n\n",
+        diagnostics=diagnostics,
+    )
+    assert content == "partial answer"
+    assert diagnostics.report_correction == "summary_format"
+    clean = RunDiagnostics()
+    backend_stream(
+        'data: {"reason":"summary_format"}\n\ndata: [DONE]\n\n', diagnostics=clean
+    )
+    assert clean.report_correction is None

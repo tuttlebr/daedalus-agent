@@ -1,4 +1,4 @@
-import type { Outcome, Responsibility } from '@/types/autonomy';
+import type { Outcome, Responsibility, RunFeedback } from '@/types/autonomy';
 import type { Conversation } from '@/types/chat';
 
 export const areaLabels: Record<Responsibility, string> = {
@@ -20,6 +20,23 @@ export const automationStatusLabels = {
   completed: 'Succeeded',
   failed: 'Failed',
 };
+
+export const feedbackCommentLimit = 300;
+
+export function isRunFeedback(value: unknown): value is RunFeedback {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 2 &&
+    'rating' in value &&
+    (value.rating === 'helpful' || value.rating === 'needs_work') &&
+    'comment' in value &&
+    typeof value.comment === 'string' &&
+    value.comment.length <= feedbackCommentLimit &&
+    value.comment.isWellFormed()
+  );
+}
 
 // The original plain note survives older clients and partial history records.
 export function savedResult(

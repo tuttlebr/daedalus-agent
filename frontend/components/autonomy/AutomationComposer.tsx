@@ -50,17 +50,21 @@ function displaySetting(key: string, value: unknown): string {
 const example =
   'Every weekday at 8:00 AM, check the weather forecast for Saline and summarize whether I should expect rain.';
 
+export type DraftTarget = { start: (text: string) => void };
+
 export function AutomationComposer({
   busy,
   paused,
   lightingPaused,
   automationsPaused = false,
+  onDraftTarget,
   onApply,
 }: {
   busy: boolean;
   paused: boolean;
   lightingPaused: boolean;
   automationsPaused?: boolean;
+  onDraftTarget?: (target: DraftTarget | null) => void;
   onApply: (plan: AutomationPlan) => Promise<boolean>;
 }) {
   const [instructions, setInstructions] = useState('');
@@ -138,6 +142,22 @@ export function AutomationComposer({
     }
   }
   const disabled = busy || planning || saving;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const available = !disabled && !instructions && !plan;
+  // Offer a way to start a draft only while this composer is empty and idle.
+  useEffect(() => {
+    if (!available || !onDraftTarget) return;
+    onDraftTarget({
+      start(text) {
+        setInstructions(text);
+        setAnswer('');
+        setError('');
+        setNotice('');
+        field.current?.focus();
+      },
+    });
+    return () => onDraftTarget(null);
+  }, [available, onDraftTarget]);
   return (
     <section
       aria-labelledby="composer-heading"
@@ -158,6 +178,7 @@ export function AutomationComposer({
         </label>
         <textarea
           id="automation-instructions"
+          ref={field}
           rows={3}
           maxLength={4000}
           value={instructions}

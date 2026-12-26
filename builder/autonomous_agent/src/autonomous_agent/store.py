@@ -213,6 +213,7 @@ class RedisStore:
         output: CharterOutput,
         *,
         report_failure: dict | None = None,
+        report_correction: str | None = None,
     ) -> None:
         timestamp = now_ms()
 
@@ -230,6 +231,8 @@ class RedisStore:
                 task["recheckCalendar"] = True
             for run in state["runs"]:
                 if run["id"] == run_id:
+                    if report_correction:
+                        run["reportCorrection"] = report_correction
                     if report_failure:
                         run["reportFailure"] = report_failure
                     run.update(

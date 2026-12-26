@@ -73,7 +73,7 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
       ).toBe(true);
       expect(await workerStatus(user, policy)).toMatchObject({ active: false });
     });
-    it('only one simultaneous acknowledgement clears the hold', async () => {
+    it('stores feedback across simultaneous acknowledgements and clears the hold once', async () => {
       const user = 'charter-' + crypto.randomUUID();
       users.push(user);
       const state = store.emptyState();
@@ -90,16 +90,33 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         payload: { ruleId: 'custom' },
         outcome: { status: 'uncertain', summary: 'Check the service.' },
       };
+      const feedback = {
+        rating: 'needs_work',
+        comment: 'Check first.',
+      } as const;
+      state.runs.push({
+        id: 'current',
+        actionId: 'item',
+        kind: 'automation',
+        responsibility: 'automations',
+        status: 'uncertain',
+        startedAt: 1,
+        completedAt: 2,
+        outcome: state.actions.item.outcome,
+      });
       await redis
         .getRedis()
         .set(store.autonomyKey(user, 'state'), JSON.stringify(state));
-      const results = await Promise.all(
-        Array.from({ length: 3 }, () =>
+      const [saved, ...results] = await Promise.all([
+        store.setRunFeedback(user, 'current', feedback),
+        ...Array.from({ length: 3 }, () =>
           store.verifyAutomation(user, 'item', 'current'),
         ),
-      );
+      ]);
+      expect(saved).toBe(true);
       expect(results.filter(Boolean)).toHaveLength(1);
       const updated = await store.getState(user);
+      expect(updated.runs[0].feedback).toEqual(feedback);
       expect(updated.actions.item.verifiedRunId).toBe('current');
       expect(updated.actions.item.outcome).toEqual(state.actions.item.outcome);
       expect(updated.schedules['automation:custom']).toBeGreaterThan(0);

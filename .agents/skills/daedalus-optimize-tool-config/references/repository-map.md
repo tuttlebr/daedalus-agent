@@ -297,7 +297,16 @@ The catalogue client rebuilds HTTP framing for its own payload while retaining
 authenticated identity; callers must not supply its body length or destination.
 Use real model samples to check interpretation separately.
 
-For custom execution, `builder/runtime/src/autonomy_policy.rs` filters initial
+For scheduled checks, follow the signed-in account's feedback from
+`frontend/server/autonomy/store.ts` to
+`builder/autonomous_agent/src/autonomous_agent/learning.py`. Check the next
+worker claim after a corrected submission and a clean report in
+`builder/migration/autonomy_http_check.py`. Inspect the first model request
+for each claim. The correction event may precede a successful completion.
+Verify removal, account separation and rule edits before attributing learning
+to a model change.
+
+For built-in and custom tasks, `builder/runtime/src/autonomy_policy.rs` filters initial
 and discovered schemas. Inspect connection descriptions and the next model
 request. Check an unselected sibling write and an allowed write with verification.
 `builder/runtime/src/agent.rs` reports remaining calls after half the budget
@@ -332,6 +341,15 @@ For recovery and evaluation identity, read `docs/research-workflows.md` and
 `docs/tool-correctness.md`. `builder/runtime/src/harness.rs` fingerprints selected
 configuration/catalog inputs. Inspect what a digest includes before using it as
 evidence that two runs used identical conditions.
+
+In automatic chat, `builder/runtime/src/agent.rs` gives the model a tool-free
+round to hand control back after two consecutive batches of unavailable
+calls. Check `CONTRACT_UNAVAILABLE` and the single-miss recovery control
+`CONTRACT_UNKNOWN` in `builder/runtime_http_check.py`. Compare those with an
+advertised call that needs argument correction, a tool hidden only in the first
+menu, and a steering request during recovery. For executed failures, compare
+the effective repeated error limit in the harness digest and check that
+reordering object keys cannot extend the allowance.
 
 MCP recovery distinguishes server-reported errors from uncertain transport
 outcomes in both `builder/runtime/src/mcp.rs` and the retained

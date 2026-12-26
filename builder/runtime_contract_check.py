@@ -16,16 +16,21 @@ SECURITY_DEPENDENCY_RANGES = {
     "certifi": (Version("2026.10.19"), Version("2027")),
     "cryptography": (Version("50.0.0"), Version("51")),
     "fastfeedparser": (Version("0.5.10"), Version("0.6")),
+    "langsmith": (Version("0.18.3"), Version("1")),
     "mcp": (Version("1.30.0"), Version("2")),
     "pillow": (Version("13.0.0"), Version("14")),
     "pyjwt": (Version("2.14"), Version("3")),
+    "pymilvus": (Version("2.6.19"), Version("2.7")),
     "pyopenssl": (Version("26.4"), Version("27")),
     "starlette": (Version("1.3.1"), Version("2")),
+    "transformers": (Version("5.25.0"), Version("6")),
     "urllib3": (Version("2.8"), Version("3")),
 }
 
 
 def main():
+    if importlib.util.find_spec("orjson") is not None:
+        raise RuntimeError("Unexpected orjson runtime dependency")
     if importlib.util.find_spec("nat") is not None:
         raise RuntimeError("NeMo Agent Toolkit must not be installed")
     if any(

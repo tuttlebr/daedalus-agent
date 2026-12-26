@@ -17,6 +17,7 @@ from .backend_client import (
     BackendRejectedError,
     InvalidReportError,
     RunAbortedError,
+    RunDiagnostics,
 )
 from .charter import (
     ActionOutcome,
@@ -152,6 +153,7 @@ def run_once(
     thread = threading.Thread(target=heartbeat, name="charter-heartbeat", daemon=True)
     thread.start()
     failure = None
+    diagnostics = RunDiagnostics()
     try:
         messages = build_messages(
             config=config, task=task, state=claim["state"], timestamp=now_ms()
@@ -172,6 +174,7 @@ def run_once(
             messages,
             execution_id=run["id"],
             abort=abort,
+            diagnostics=diagnostics,
             charter_task={
                 "id": task_id,
                 "kind": task["kind"],
@@ -246,7 +249,14 @@ def run_once(
         stopped.set()
         thread.join(timeout=2)
     try:
-        store.finish(user_id, task_id, run["id"], output, report_failure=failure)
+        store.finish(
+            user_id,
+            task_id,
+            run["id"],
+            output,
+            report_failure=failure,
+            report_correction=diagnostics.report_correction,
+        )
     except ObservationError as exc:
         # The rejected transaction may have staged changes. Start from the
         # watched state again and close only this attempt, without redispatch.
@@ -264,7 +274,13 @@ def run_once(
                 ),
             )
         )
-        store.finish(user_id, task_id, run["id"], output)
+        store.finish(
+            user_id,
+            task_id,
+            run["id"],
+            output,
+            report_correction=diagnostics.report_correction,
+        )
     # The backend can finish successfully even when the saved work is partial.
     # Emit only the durable status, after any rejected transaction is resolved.
     log(

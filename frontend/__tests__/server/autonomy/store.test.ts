@@ -12,6 +12,7 @@ import {
   requestResponsibility,
   saveAutomationPlan,
   saveConfig,
+  setRunFeedback,
 } from '@/server/autonomy/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +83,82 @@ describe('strict charter config', () => {
     expect(config.responsibilities.lighting.enabled).toBe(true);
   });
 });
+
+it('edits only the retained result feedback without changing holds or schedules', async () => {
+  const key = autonomyKey('alice', 'state');
+  const state = emptyState();
+  const task = {
+    id: 'item',
+    runId: 'run',
+    kind: 'automation',
+    responsibility: 'automations',
+    status: 'uncertain',
+    payload: { ruleId: 'rule' },
+    attempts: 1,
+    updatedAt: 10,
+    createdAt: 5,
+    dueAt: 5,
+    outcome: {
+      status: 'uncertain',
+      mutationAttempted: true,
+      summary: 'Check first.',
+    },
+  } as const;
+  state.actions.item = task;
+  state.schedules['automation:rule'] = 5;
+  const run = {
+    id: 'run',
+    actionId: task.id,
+    kind: task.kind,
+    responsibility: task.responsibility,
+    status: task.status,
+    startedAt: 5,
+    completedAt: 10,
+    outcome: task.outcome,
+  };
+  state.runs = [
+    run,
+    {
+      ...run,
+      id: 'active',
+      status: 'running',
+      completedAt: null,
+      outcome: null,
+    },
+  ];
+  mock.data.set(key, JSON.stringify(state));
+  const feedback = {
+    rating: 'needs_work',
+    comment: ' Verify the time. ',
+  } as const;
+  expect(await setRunFeedback('bob', 'run', feedback)).toBe(false);
+  expect(await setRunFeedback('alice', 'missing', feedback)).toBe(false);
+  expect(await setRunFeedback('alice', 'active', feedback)).toBe(false);
+  expect(
+    await setRunFeedback('alice', 'run', {
+      ...feedback,
+      comment: 'x'.repeat(301),
+    }),
+  ).toBe(false);
+  expect(mock.publish).not.toHaveBeenCalled();
+  expect(await setRunFeedback('alice', 'run', feedback)).toBe(true);
+  expect((await getState('alice')).runs[0].feedback).toEqual({
+    rating: 'needs_work',
+    comment: 'Verify the time.',
+  });
+  const edited = { rating: 'helpful', comment: '' } as const;
+  expect(await setRunFeedback('alice', 'run', edited)).toBe(true);
+  expect(await getState('alice')).toEqual({
+    ...state,
+    runs: [{ ...run, feedback: edited }, state.runs[1]],
+  });
+  expect(await setRunFeedback('alice', 'run', null)).toBe(true);
+  expect(await getState('alice')).toEqual(state);
+  expect(mock.publish).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(mock.publish.mock.calls)).not.toContain(
+    'Verify the time',
+  );
+});
 it('rejects a stale settings plan without overwriting a later edit or notifying twice', async () => {
   const plan = parseAutomationPlan(
     {
@@ -150,6 +227,15 @@ it('cancels pending work and signals running work without claiming its effects w
   expect((await getState('alice')).actions[id].status).toBe('running');
   expect(await cancelAction('bob', id)).toBe(false);
 });
+it('rejects inherited proposal IDs without changing state or notifying', async () => {
+  const state = emptyState();
+  mock.data.set(autonomyKey('alice', 'state'), JSON.stringify(state));
+  for (const id of ['constructor', 'toString', '__proto__'])
+    expect(await reviewProposal('alice', id, 'accepted')).toBe(false);
+  expect(await getState('alice')).toEqual(state);
+  expect(mock.publish).not.toHaveBeenCalled();
+});
+
 it('retains dismissed proposal feedback in this user’s state', async () => {
   const state = emptyState();
   state.proposals.p = {

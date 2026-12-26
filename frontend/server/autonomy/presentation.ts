@@ -1,4 +1,8 @@
-import { outcomeNote, shortText } from '@/utils/app/autonomyPresentation';
+import {
+  isRunFeedback,
+  outcomeNote,
+  shortText,
+} from '@/utils/app/autonomyPresentation';
 
 import type {
   AutonomyAction,
@@ -61,7 +65,8 @@ export function dashboardState(
   const queued = visible.filter(
     (item) => item.status === 'pending' && item.dueAt <= now,
   );
-  const add = (item: AutonomyAction) => {
+  const add = (item: AutonomyAction, showFeedback = false) => {
+    if (Object.hasOwn(actions, item.id)) return;
     const latest = latestRuns.get(item.id);
     const outcome = latest?.outcome ?? item.outcome;
     actions[item.id] = {
@@ -73,6 +78,9 @@ export function dashboardState(
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
       ...(latest ? { runId: latest.id } : {}),
+      ...(showFeedback && isRunFeedback(latest?.feedback)
+        ? { feedback: latest.feedback }
+        : {}),
       ...(needsVerification(item) && item.runId
         ? { verificationRunId: item.runId }
         : {}),
@@ -122,19 +130,21 @@ export function dashboardState(
   Array.from(latestRules.values())
     .sort((a, b) => lastRunAt(b) - lastRunAt(a))
     .slice(0, 50)
-    .forEach(add);
+    .forEach((item) => add(item, true));
   for (const area of areas) {
     const latest = visible
       .filter((item) => item.responsibility === area && item.outcome)
       .sort((a, b) => lastRunAt(b) - lastRunAt(a))[0];
-    if (latest && area !== 'automations') add(latest);
+    if (latest && area !== 'automations') add(latest, true);
     // Keep every running action stoppable, plus a bounded sample of queued work.
-    running.filter((item) => item.responsibility === area).forEach(add);
+    running
+      .filter((item) => item.responsibility === area)
+      .forEach((item) => add(item));
     queued
       .filter((item) => item.responsibility === area)
       .sort((a, b) => a.dueAt - b.dueAt)
       .slice(0, 3)
-      .forEach(add);
+      .forEach((item) => add(item));
   }
   // Compare only the result the person can read. A later timestamp, new
   // receipt or regenerated run ID should never be a reason to interrupt them.
@@ -150,22 +160,35 @@ export function dashboardState(
       return { ruleId, changed: seen !== revision, revision };
     });
   const proposals: AutonomyView['proposals'] = {};
-  const seen = new Set<string>();
-  for (const idea of Object.values(state.proposals)
+  // Older decisions may retain only an ID, status and timestamp.
+  const ideas = Object.values(state.proposals)
+    .filter(
+      (idea) =>
+        typeof idea?.title === 'string' &&
+        typeof idea.benefit === 'string' &&
+        typeof idea.id === 'string' &&
+        !!idea.id &&
+        Number.isFinite(idea.updatedAt),
+    )
+    .map(({ id, title, benefit, status, updatedAt }) => ({
+      id,
+      title: shortText(title, 10, 80),
+      benefit: shortText(benefit, 35, 240),
+      status,
+      updatedAt,
+    }));
+  const keyFor = (idea: AutonomyView['proposals'][string]) =>
+    JSON.stringify([idea.title, idea.benefit]).toLowerCase();
+  const seen = new Set(
+    ideas.filter((idea) => idea.status !== 'proposed').map(keyFor),
+  );
+  for (const idea of ideas
     .filter((idea) => idea.status === 'proposed')
     .sort((a, b) => b.updatedAt - a.updatedAt)) {
-    const title = shortText(idea.title, 10, 80);
-    const benefit = shortText(idea.benefit, 35, 240);
-    const key = `${title} ${benefit}`.toLowerCase();
+    const key = keyFor(idea);
     if (seen.has(key)) continue;
     seen.add(key);
-    proposals[idea.id] = {
-      id: idea.id,
-      title,
-      benefit,
-      status: idea.status,
-      updatedAt: idea.updatedAt,
-    };
+    proposals[idea.id] = idea;
     if (Object.keys(proposals).length >= 30) break;
   }
   return {

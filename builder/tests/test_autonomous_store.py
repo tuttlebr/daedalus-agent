@@ -710,3 +710,51 @@ def test_daemon_runs_personal_automation_while_owner_is_busy(store_user, monkeyp
         deadline.cancel()
         for item in store.redis.scan_iter(match=f"autonomy:{guest}:*"):
             store.redis.delete(item)
+
+
+def test_scheduler_learns_only_from_current_account_even_with_identical_ids(store_user):
+    store, first = store_user
+    second = f"charter-other-{uuid.uuid4().hex}"
+    assert store.acquire_lease(second)
+    previous = action("cluster_maintenance", "same-action", now_ms() - 1)
+    previous.update(
+        status="completed", runId="same-run", outcome=completed().outcome.model_dump()
+    )
+
+    def record(state, _config, *, comment):
+        state["actions"][previous["id"]] = previous
+        state["runs"].append(
+            {
+                "id": "same-run",
+                "actionId": previous["id"],
+                "kind": previous["kind"],
+                "responsibility": "cluster",
+                "status": "completed",
+                "completedAt": previous["updatedAt"],
+                "outcome": previous["outcome"],
+                "feedback": {"rating": "needs_work", "comment": comment},
+            }
+        )
+
+    class Backend:
+        def __init__(self):
+            self.received = []
+
+        def call(self, messages, **_kwargs):
+            self.received.append(
+                json.loads(messages[1]["content"])["runHistory"]["feedback"]
+            )
+            return completed().model_dump_json()
+
+    try:
+        backend = Backend()
+        for user, note in [(first, "Check the API."), (second, "Check the dashboard.")]:
+            store.update(user, partial(record, comment=note))
+            item = seed(store, user)
+            run_once(store=store, user_id=user, task_id=item["id"], backend=backend)
+            assert [entry["comment"] for entry in backend.received[-1]] == [note]
+        assert len(backend.received) == 2
+    finally:
+        store.release_lease(second)
+        for item in store.redis.scan_iter(match=f"autonomy:{second}:*"):
+            store.redis.delete(item)

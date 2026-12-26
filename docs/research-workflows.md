@@ -56,8 +56,9 @@ checks the receipt and continuation after a correction and a provider failure.
 ## Configuration identity
 
 Preparation logs include a versioned digest of selected instructions, schemas,
-tool policy and context settings. Each model-call log identifies its advertised
-catalog digest, including schemas added by discovery. Digest inputs exclude API
+tool policy and context settings. Version 2 includes the effective repeated
+error limit alongside the iteration limit. Each model-call log identifies its
+advertised catalog digest, including schemas added by discovery. Digest inputs exclude API
 keys and conversation messages. Evaluation manifests record source and image
 identity as well as the effective workflow and workload.
 

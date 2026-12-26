@@ -98,6 +98,19 @@ def test_backend_acl_covers_every_key_family_the_backend_uses():
     assert [key for key in BACKEND_DENIED if allowed(patterns, key)] == []
 
 
+def test_charter_keys_are_isolated_by_service_and_namespaced_by_account():
+    users = rendered_acl_users()
+    worker = users["$REDIS_AUTONOMOUS_USERNAME"]
+    for account in ("alice", "bob"):
+        for name in ("state", "config", "personal", "lease", "cancel:run"):
+            key = f"autonomy:{account}:charter:{name}"
+            assert allowed(worker, key)
+            assert not allowed(users["$REDIS_BACKEND_USERNAME"], key)
+            assert not allowed(users["$REDIS_STREAM_WORKER_USERNAME"], key)
+        assert not allowed(worker, f"conversation:{account}")
+        assert not allowed(worker, f"daedalus:memory:session:v1:{account}:chat")
+
+
 def test_migration_fixture_uses_the_shipped_backend_key_scopes():
     # image_check.py runs the minimal image against a fixture ACL that claims
     # to mirror the chart; a drifted copy hides NOPERM regressions.

@@ -104,6 +104,10 @@ export interface AutonomyAction {
   payload: Record<string, unknown>;
   outcome: Outcome | null;
 }
+export interface RunFeedback {
+  rating: 'helpful' | 'needs_work';
+  comment: string;
+}
 export interface AutonomyRun {
   id: string;
   actionId: string;
@@ -113,6 +117,7 @@ export interface AutonomyRun {
   startedAt: number;
   completedAt: number | null;
   outcome: Outcome | null;
+  feedback?: RunFeedback;
 }
 export interface Proposal {
   id: string;
@@ -172,6 +177,7 @@ export interface AutonomyView {
     string,
     AutonomyAction & {
       lastRunAt?: number;
+      feedback?: RunFeedback;
       verificationRunId?: string;
       verified?: boolean;
     }

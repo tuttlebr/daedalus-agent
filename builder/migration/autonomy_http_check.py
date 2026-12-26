@@ -10,12 +10,16 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import shlex
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch as patch_environment
+from urllib.parse import urlencode
 
+from autonomous_agent.backend_client import BackendClient
 from autonomous_agent.charter import AutomationRule, CharterConfig
 from autonomous_agent.prompt import (
     build_messages,
@@ -23,6 +27,8 @@ from autonomous_agent.prompt import (
     parse_structured_output,
 )
 from autonomous_agent.scheduling import action, empty_state, finish
+from autonomous_agent.store import RedisStore
+from autonomous_agent.worker import run_once
 from image_check import environment, require
 from leaf_check import measure
 from runtime_http_check import Peers
@@ -32,6 +38,7 @@ GROUPS = {
     "hue_mcp_server": ["get_light", "set_light_state"],
     "k8s_mcp_server": [
         "getEvents",
+        "getRolloutStatus",
         "getResource",
         "rolloutRestart",
         "helmUpgrade",
@@ -289,6 +296,86 @@ def completion(status="completed", **fields):
     )
 
 
+def check_next_run(fixture, peers):
+    """Observe a corrected result through Redis and two fresh worker claims."""
+    owner = "synthetic-learning"
+    conn = fixture["redis"].connection_pool.connection_kwargs
+    query = urlencode({"ssl_ca_certs": conn["ssl_ca_certs"]})
+    store = RedisStore(
+        f"rediss://{conn['username']}:{conn['password']}@localhost:{conn['port']}?{query}"
+    )
+    client = BackendClient(
+        base_url=fixture["base"],
+        api_path="/v1/chat/completions",
+        user_id=owner,
+        request_timeout=30,
+    )
+    require(store.acquire_lease(owner), "Worker could not claim the test account")
+    try:
+        for index in range(3):
+            task = action("cluster_maintenance", str(index), int(time.time() * 1000))
+            store.update(
+                owner,
+                lambda state, _config: state["actions"].update({task["id"]: task}),
+            )
+            peers.plan = [call("current_datetime_tool"), completion()]
+            if index == 0:
+                peers.plan.insert(1, completion(summary="Private. Draft. Too. Long."))
+                peers.plan[-1] = call(
+                    "submit_autonomous_result", outcome={"summary": "Checked."}
+                )
+            peers.requests, peers.remote = [], []
+            with patch_environment.dict(
+                os.environ,
+                {
+                    "DAEDALUS_INTERNAL_API_TOKEN": fixture["headers"][
+                        "x-daedalus-internal-token"
+                    ]
+                },
+            ):
+                result = run_once(
+                    store=store, user_id=owner, task_id=task["id"], backend=client
+                )
+            require(
+                result["outcome"]["status"] == "completed",
+                "Worker did not commit the check",
+            )
+            require(
+                len(peers.requests) == len(peers.plan) and not peers.remote,
+                "Unexpected additional work",
+            )
+            context = json.dumps(peers.requests[0]["input"])
+            require(
+                ("one short sentence" in context) == (index == 1),
+                "Correction was lost or became permanent",
+            )
+            require(
+                ("Use local time." in context) == (index == 1),
+                "Run feedback leaked or was ignored",
+            )
+            require(
+                "Private. Draft." not in context,
+                "A rejected draft entered later context",
+            )
+            run = store.get_state(owner)["runs"][0]
+            if index == 0:
+                require(
+                    run.get("reportCorrection") == "summary_format",
+                    "Lost the report correction",
+                )
+                store.update(
+                    owner,
+                    lambda state, _: state["runs"][0].update(
+                        feedback={"rating": "needs_work", "comment": "Use local time."}
+                    ),
+                )
+            elif index == 1:
+                store.update(owner, lambda state, _: state["runs"][1].pop("feedback"))
+    finally:
+        store.release_lease(owner)
+        store.redis.close()
+
+
 def main(image, redis_image, preparation):
     peers = CharterPeers()
 
@@ -312,7 +399,7 @@ def main(image, redis_image, preparation):
                 "tool_overrides": {
                     name: {
                         "approval_policy": "auto_approve"
-                        if name in WRITES
+                        if name in WRITES or name == "getRolloutStatus"
                         else "read_only"
                     }
                     for name in names
@@ -493,6 +580,8 @@ def main(image, redis_image, preparation):
                 "Automation catalog leaked another user's calendar access",
             )
             require(not peers.remote, "Capability discovery executed a service tool")
+
+        check_next_run(fixture, peers)
 
         # A user-created non-Hue task can write through its saved tools. Other
         # operations in that same connected service remain outside its scope.
@@ -1022,6 +1111,16 @@ def main(image, redis_image, preparation):
             ],
         )
         require(not peers.remote, "Calendar discovery dispatched a write")
+        require(
+            all(
+                tool["name"] != "calendar_mcp_server__create_event"
+                and "create_event" not in tool.get("description", "")
+                and "browser authorization" not in tool.get("description", "")
+                for request in peers.requests
+                for tool in request["tools"]
+            ),
+            "Calendar discovery offered a write",
+        )
 
         result = execute(
             "calendar_discovery",
@@ -1071,12 +1170,13 @@ def main(image, redis_image, preparation):
                 call("k8s_mcp_server__rolloutRestart", id="app"),
                 completion("deferred"),
                 completion("partial"),
-                call("k8s_mcp_server__getEvents"),
+                call("k8s_mcp_server__getRolloutStatus", id="app"),
                 completion("partial"),
             ],
         )
         require(
-            [item["name"] for item in peers.remote] == ["rolloutRestart", "getEvents"],
+            [item["name"] for item in peers.remote]
+            == ["rolloutRestart", "getRolloutStatus"],
             "Upgrade, volume delete, or duplicate mutation escaped the charter",
         )
         require(
@@ -1164,6 +1264,7 @@ def main(image, redis_image, preparation):
                     "application_probe": True,
                     "budget_enforced": True,
                     "report_recovery": True,
+                    "next_run_feedback": True,
                     "concurrent_chat_completed": True,
                 }
             )

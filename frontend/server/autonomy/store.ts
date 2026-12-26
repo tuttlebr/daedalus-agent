@@ -1,9 +1,11 @@
+import { isRunFeedback } from '@/utils/app/autonomyPresentation';
 import { publishSyncEvent } from '@/utils/sync/publish';
 
 import type {
   AutonomyConfig,
   AutonomyState,
   Responsibility,
+  RunFeedback,
   TaskKind,
 } from '@/types/autonomy';
 
@@ -219,6 +221,37 @@ export async function setResultAlert(
   return true;
 }
 
+/** Keep feedback with its exact result. It expires when the worker trims that run. */
+export async function setRunFeedback(
+  userId: string,
+  runId: string,
+  feedback: RunFeedback | null,
+): Promise<boolean> {
+  if (feedback !== null && !isRunFeedback(feedback)) return false;
+  const updated = await updateJsonAtomically<AutonomyState>(
+    autonomyKey(userId, 'state'),
+    (state) => {
+      const run = state?.runs.find((item) => item.id === runId);
+      if (
+        !run?.outcome ||
+        !Number.isFinite(run.completedAt) ||
+        run.status === 'running'
+      )
+        return null;
+      if (feedback === null) delete run.feedback;
+      else
+        run.feedback = {
+          rating: feedback.rating,
+          comment: feedback.comment.trim(),
+        };
+      return state;
+    },
+  );
+  if (!updated) return false;
+  await notify(userId);
+  return true;
+}
+
 /** Acknowledge one specific attempt. Never dispatch or enable work here. */
 export async function verifyAutomation(
   userId: string,
@@ -325,13 +358,13 @@ export async function reviewProposal(
   proposalId: string,
   status: 'accepted' | 'dismissed',
 ): Promise<boolean> {
-  let found = false;
-  await updateJsonAtomically<AutonomyState>(
+  const updated = await updateJsonAtomically<AutonomyState>(
     autonomyKey(userId, 'state'),
     (current) => {
-      const proposal = current?.proposals[proposalId];
-      if (!current || !proposal) return null;
-      found = true;
+      if (!current || !Object.hasOwn(current.proposals, proposalId))
+        return null;
+      const proposal = current.proposals[proposalId];
+      if (!proposal) return null;
       return {
         ...current,
         proposals: {
@@ -345,6 +378,7 @@ export async function reviewProposal(
       };
     },
   );
-  if (found) await notify(userId);
-  return found;
+  if (!updated) return false;
+  await notify(userId);
+  return true;
 }
