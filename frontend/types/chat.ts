@@ -1,4 +1,4 @@
-import type { Outcome, Responsibility } from './autonomy';
+import type { Outcome, Responsibility, RunFacts } from './autonomy';
 import type { ImageContext } from './imageBrief';
 import { IntermediateStep } from './intermediateSteps';
 
@@ -86,13 +86,14 @@ export interface Conversation {
   discussion?: {
     runId: string;
     note: string;
-    result?: {
+    result?: RunFacts & {
       title: string;
       responsibility: Responsibility;
       completedAt: number;
       status: Outcome['status'];
       summary: string;
       evidence: string[];
+      nextStep?: string;
     };
   };
   updatedAt?: number;

@@ -1,6 +1,6 @@
 'use client';
 
-import { IconCheck, IconRefresh, IconShieldLock } from '@tabler/icons-react';
+import { IconRefresh, IconShieldLock } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiDelete, apiGet } from '@/utils/app/api';
@@ -133,9 +133,9 @@ export function ConnectionsView() {
           </div>
         </GlassCard>
 
-        <p className="text-sm text-dark-text-muted" aria-live="polite">
+        <p className="text-sm text-dark-text-secondary" aria-live="polite">
           {loading
-            ? 'Checking saved authorizations…'
+            ? 'Loading saved authorizations…'
             : error
             ? 'Connection status unavailable'
             : `${savedCount} of ${connections.length} services have saved authorization`}
@@ -161,7 +161,7 @@ export function ConnectionsView() {
 
         {!loading && !error && connections.length === 0 && (
           <GlassCard>
-            <p className="text-sm text-muted">
+            <p className="text-sm text-secondary">
               No Google services are available yet. Use Refresh to check again.
             </p>
           </GlassCard>
@@ -173,17 +173,7 @@ export function ConnectionsView() {
                 <h2 className="font-medium text-dark-text-primary">
                   {connection.label}
                 </h2>
-                <Badge
-                  className="max-w-full"
-                  variant={
-                    connection.authorizationSaved ? 'success' : 'secondary'
-                  }
-                  icon={
-                    connection.authorizationSaved ? (
-                      <IconCheck size={13} />
-                    ) : undefined
-                  }
-                >
+                <Badge size="md" className="max-w-full" variant="default">
                   <span className="min-w-0 whitespace-normal break-words">
                     {connection.authorizationSaved
                       ? 'Saved, unverified'
@@ -191,9 +181,14 @@ export function ConnectionsView() {
                   </span>
                 </Badge>
               </div>
-              <p className="text-sm text-dark-text-muted">
+              <p className="text-sm text-dark-text-secondary">
                 {connection.description}
               </p>
+              {connection.authorizationSaved && (
+                <p className="text-sm text-primary">
+                  Last verification unavailable.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 {!connection.authorizationSaved && (
                   <Button
@@ -235,9 +230,10 @@ export function ConnectionsView() {
           <p className="text-sm text-dark-text-secondary">
             To connect a service, ask Daedalus to use it in Chat and follow the
             Google authorization prompt. A saved record does not mean Google
-            will still accept it. If Google asks you to sign in again, choose
-            Reconnect above, then retry the request in Chat. Temporary service
-            failures can be retried without reconnecting.
+            will still accept it. Refresh checks saved records only. A
+            connection test is unavailable. If Google asks you to sign in again,
+            choose Reconnect above, then retry the request in Chat. Temporary
+            service failures can be retried without reconnecting.
           </p>
           <Button variant="accent" onClick={() => setActiveView('chat')}>
             Go to Chat

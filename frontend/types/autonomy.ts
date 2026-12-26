@@ -116,6 +116,7 @@ export interface AutonomyRun {
   status: string;
   startedAt: number;
   completedAt: number | null;
+  reportFailure?: { reason: string };
   outcome: Outcome | null;
   feedback?: RunFeedback;
 }
@@ -169,18 +170,36 @@ export type WorkerStatus = { previousOptIn?: boolean } & (
   | (Extract<WorkerPolicy, { scope: 'personal' }> & { active: boolean })
 );
 
+// Public facts about one attempt. Review acknowledges a hold, never an effect.
+export interface RunFacts {
+  verified?: boolean;
+  validationFailed?: boolean;
+  failedJob?: boolean;
+  mutationAttempted?: boolean;
+}
+
+export interface RunDetail extends RunFacts {
+  runId?: string;
+  completedAt?: number;
+  status: Outcome['status'];
+  summary: string;
+  evidence: string[];
+  nextStep?: string;
+}
+
 export interface AutonomyView {
   worker?: WorkerStatus;
   alerts?: { ruleId: string; changed: boolean; revision?: string }[];
   version: 2;
   actions: Record<
     string,
-    AutonomyAction & {
-      lastRunAt?: number;
-      feedback?: RunFeedback;
-      verificationRunId?: string;
-      verified?: boolean;
-    }
+    AutonomyAction &
+      RunFacts & {
+        lastRunAt?: number;
+        feedback?: RunFeedback;
+        verificationRunId?: string;
+        held?: boolean;
+      }
   >;
   proposals: Record<
     string,

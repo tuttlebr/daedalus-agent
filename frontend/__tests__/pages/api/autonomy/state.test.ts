@@ -318,3 +318,62 @@ it('rejects malformed feedback without clearing or storing it', async () => {
   }
   expect(store.setRunFeedback).not.toHaveBeenCalled();
 });
+
+it('limits history to the signed-in owner and chosen rule, with only short public evidence', async () => {
+  const state = await store.getState('alice');
+  for (let index = 0; index < 12; index++) {
+    const id = String(index);
+    const outcome = {
+      status: 'uncertain' as const,
+      summary: 'Check the service.',
+      mutationAttempted: true,
+      evidence: [{ description: 'Observed one change.', reference: 'PRIVATE' }],
+      observedState: { secret: 'PRIVATE' },
+    };
+    state.actions[id] = {
+      id,
+      responsibility: 'automations',
+      kind: 'automation',
+      status: 'uncertain',
+      attempts: 1,
+      dueAt: 0,
+      createdAt: 0,
+      updatedAt: index,
+      runId: id,
+      verifiedRunId: index === 10 ? id : 'old',
+      payload: { ruleId: index === 11 ? 'other' : 'forecast' },
+      outcome,
+    };
+    state.runs.push({
+      id,
+      actionId: id,
+      responsibility: 'automations',
+      kind: 'automation',
+      status: 'uncertain',
+      startedAt: 0,
+      completedAt: index,
+      outcome,
+      reportFailure: { reason: 'report_validation' },
+    });
+  }
+  const { req, res } = request('GET');
+  req.query.history = 'automations';
+  req.query.ruleId = 'forecast';
+  await stateHandler(req, res);
+  expect(store.getState).toHaveBeenLastCalledWith('alice');
+  const results = res.json.mock.calls[0][0].results;
+  expect(results).toHaveLength(10);
+  expect(results[0]).toMatchObject({
+    runId: '10',
+    verified: true,
+    validationFailed: true,
+    mutationAttempted: true,
+    evidence: ['Observed one change.'],
+  });
+  expect(results[1].verified).toBeUndefined();
+  expect(JSON.stringify(results)).not.toMatch(/PRIVATE|report_validation/);
+  const invalid = request('GET');
+  invalid.req.query.history = 'automations';
+  await stateHandler(invalid.req, invalid.res);
+  expect(invalid.res.status).toHaveBeenCalledWith(400);
+});

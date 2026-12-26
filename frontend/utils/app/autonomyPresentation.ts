@@ -1,4 +1,11 @@
-import type { Outcome, Responsibility, RunFeedback } from '@/types/autonomy';
+import type {
+  AutomationRule,
+  LightingRule,
+  RunFacts,
+  Outcome,
+  Responsibility,
+  RunFeedback,
+} from '@/types/autonomy';
 import type { Conversation } from '@/types/chat';
 
 export const areaLabels: Record<Responsibility, string> = {
@@ -53,6 +60,13 @@ export function savedResult(
     !Object.hasOwn(areaLabels, result.responsibility) ||
     typeof result.status !== 'string' ||
     !Object.hasOwn(statusLabels, result.status) ||
+    (result.nextStep !== undefined && typeof result.nextStep !== 'string') ||
+    [
+      result.verified,
+      result.mutationAttempted,
+      result.failedJob,
+      result.validationFailed,
+    ].some((value) => value !== undefined && typeof value !== 'boolean') ||
     !Array.isArray(result.evidence) ||
     result.evidence.length > 3 ||
     !result.evidence.every((item) => typeof item === 'string')
@@ -93,3 +107,81 @@ export function outcomeNote(outcome: Outcome): string {
   }
   return shortText(outcome.summary);
 }
+
+export function intervalLabel(seconds: number) {
+  if (!Number.isInteger(seconds) || seconds <= 0) return 'Interval unavailable';
+  for (const [unit, size] of [
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+    ['second', 1],
+  ] as const) {
+    if (seconds % size) continue;
+    const count = seconds / size;
+    return `Every ${count} ${unit}${count === 1 ? '' : 's'}`;
+  }
+  return 'Interval unavailable';
+}
+
+export function scheduleLabel(rule: AutomationRule | LightingRule) {
+  return 'dailyTimes' in rule && rule.dailyTimes.length
+    ? `At ${rule.dailyTimes.join(', ')} Eastern · ${
+        rule.catchUpMinutes
+      }-minute window`
+    : `${intervalLabel(rule.intervalSeconds)} · interval`;
+}
+
+// Health reports describe the inspection. A completed inspection can report
+// a broken job. Older results have only prose, no individual check statuses.
+export function reportsFailedJob(text: string) {
+  if (typeof text !== 'string') return false;
+  return /\bfailed (?:[\w-]+ ){0,2}jobs?\b|\bjobs? (?:[\w.\/-]+ ){0,3}(?:failed|failing)\b|\bjobs?\s*[:=]\s*failed\b/i.test(
+    text.replace(
+      /\b(?:no|zero|0) failed jobs?\b|\b(?:no|zero|0) jobs? (?:have |are )?(?:failed|failing)\b|\bfailed jobs?\s*[:=]\s*0\b|\b(?:has |have |is |are )?not (?:failed|failing)\b/gi,
+      '',
+    ),
+  );
+}
+
+export function runLabel(
+  area: Responsibility,
+  outcome: Pick<Outcome, 'status' | 'summary'>,
+  facts: RunFacts = {},
+) {
+  const { status, summary } = outcome;
+  if (!Object.hasOwn(statusLabels, status)) return 'Unknown';
+  if (
+    facts.validationFailed ||
+    (status !== 'completed' &&
+      /^(the result did not pass validation|validation failed|the summary did not meet the format requirements)/i.test(
+        summary,
+      ))
+  )
+    return 'Validation failed';
+  if (
+    status === 'uncertain' &&
+    /^Execution (stopped without a verified result|was interrupted)/i.test(
+      summary,
+    )
+  )
+    return 'Stopped · unverified';
+  if (area === 'cluster') {
+    if (facts.failedJob || reportsFailedJob(summary))
+      return status === 'completed'
+        ? 'Failed job reported'
+        : 'Failed job reported · ' + automationStatusLabels[status];
+    if (status === 'completed') return 'Health report completed';
+  }
+  return area !== 'automations' && status === 'completed'
+    ? statusLabels.completed
+    : automationStatusLabels[status];
+}
+
+export function uncertainEffect(status: Outcome['status'], facts: RunFacts) {
+  return (
+    status === 'uncertain' ||
+    (status === 'failed' && facts.mutationAttempted === true)
+  );
+}
+export const reconcile =
+  'Reconcile remote state with the affected service before taking another action.';

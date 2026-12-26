@@ -12,8 +12,9 @@ import { getWebSocketManager } from '@/services/websocket';
 
 import {
   areaLabels as labels,
-  statusLabels,
-  automationStatusLabels,
+  runLabel,
+  reconcile,
+  uncertainEffect,
   outcomeNote,
   shortText,
 } from '@/utils/app/autonomyPresentation';
@@ -30,13 +31,11 @@ import type {
 } from '@/types/autonomy';
 import type { Conversation } from '@/types/chat';
 
-import {
-  AutomationComposer,
-  describeWindow,
-  type DraftTarget,
-} from './AutomationComposer';
+import { AutomationComposer, type DraftTarget } from './AutomationComposer';
 import { AutonomyJson, buttonClass } from './AutonomyJson';
 import { ResultFeedback } from './ResultFeedback';
+import { RuleInventory } from './RuleInventory';
+import { RunHistory, timestamp } from './RunHistory';
 
 import { useConversationStore, useUISettingsStore } from '@/state';
 
@@ -60,16 +59,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     window.clearTimeout(timer);
   }
 }
-function timestamp(value: number) {
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Detroit',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  }).format(value);
-}
 function Spinner() {
   return (
     <IconLoader2
@@ -79,132 +68,16 @@ function Spinner() {
     />
   );
 }
-function VerifyResult({ busy, verify }: { busy: boolean; verify: () => void }) {
-  const [checked, setChecked] = useState(false);
-  return (
-    <div className="space-y-2 border-t border-separator pt-2">
-      <p>
-        Scheduled runs are on hold. Check the affected service for changes
-        before clearing the hold. Missed runs will be skipped.
-      </p>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={busy}
-          onChange={(event) => setChecked(event.target.checked)}
-        />
-        I checked the result and it’s safe to run again.
-      </label>
-      <button
-        className={buttonClass}
-        disabled={!checked || busy}
-        onClick={verify}
-      >
-        Clear hold
-      </button>
-    </div>
-  );
-}
-
-function ResultAlerts({
-  alert,
-  busy,
-  update,
-}: {
-  alert?: NonNullable<AutonomyView['alerts']>[number];
-  busy: boolean;
-  update: (operation: 'watch' | 'unwatch' | 'seen', revision?: string) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="flex min-h-touch-min items-center gap-2">
-        <input
-          type="checkbox"
-          checked={!!alert}
-          disabled={busy}
-          onChange={() => update(alert ? 'unwatch' : 'watch')}
-        />
-        Notify me in Chat when the result changes
-      </label>
-      {alert?.changed && (
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={busy}
-          onClick={() => update('seen', alert.revision)}
-        >
-          Mark result as seen
-        </button>
-      )}
-    </div>
-  );
-}
-
-function AutomationResult({
-  actions,
-  resultControls,
-  busy,
-  verify,
-}: {
-  busy: boolean;
-  verify: (id: string, runId: string) => void;
-  actions: AutonomyView['actions'][string][];
-  resultControls: (item?: AutonomyView['actions'][string]) => React.ReactNode;
-}) {
-  const latest = actions
-    .filter((item) => item.outcome)
-    .sort(
-      (a, b) => (b.lastRunAt ?? b.updatedAt) - (a.lastRunAt ?? a.updatedAt),
-    )[0];
-  const lastRunAt = latest?.lastRunAt ?? latest?.updatedAt;
-  const heldRun = latest?.verificationRunId;
-  return (
-    <div className="space-y-2 rounded-lg bg-control p-3">
-      <dl className="flex flex-wrap gap-x-6 gap-y-2">
-        <div>
-          <dt className="text-xs text-dark-text-secondary">Last run</dt>
-          <dd>
-            {lastRunAt !== undefined ? (
-              <time dateTime={new Date(lastRunAt).toISOString()}>
-                {timestamp(lastRunAt)}
-              </time>
-            ) : actions.some((item) => item.status === 'running') ? (
-              'First run in progress'
-            ) : (
-              'Not run yet'
-            )}
-          </dd>
-        </div>
-        {latest?.outcome && (
-          <div>
-            <dt className="text-xs text-dark-text-secondary">Result</dt>
-            <dd className="font-medium">
-              {latest.verified
-                ? 'Reviewed by you'
-                : automationStatusLabels[latest.outcome.status]}
-            </dd>
-          </div>
-        )}
-      </dl>
-      {latest?.outcome && <p>{outcomeNote(latest.outcome)}</p>}
-      {resultControls(latest)}
-      {latest && heldRun && (
-        <VerifyResult
-          key={heldRun}
-          busy={busy}
-          verify={() => verify(latest.id, heldRun)}
-        />
-      )}
-    </div>
-  );
-}
 export function AutonomyDashboard() {
   const [config, setConfig] = useState<AutonomyConfig | null>(null);
   const [state, setState] = useState<AutonomyView | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState('');
+  const [failure, setFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [ideaPage, setIdeaPage] = useState(0);
@@ -234,7 +107,10 @@ export function AutonomyDashboard() {
       setState(activity);
       setUpdatedAt(Date.now());
       setError('');
-      if (manual) setNotice('Up to date.');
+      if (manual) {
+        setNotice('Up to date.');
+        setFailure(null);
+      }
     } catch {
       if (current === generation.current)
         setError('Updates are unavailable. Showing any last saved activity.');
@@ -291,6 +167,7 @@ export function AutonomyDashboard() {
     generation.current += 1;
     reading.current = false;
     setPending(key);
+    setFailure(null);
     setError('');
     setNotice('');
     try {
@@ -304,11 +181,11 @@ export function AutonomyDashboard() {
       await refresh();
       return true;
     } catch (error) {
-      setError(
+      const message =
         error instanceof AutonomyRequestError
           ? error.message
-          : 'The request could not be completed. Your changes have not been confirmed. Try again.',
-      );
+          : 'Your changes have not been confirmed. Refresh to check the saved settings.';
+      setFailure({ key, message });
       return false;
     } finally {
       working.current = false;
@@ -355,7 +232,7 @@ export function AutonomyDashboard() {
     if (!item?.runId) return null;
     const { runId } = item;
     return (
-      <div className="mt-2 flex flex-wrap gap-2" key={runId}>
+      <div className="flex min-w-0 flex-wrap gap-2" key={runId}>
         <button
           className={buttonClass}
           disabled={busy}
@@ -431,6 +308,11 @@ export function AutonomyDashboard() {
               <button
                 className={buttonClass}
                 disabled={busy}
+                aria-label={
+                  config.enabled
+                    ? 'Pause all automations'
+                    : 'Resume all automations'
+                }
                 aria-busy={pending === 'toggle'}
                 onClick={() =>
                   void save(
@@ -452,12 +334,12 @@ export function AutonomyDashboard() {
             )}
           </div>
         </header>
-        {error && (
+        {(error || failure) && (
           <p
             role="alert"
             className="rounded-xl border border-separator bg-control p-3 text-sm"
           >
-            {error}
+            {error || failure?.message}
           </p>
         )}
         <div
@@ -500,7 +382,7 @@ export function AutonomyDashboard() {
                 <span>· {state?.queuedCount ?? queued.length} queued</span>
               )}
               {updatedAt && (
-                <span className="ml-auto text-xs">
+                <span className="ml-auto text-sm">
                   Updated {timestamp(updatedAt)}
                 </span>
               )}
@@ -578,7 +460,7 @@ export function AutonomyDashboard() {
               ref={composer}
               className="rounded-2xl border border-separator bg-panel p-4"
             >
-              <summary className="min-h-touch-min cursor-pointer py-2 font-medium">
+              <summary className="min-h-touch-min cursor-pointer py-2 font-medium focus-visible:ring-2 focus-visible:ring-focus">
                 Add automation
               </summary>
               <AutomationComposer
@@ -646,7 +528,15 @@ export function AutonomyDashboard() {
                     );
                     const latest = actions
                       .filter(
-                        (item) => item.responsibility === name && item.outcome,
+                        (item) =>
+                          item.responsibility === name &&
+                          item.outcome &&
+                          !(
+                            name === 'lighting' &&
+                            config.responsibilities.lighting.rules.some(
+                              (rule) => item.payload.ruleId === rule.id,
+                            )
+                          ),
                       )
                       .sort(
                         (a, b) =>
@@ -663,10 +553,15 @@ export function AutonomyDashboard() {
                         aria-label={labels[name]}
                         className="space-y-3 p-4"
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="flex items-center gap-2 text-xs text-dark-text-secondary">
-                            {name === 'automations' ? (
-                              `${config.responsibilities.automations.rules.length} saved`
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <span className="flex items-center gap-2 text-sm font-semibold text-primary">
+                            {name === 'automations' ||
+                            (name === 'lighting' &&
+                              !latest &&
+                              !active.length &&
+                              config.responsibilities.lighting.rules.length >
+                                0) ? (
+                              `${config.responsibilities[name].rules.length} saved`
                             ) : active.some(
                                 (item) => item.status === 'running',
                               ) ? (
@@ -677,14 +572,65 @@ export function AutonomyDashboard() {
                             ) : active.length ? (
                               'Queued'
                             ) : latest?.outcome ? (
-                              statusLabels[latest.outcome.status]
+                              runLabel(name, latest.outcome, latest)
                             ) : !enabled ? (
                               'Paused'
                             ) : (
                               'Awaiting first check'
                             )}
                           </span>
+                          <span className="text-sm">
+                            {!config.enabled
+                              ? 'Paused globally'
+                              : !config.responsibilities[name].enabled
+                              ? 'Category paused'
+                              : unavailable || (personal && !personal.active)
+                              ? 'Scheduling off'
+                              : 'Category enabled'}
+                          </span>
+                          <button
+                            className={buttonClass}
+                            disabled={busy}
+                            aria-label={`${
+                              config.responsibilities[name].enabled
+                                ? 'Pause'
+                                : 'Resume'
+                            } ${labels[name]} category`}
+                            aria-busy={pending === toggleKey}
+                            onClick={() =>
+                              void save(
+                                toggleKey,
+                                {
+                                  responsibilities: {
+                                    [name]: {
+                                      enabled:
+                                        !config.responsibilities[name].enabled,
+                                    },
+                                  },
+                                },
+                                `${labels[name]} ${
+                                  config.responsibilities[name].enabled
+                                    ? 'paused.'
+                                    : config.enabled
+                                    ? 'resumed.'
+                                    : 'enabled. Resume all to start scheduled work.'
+                                }`,
+                              )
+                            }
+                          >
+                            {pending === toggleKey && <Spinner />}
+                            {pending === toggleKey
+                              ? 'Updating…'
+                              : config.responsibilities[name].enabled
+                              ? 'Pause category'
+                              : 'Resume category'}
+                          </button>
                         </div>
+                        {failure?.key === toggleKey && (
+                          <p className="text-sm">
+                            Category change unconfirmed. {failure.message}
+                          </p>
+                        )}
                         {name === 'automations' &&
                           !config.responsibilities.automations.rules.length && (
                             <p className="text-sm text-dark-text-secondary">
@@ -693,163 +639,26 @@ export function AutonomyDashboard() {
                             </p>
                           )}
                         {(name === 'lighting' || name === 'automations') &&
-                          config.responsibilities[name].rules.map((rule) => (
-                            <div
-                              key={rule.id}
-                              role="group"
-                              aria-label={rule.title}
-                              className="space-y-2 rounded-xl border border-separator p-3 text-sm"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <h4 className="font-medium">{rule.title}</h4>
-                                <span className="shrink-0 text-dark-text-secondary">
-                                  {name === 'automations' &&
-                                  actions.some(
-                                    (item) =>
-                                      item.payload.ruleId === rule.id &&
-                                      item.verificationRunId,
-                                  )
-                                    ? 'On hold until verified'
-                                    : 'allowedTools' in rule &&
-                                      personal &&
-                                      rule.allowedTools.some(
-                                        (tool) =>
-                                          !personal.allowedTools.includes(tool),
-                                      )
-                                    ? 'Tool unavailable'
-                                    : enabled &&
-                                      rule.enabled &&
-                                      (unavailable ||
-                                        (personal && !personal.active))
-                                    ? 'Scheduling off'
-                                    : enabled && rule.enabled
-                                    ? 'Enabled'
-                                    : 'Paused'}
-                                </span>
-                              </div>
-                              <p>
-                                {'team' in rule
-                                  ? `${rule.team} · ${rule.scene}`
-                                  : rule.instructions}
-                              </p>
-                              <p className="text-dark-text-secondary">
-                                {describeWindow(rule.weekdays, rule.months)}
-                              </p>
-                              {'dailyTimes' in rule && (
-                                <>
-                                  <p>
-                                    {rule.dailyTimes.length
-                                      ? `At ${rule.dailyTimes.join(
-                                          ', ',
-                                        )} Eastern`
-                                      : `Every ${
-                                          rule.intervalSeconds / 60
-                                        } minutes`}
-                                  </p>
-                                  {personal && (
-                                    <p className="text-dark-text-secondary">
-                                      Uses {rule.allowedTools.join(', ')}
-                                    </p>
-                                  )}
-                                  <AutomationResult
-                                    busy={busy}
-                                    verify={(id, runId) =>
-                                      void perform(
-                                        'verify:' + runId,
-                                        '/api/autonomy/state',
-                                        {
-                                          operation: 'verify',
-                                          id,
-                                          runId,
-                                          confirmed: true,
-                                        },
-                                        'Hold cleared. The schedule and pause settings are unchanged.',
-                                      )
-                                    }
-                                    resultControls={resultControls}
-                                    actions={actions.filter(
-                                      (item) =>
-                                        item.kind === 'automation' &&
-                                        item.payload.ruleId === rule.id,
-                                    )}
-                                  />
-                                  <ResultAlerts
-                                    busy={busy}
-                                    alert={state?.alerts?.find(
-                                      (alert) => alert.ruleId === rule.id,
-                                    )}
-                                    update={(operation, revision) =>
-                                      void operate(
-                                        'alert:' + rule.id,
-                                        { operation, id: rule.id, revision },
-                                        operation === 'watch'
-                                          ? 'Chat will flag changes to this result.'
-                                          : operation === 'unwatch'
-                                          ? 'Result notifications off.'
-                                          : 'Result marked as seen.',
-                                      )
-                                    }
-                                  />
-                                </>
-                              )}
-                              <div className="flex flex-wrap gap-2">
-                                <button
-                                  className={buttonClass}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void perform(
-                                      `rule:${rule.id}`,
-                                      '/api/autonomy/plan',
-                                      {
-                                        type:
-                                          name === 'automations'
-                                            ? 'automation_state'
-                                            : 'rule_state',
-                                        id: rule.id,
-                                        enabled: !rule.enabled,
-                                      },
-                                      `${rule.title} ${
-                                        rule.enabled ? 'paused' : 'enabled'
-                                      }.`,
-                                      'PUT',
-                                    )
-                                  }
-                                >
-                                  {pending === `rule:${rule.id}`
-                                    ? 'Updating…'
-                                    : rule.enabled
-                                    ? 'Pause'
-                                    : 'Resume'}
-                                </button>
-                                <button
-                                  className={buttonClass}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void perform(
-                                      `remove:${rule.id}`,
-                                      '/api/autonomy/plan',
-                                      {
-                                        type:
-                                          name === 'automations'
-                                            ? 'remove_automation'
-                                            : 'remove_rule',
-                                        id: rule.id,
-                                      },
-                                      'Automation removed.',
-                                      'PUT',
-                                    )
-                                  }
-                                >
-                                  {pending === `remove:${rule.id}`
-                                    ? 'Removing…'
-                                    : 'Remove'}
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                          state && (
+                            <RuleInventory
+                              area={name}
+                              config={config}
+                              state={state}
+                              pending={pending}
+                              failure={failure}
+                              perform={perform}
+                              resultControls={resultControls}
+                            />
+                          )}
                         {latest?.outcome && name !== 'automations' && (
                           <div>
-                            <p className="text-xs text-dark-text-secondary">
+                            <p className="text-sm text-primary">
+                              {!!active.length && (
+                                <strong>
+                                  {runLabel(name, latest.outcome, latest)} ·{' '}
+                                </strong>
+                              )}
+                              Last run ·{' '}
                               {timestamp(latest.lastRunAt ?? latest.updatedAt)}
                             </p>
                             <p
@@ -858,7 +667,11 @@ export function AutonomyDashboard() {
                             >
                               {outcomeNote(latest.outcome)}
                             </p>
+                            {uncertainEffect(latest.outcome.status, latest) && (
+                              <p className="text-sm font-medium">{reconcile}</p>
+                            )}
                             {resultControls(latest)}
+                            <RunHistory area={name} revision={latest.runId} />
                           </div>
                         )}
                         {active.map((item) => (
@@ -939,43 +752,6 @@ export function AutonomyDashboard() {
                                 : 'Check now'}
                             </button>
                           )}
-                          <button
-                            className={buttonClass}
-                            disabled={busy}
-                            aria-label={`${
-                              config.responsibilities[name].enabled
-                                ? 'Pause'
-                                : 'Resume'
-                            } ${labels[name]}`}
-                            aria-busy={pending === toggleKey}
-                            onClick={() =>
-                              void save(
-                                toggleKey,
-                                {
-                                  responsibilities: {
-                                    [name]: {
-                                      enabled:
-                                        !config.responsibilities[name].enabled,
-                                    },
-                                  },
-                                },
-                                `${labels[name]} ${
-                                  config.responsibilities[name].enabled
-                                    ? 'paused.'
-                                    : config.enabled
-                                    ? 'resumed.'
-                                    : 'enabled. Resume all to start scheduled work.'
-                                }`,
-                              )
-                            }
-                          >
-                            {pending === toggleKey && <Spinner />}
-                            {pending === toggleKey
-                              ? 'Updating…'
-                              : config.responsibilities[name].enabled
-                              ? 'Pause'
-                              : 'Resume'}
-                          </button>
                         </div>
                       </article>
                     );
@@ -1065,7 +841,7 @@ export function AutonomyDashboard() {
                       >
                         Previous ideas
                       </button>
-                      <span className="text-xs">
+                      <span className="text-sm">
                         {page + 1} / {Math.ceil(proposals.length / 3)}
                       </span>
                       <button

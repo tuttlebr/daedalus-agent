@@ -10,6 +10,7 @@ import { applyConfigPatch, defaultConfig } from './config';
 import { PlanningFailure } from './planErrors';
 
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 const names: Responsibility[] = [
   'calendar',
@@ -170,6 +171,31 @@ export function applyAutomationPlan(
   candidate: unknown,
 ): AutonomyConfig {
   const plan = object(candidate);
+  if (plan.type === 'update_automation' || plan.type === 'update_rule') {
+    keys(plan, ['type', 'original', 'rule']);
+    const area = plan.type === 'update_automation' ? 'automations' : 'lighting';
+    const rules = config.responsibilities[area].rules;
+    const original = object(plan.original);
+    const current = rules.find((rule) => rule.id === original.id);
+    // The store retries this comparison inside the atomic update. A stale
+    // draft cannot recreate a removed rule, undo a pause or replace siblings.
+    if (!current || !isDeepStrictEqual(current, original))
+      throw new PlanningFailure('rule_changed');
+    const edited = object(plan.rule);
+    if (
+      edited.id !== current.id ||
+      edited.enabled !== current.enabled ||
+      Object.keys(current).some((key) => !Object.hasOwn(edited, key))
+    )
+      throw new Error('Incomplete or invalid edit');
+    return applyConfigPatch(config, {
+      responsibilities: {
+        [area]: {
+          rules: rules.map((rule) => (rule.id === current.id ? edited : rule)),
+        },
+      },
+    });
+  }
   if (plan.type === 'automation_state' || plan.type === 'remove_automation') {
     keys(
       plan,

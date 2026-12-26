@@ -60,7 +60,16 @@ type KnowledgePage = {
   markdown?: string;
 };
 
+type Operation = {
+  jobId: string;
+  operationId: string;
+  updatedAt: number;
+  status: string;
+};
+
 type RetentionStatus = {
+  attention?: Operation[];
+  recent?: Operation[];
   total: number;
   counts: {
     accepted?: number;
@@ -99,6 +108,77 @@ function when(value?: string) {
   return Number.isNaN(parsed.valueOf())
     ? 'Date unavailable'
     : parsed.toLocaleString();
+}
+
+function MemoryAttention({ status }: { status: RetentionStatus }) {
+  const count = (status.counts.failed || 0) + (status.counts.timed_out || 0);
+  const items = (status.attention ?? status.recent ?? []).filter(
+    (item) => item.status === 'failed' || item.status === 'timed_out',
+  );
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const target = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) target.current?.focus();
+  }, [open]);
+  if (!count) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="min-h-touch-min rounded-lg px-2 font-medium text-primary underline focus-visible:ring-2 focus-visible:ring-focus"
+        ref={trigger}
+        aria-controls="memory-attention"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        Needs attention {count}
+      </button>
+      <div
+        id="memory-attention"
+        ref={target}
+        role="region"
+        aria-label="Memory operations needing attention"
+        hidden={!open}
+        tabIndex={-1}
+        className="w-full min-w-0 space-y-2 break-words rounded-xl bg-control p-3 text-sm text-primary focus-visible:ring-2 focus-visible:ring-focus"
+      >
+        <ul className="divide-y divide-separator">
+          {items.map((item) => (
+            <li key={item.jobId} className="py-2">
+              <strong>
+                {item.status === 'failed' ? 'Failed' : 'Timed out'}
+              </strong>{' '}
+              ·{' '}
+              {Number.isFinite(item.updatedAt)
+                ? new Date(item.updatedAt).toLocaleString()
+                : 'Time unavailable'}
+              <p>
+                Operation · {item.operationId || item.jobId || 'Unavailable'}
+              </p>
+            </li>
+          ))}
+        </ul>
+        {items.length < count && (
+          <p>Details unavailable for {count - items.length} operations.</p>
+        )}
+        <p>
+          Check Advanced Facts for the expected memory. A source link is
+          unavailable for these operations.
+        </p>
+        <button
+          type="button"
+          className="min-h-touch-min rounded-lg font-medium underline focus-visible:ring-2 focus-visible:ring-focus"
+          onClick={() => {
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        >
+          Close activity
+        </button>
+      </div>
+    </>
+  );
 }
 
 export function MemoryCenter() {
@@ -458,32 +538,24 @@ export function MemoryCenter() {
               <p className="text-sm font-medium text-dark-text-primary">
                 Memory activity
               </p>
-              <span className="text-xs text-dark-text-muted">
+              <span className="text-sm text-dark-text-secondary">
                 Last {retentionStatus.total} operations
               </span>
             </div>
-            <div className="memory-activity-counts flex flex-wrap gap-2 text-xs">
-              <Badge variant="secondary">
+            <div className="memory-activity-counts flex flex-wrap gap-2 text-sm">
+              <Badge size="md" variant="default">
                 Completed {retentionStatus.counts.completed || 0}
               </Badge>
-              <Badge variant="secondary">
+              <Badge size="md" variant="default">
                 No new memories {retentionStatus.counts.zero_fact || 0}
               </Badge>
-              <Badge variant="secondary">
+              <Badge size="md" variant="default">
                 Pending{' '}
                 {(retentionStatus.counts.accepted || 0) +
                   (retentionStatus.counts.pending || 0) +
                   (retentionStatus.counts.processing || 0)}
               </Badge>
-              {(retentionStatus.counts.failed || 0) +
-                (retentionStatus.counts.timed_out || 0) >
-                0 && (
-                <Badge variant="warning">
-                  Needs attention{' '}
-                  {(retentionStatus.counts.failed || 0) +
-                    (retentionStatus.counts.timed_out || 0)}
-                </Badge>
-              )}
+              <MemoryAttention status={retentionStatus} />
             </div>
           </GlassCard>
         )}
@@ -554,7 +626,7 @@ export function MemoryCenter() {
             <span className="sr-only">Search {tab}</span>
             <IconSearch
               size={17}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dark-text-muted"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dark-text-secondary"
             />
             <input
               type="search"
@@ -567,7 +639,7 @@ export function MemoryCenter() {
                   ? 'Search remembered facts'
                   : 'Search source IDs'
               }
-              className="min-h-9 w-full rounded-xl border border-separator/70 bg-fill/5 py-1.5 pl-10 pr-3 text-sm text-dark-text-primary outline-none focus:border-nvidia-green/60"
+              className="min-h-9 w-full rounded-xl border border-separator/70 bg-fill/5 py-1.5 pl-10 pr-3 text-sm text-dark-text-primary focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
           {tab === 'memories' && (
@@ -626,7 +698,7 @@ export function MemoryCenter() {
           </p>
         )}
 
-        <p role="status" className="text-sm text-muted">
+        <p role="status" className="text-sm text-secondary">
           {loading
             ? `Loading ${categoryLabel}…`
             : workingId && !editing
@@ -638,7 +710,7 @@ export function MemoryCenter() {
               }`}
         </p>
         {!loading && page.items.length === 0 && !error && (
-          <GlassCard className="py-10 text-center text-sm text-dark-text-muted">
+          <GlassCard className="py-10 text-center text-sm text-dark-text-secondary">
             {submittedQuery || memoryType
               ? 'No results. Try another search or clear the filters.'
               : `No ${categoryLabel} yet. Useful details from your chats will appear here.`}
@@ -669,7 +741,7 @@ export function MemoryCenter() {
                         <span className="block font-medium text-dark-text-primary">
                           {knowledgePage.name}
                         </span>
-                        <span className="mt-1 line-clamp-3 text-xs leading-relaxed text-dark-text-muted">
+                        <span className="mt-1 line-clamp-3 text-sm leading-relaxed text-dark-text-secondary">
                           {knowledgePage.description}
                         </span>
                       </span>
@@ -690,13 +762,13 @@ export function MemoryCenter() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="secondary">
+                        <Badge size="md" variant="default">
                           {memory.fact_type || 'fact'}
                         </Badge>
                         {memory.state && memory.state !== 'valid' && (
                           <Badge variant="warning">{memory.state}</Badge>
                         )}
-                        <span className="text-xs text-dark-text-muted">
+                        <span className="text-sm text-dark-text-secondary">
                           {when(
                             memory.mentioned_at ||
                               memory.date ||
@@ -708,12 +780,12 @@ export function MemoryCenter() {
                         {memory.text}
                       </p>
                       {memory.context && (
-                        <p className="text-xs text-dark-text-muted">
+                        <p className="text-sm text-dark-text-secondary">
                           {memory.context}
                         </p>
                       )}
                       {memory.fact_type === 'observation' && (
-                        <p className="text-xs text-dark-text-muted">
+                        <p className="text-sm text-dark-text-secondary">
                           Edit or forget the underlying facts to change this
                           observation.
                         </p>
@@ -726,7 +798,7 @@ export function MemoryCenter() {
                           type="button"
                           aria-label="Edit memory"
                           disabled={importing}
-                          className="rounded-lg p-2 text-dark-text-muted hover:bg-fill/[0.05] hover:text-dark-text-primary"
+                          className="rounded-lg p-2 text-dark-text-secondary hover:bg-fill/[0.05] hover:text-dark-text-primary"
                           onClick={() => openEditor(memory)}
                         >
                           <IconEdit size={17} />
@@ -735,7 +807,7 @@ export function MemoryCenter() {
                           type="button"
                           aria-label="Forget memory"
                           disabled={importing || workingId === memory.id}
-                          className="rounded-lg p-2 text-dark-text-muted hover:bg-error/10 hover:text-primary disabled:opacity-50"
+                          className="rounded-lg p-2 text-dark-text-secondary hover:bg-error/10 hover:text-primary disabled:opacity-50"
                           onClick={() => void invalidateMemory(memory)}
                         >
                           <IconTrash size={17} />
@@ -748,7 +820,7 @@ export function MemoryCenter() {
                       {memory.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded bg-fill/[0.05] px-2 py-1 text-[0.75rem] text-dark-text-muted"
+                          className="rounded bg-fill/[0.05] px-2 py-1 text-sm text-dark-text-secondary"
                         >
                           {tag}
                         </span>
@@ -783,7 +855,7 @@ export function MemoryCenter() {
                       <span className="block truncate text-sm font-medium text-dark-text-primary">
                         {source.id}
                       </span>
-                      <span className="block text-xs text-dark-text-muted">
+                      <span className="block text-sm text-dark-text-secondary">
                         {source.memory_unit_count || 0} memories ·{' '}
                         {source.text_length || 0} characters ·{' '}
                         {when(source.updated_at)}
@@ -792,7 +864,7 @@ export function MemoryCenter() {
                   </button>
                   <IconSearch
                     size={17}
-                    className="flex-shrink-0 text-dark-text-muted"
+                    className="flex-shrink-0 text-dark-text-secondary"
                   />
                 </GlassCard>
               ))}
@@ -803,7 +875,7 @@ export function MemoryCenter() {
         {/* The status line above reports the count; page controls appear
             only when there is more than one page. */}
         {(page.total > PAGE_SIZE || offset > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-dark-text-muted">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-dark-text-secondary">
             <span className="tabular-nums">
               Page {Math.floor(offset / PAGE_SIZE) + 1} of{' '}
               {Math.max(1, Math.ceil(page.total / PAGE_SIZE))}
@@ -850,7 +922,7 @@ export function MemoryCenter() {
               <p className="font-medium text-dark-text-primary">
                 Clear all memory
               </p>
-              <p className="text-sm text-dark-text-muted">
+              <p className="text-sm text-dark-text-secondary">
                 This removes every retained source and fact for your account. It
                 does not delete chat history.
               </p>
@@ -882,7 +954,7 @@ export function MemoryCenter() {
                   id="clear-memory-confirmation"
                   value={clearText}
                   onChange={(event) => setClearText(event.target.value)}
-                  className="min-h-touch-min min-w-0 w-full flex-auto rounded-lg border border-error bg-fill/5 px-3 text-sm text-dark-text-primary outline-none"
+                  className="min-h-touch-min min-w-0 w-full flex-auto rounded-lg border border-error bg-fill/5 px-3 text-sm text-dark-text-primary focus-visible:ring-2 focus-visible:ring-focus"
                 />
                 <Button
                   variant="danger"
@@ -922,7 +994,7 @@ export function MemoryCenter() {
                 <h2 className="break-words font-medium text-dark-text-primary">
                   {selectedPage.name}
                 </h2>
-                <p className="text-xs text-dark-text-muted">
+                <p className="text-sm text-dark-text-secondary">
                   Updated {when(selectedPage.timestamp)}
                 </p>
               </div>
@@ -930,13 +1002,13 @@ export function MemoryCenter() {
                 type="button"
                 aria-label="Close Knowledge Page"
                 onClick={() => setSelectedPage(null)}
-                className="shrink-0 rounded-lg p-2 text-dark-text-muted hover:bg-fill/[0.05]"
+                className="shrink-0 rounded-lg p-2 text-dark-text-secondary hover:bg-fill/[0.05]"
               >
                 <IconX size={18} />
               </button>
             </div>
             {selectedPage.description && (
-              <p className="text-xs text-dark-text-muted">
+              <p className="text-sm text-dark-text-secondary">
                 {selectedPage.description}
               </p>
             )}
@@ -965,7 +1037,7 @@ export function MemoryCenter() {
                 <p className="break-all font-medium text-dark-text-primary">
                   {selectedSource.id}
                 </p>
-                <p className="text-xs text-dark-text-muted">
+                <p className="text-sm text-dark-text-secondary">
                   {selectedSource.memory_unit_count || 0} extracted memories ·
                   updated {when(selectedSource.updated_at)}
                 </p>
@@ -974,7 +1046,7 @@ export function MemoryCenter() {
                 type="button"
                 aria-label="Close source"
                 onClick={() => setSelectedSource(null)}
-                className="shrink-0 rounded-lg p-2 text-dark-text-muted hover:bg-fill/[0.05]"
+                className="shrink-0 rounded-lg p-2 text-dark-text-secondary hover:bg-fill/[0.05]"
               >
                 <IconX size={18} />
               </button>
@@ -1017,7 +1089,7 @@ export function MemoryCenter() {
                 type="button"
                 aria-label="Close editor"
                 onClick={() => setEditing(null)}
-                className="shrink-0 rounded-lg p-2 text-dark-text-muted hover:bg-fill/[0.05]"
+                className="shrink-0 rounded-lg p-2 text-dark-text-secondary hover:bg-fill/[0.05]"
               >
                 <IconX size={18} />
               </button>
@@ -1028,7 +1100,7 @@ export function MemoryCenter() {
               rows={6}
               aria-label="Memory text"
               aria-describedby={error ? 'memory-edit-error' : undefined}
-              className="w-full rounded-lg border border-separator/70 bg-fill/5 p-3 text-sm text-dark-text-primary outline-none focus:border-nvidia-green/60"
+              className="w-full rounded-lg border border-separator/70 bg-fill/5 p-3 text-sm text-dark-text-primary focus-visible:ring-2 focus-visible:ring-focus"
             />
             {error && (
               <p

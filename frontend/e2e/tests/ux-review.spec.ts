@@ -1188,4 +1188,46 @@ test('Custom automations show individual last runs and results', async ({
   await page.screenshot({
     path: testInfo.outputPath('custom-automation-results.png'),
   });
+  const edit = cleanup.getByRole('button', {
+    name: 'Edit Completed pod cleanup',
+  });
+  await edit.press('Enter');
+  await expect(cleanup.getByLabel('Name', { exact: true })).toBeFocused();
+  await expect(cleanup.getByLabel('Local times', { exact: false })).toHaveValue(
+    '02:00',
+  );
+  await cleanup.getByRole('button', { name: 'Cancel edit' }).press('Space');
+  await expect(edit).toBeFocused();
+  await page.route(
+    '**/api/autonomy/state?history=automations&ruleId=cleanup',
+    (route) =>
+      route.fulfill({
+        json: {
+          results: [
+            {
+              status: 'uncertain',
+              summary: 'Execution stopped without a verified result.',
+              verified: true,
+              completedAt: lastRunAt,
+              evidence: [],
+            },
+          ],
+        },
+      }),
+  );
+  await cleanup
+    .getByText('Run history and evidence', { exact: true })
+    .press('Enter');
+  await expect(
+    cleanup.getByText('Stopped · unverified', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    cleanup.getByText('Reviewed by you', { exact: true }),
+  ).toBeVisible();
+  await expect(cleanup.getByText(/Reconcile remote state/)).toBeVisible();
+  await assertFits(page);
+  const audit = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .analyze();
+  expect(audit.violations).toEqual([]);
 });

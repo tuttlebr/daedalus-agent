@@ -95,3 +95,57 @@ it('preserves the plain note in old or damaged records without executing markup'
     expect(html).not.toContain('Recorded evidence');
   }
 });
+
+it.each([
+  [
+    'Execution stopped without a verified result.',
+    false,
+    'Stopped · unverified',
+  ],
+  ['Could not validate the reported change.', true, 'Validation failed'],
+] as const)(
+  'shows execution and review independently in the saved discussion for %s',
+  (summary, validationFailed, label) => {
+    const html = renderToStaticMarkup(
+      <AutomationResult
+        discussion={{
+          runId: 'one',
+          note: 'original',
+          result: {
+            ...result,
+            responsibility: 'automations',
+            summary,
+            status: 'uncertain',
+            validationFailed,
+            verified: true,
+            mutationAttempted: true,
+            evidence: [],
+          },
+        }}
+      />,
+    );
+    expect(html).toContain(label);
+    expect(html).toContain('Reviewed by you');
+    expect(html).toContain('Reconcile remote state');
+    expect(html).toContain('Unavailable');
+    expect(html).not.toContain('Succeeded');
+  },
+);
+it('does not present a successful health inspection as a passing job', () => {
+  const html = renderToStaticMarkup(
+    <AutomationResult
+      discussion={{
+        runId: 'one',
+        note: 'original',
+        result: {
+          ...result,
+          responsibility: 'cluster',
+          summary: 'Completed inspection.',
+          evidence: ['One failed job.'],
+        },
+      }}
+    />,
+  );
+  expect(html).toContain('Failed job reported');
+  expect(html).not.toContain('Verified');
+});

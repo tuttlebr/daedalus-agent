@@ -26,7 +26,12 @@ vi.mock('@/components/primitives', () => ({
   Button: ({ children, ...props }: any) => (
     <button {...props}>{children}</button>
   ),
-  Badge: ({ children }: any) => <span>{children}</span>,
+  Badge: ({ children, variant, icon }: any) => (
+    <span data-variant={variant}>
+      {icon}
+      {children}
+    </span>
+  ),
   IconButton: (props: any) => (
     <button
       type="button"
@@ -117,6 +122,10 @@ describe('ConnectionsView authorization semantics', () => {
       '1 of 2 services have saved authorization',
     );
     expect(container.textContent).toContain('Saved, unverified');
+    expect(container.querySelector('[data-variant=success]')).toBeNull();
+    expect(container.querySelector('[data-variant] svg')).toBeNull();
+    expect(container.textContent).toContain('Last verification unavailable');
+    expect(container.textContent).toContain('A connection test is unavailable');
     expect(container.textContent).toContain('No saved authorization');
     expect(container.textContent).toContain(
       'A saved record does not mean Google will still accept it.',

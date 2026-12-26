@@ -1,8 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
-import { isRunFeedback } from '@/utils/app/autonomyPresentation';
+import { areaLabels, isRunFeedback } from '@/utils/app/autonomyPresentation';
+
+import type { Responsibility } from '@/types/autonomy';
 
 import { dashboardState } from '@/server/autonomy/presentation';
+import { runHistory } from '@/server/autonomy/results';
 import {
   cancelAction,
   reviewProposal,
@@ -31,22 +34,44 @@ export default async function handler(
   res.setHeader('Cache-Control', 'no-store');
   const policy = workerPolicy(session.username);
   if (req.method === 'GET') {
+    if (req.query.history !== undefined) {
+      const { history, ruleId } = req.query;
+      if (
+        typeof history !== 'string' ||
+        !Object.hasOwn(areaLabels, history) ||
+        (history === 'automations' && !ruleId) ||
+        (ruleId !== undefined &&
+          (typeof ruleId !== 'string' ||
+            !ruleId ||
+            !['automations', 'lighting'].includes(history)))
+      )
+        return res
+          .status(400)
+          .json({ error: 'Choose a valid automation or area.' });
+      const state = await getState(session.username);
+      return res.status(200).json({
+        results: runHistory(state, history as Responsibility, ruleId),
+      });
+    }
     const [state, worker] = await Promise.all([
       getState(session.username),
       workerStatus(session.username, policy),
     ]);
-    const rules =
+    const areas =
       state.chatAlerts?.length ||
       Object.values(state.actions).some(
-        (action) => action.kind === 'automation',
+        (action) =>
+          action.kind === 'automation' ||
+          (action.responsibility === 'lighting' && action.payload.ruleId),
       )
-        ? (await getConfig(session.username)).responsibilities.automations.rules
-        : [];
+        ? (await getConfig(session.username)).responsibilities
+        : undefined;
     return res.status(200).json({
       ...dashboardState(
         state,
         Date.now(),
-        new Set(rules.map((rule) => rule.id)),
+        new Set(areas?.automations.rules.map((rule) => rule.id)),
+        new Set(areas?.lighting.rules.map((rule) => rule.id)),
       ),
       ...(worker ? { worker } : {}),
     });

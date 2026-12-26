@@ -7,13 +7,14 @@ and how to verify the fix in two or three sentences. The agent runs inside a
 human-owned environment with partial access; missing repository, deployment or
 service access should produce useful guidance for the owner.
 
-There is no briefing or action-history view. Diagnostic evidence, skipped-action
-lists, recommendations, continuity notes and full run records remain in backend
-storage for recovery. They are excluded from the dashboard response and DOM.
-The response contains the latest outcome per area and per custom automation, running actions, a bounded
-sample of queued work with its total count, and up to 30 short pending ideas.
-Existing long notes are bounded for display; legacy blocked notes carry forward
-the first recommended step when available. Stored records remain unchanged.
+The dashboard reads the latest result for each area and saved rule, running
+actions, queued work and up to 30 pending ideas. **Run history and evidence**
+requests up to ten recent results on demand from the signed-in user's
+`GET /api/autonomy/state?history=<area>`. A custom rule requires a `ruleId`.
+A named Home rule can also supply one. Each result includes up to three short
+evidence descriptions and the first recommended step when available. A saved
+action may outlive its detailed run. Raw service responses, evidence references,
+skipped actions, worker diagnostics and continuity notes stay on the server.
 
 Refresh, checks, pause/resume, cancellation, import and feedback actions show
 progress and completion or failure. A queued check stays distinct from running
@@ -24,9 +25,13 @@ last successful view. Reads started before a settings change cannot undo it.
 
 Open **Add automation**, then use **Describe an automation** to write a request in plain language. **Preview
 automation** translates it into supported settings without running tools or
-saving changes. The preview shows the requested task, schedule, days and months. Game-lighting
-previews also show the team and scene. Missing details produce a question; unsupported requirements produce a
-limitation. **Save automation** applies the reviewed plan. Failed requests retain
+saving changes. The progress indicator shows elapsed time. **Cancel preview**
+keeps the draft and invalidates the request, including a response already
+being parsed. **Edit preview** changes the interpreted task, tools, interval
+or local times, weekdays, months and missed-start window. Game-lighting previews
+include the team and scene. **Review changes** returns to the preview. To revise
+a built-in settings patch, change the instructions and preview again. Missing
+details produce a question. Unsupported requirements produce a limitation. **Save automation** applies the reviewed plan. Failed requests retain
 the draft and any clarification answer. Planning failures identify unavailable
 services, access failures, timeouts or invalid model output and give a next step.
 Intentional limitations and model refusals display **Automation blocked** with
@@ -76,15 +81,41 @@ New tools become eligible through the service catalog
 without adding a domain-specific acceptance rule. Existing game-lighting rules
 and built-in responsibility settings retain their behavior.
 
-**Custom automations** lists each saved task once with its schedule, last run
-time in Eastern time, and result (succeeded, failed, partly completed, blocked,
-or needs verification). Each task retains one short result while new work runs;
-retries do not replace the prior result's timestamp with their start time.
-Tasks without a result show that they have not run yet, and an empty list says
-no custom automations are saved. Pause/resume and removal controls apply to each
-task. Global and area pauses remain effective
-when saving. Review the preview before saving: model interpretation can be wrong,
-and validated schedule fields determine when the worker runs.
+**Custom automations** puts holds and uncertain results first. **Reviewed by
+you** records acknowledgement of the exact attempt. The execution result stays
+visible after review. If a write might have happened, reconcile the affected
+service before taking another action. The worker's report rejection flag and
+known legacy worker messages distinguish validation failures and interruptions.
+An ongoing retry leaves the previous attempt's note and time visible.
+
+**Pause all**, **Pause category** and **Pause task** change separate settings.
+A task may also be blocked by worker availability, personal scheduling, tool
+access or a hold. **Edit** preserves the rule ID, pause setting and untouched
+schedule values. The plan API compares the original rule inside the atomic
+update and rejects a stale edit. A rejected edit keeps the draft. **Remove**
+asks for confirmation. There is no undo or rollback of remote effects.
+
+### What the controls can establish
+
+- The scheduler supports only `America/Detroit`. An interval of 86,400 seconds
+  stays an elapsed day even when clocks change. A local clock time uses the
+  configured missed-start window. The worker records due times for queued work,
+  without forecasting future dispatch. The next run is unknown until queued.
+- Preview checks the interpretation. There is no dry-run API for a custom rule.
+  The tool list describes permitted operations. The result has no separate
+  service name or structured effect receipt. Read the summary and evidence for
+  reported changes. Missing fields are unavailable.
+- A completed System health inspection says nothing about whether every job
+  passed. The view highlights explicit failed-job language in the summary and
+  evidence. Individual check states are unavailable as structured data.
+- Discuss in chat preserves a snapshot. Reopen Autonomy for current review
+  and scheduling state. History expires with worker retention.
+- Connections reads saved authorization only. Google Workspace provides no
+  connection test or verification timestamp through this API. Refresh rereads
+  storage. Reconnect clears the saved authorization.
+- Memory's **Needs attention** opens the failed and timed-out operations from
+  the same window as its counts. A retention operation has no reliable link to
+  an individual memory or source document.
 
 The signed-in frontend calls `POST /api/autonomy/plan` to preview and `PUT` to
 save. The private Rust route `/internal/autonomy/plan` uses the configured main

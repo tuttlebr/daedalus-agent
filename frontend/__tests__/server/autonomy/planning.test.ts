@@ -152,3 +152,54 @@ it('rejects invented, missing and unreviewable custom capabilities and schedules
     ]),
   ).toThrow('Incomplete');
 });
+
+it('updates only the reviewed rule and rejects stale or incomplete edits', () => {
+  const config = defaultConfig();
+  const original = {
+    ...custom.settings,
+    id: 'forecast',
+    enabled: false,
+    catchUpMinutes: 37,
+  };
+  const other = { ...original, id: 'other' };
+  config.responsibilities.automations.rules = [original, other];
+  const change = {
+    type: 'update_automation',
+    original,
+    rule: { ...original, title: 'New name' },
+  };
+  const updated = applyAutomationPlan(config, change);
+  expect(updated.responsibilities.automations.rules).toEqual([
+    change.rule,
+    other,
+  ]);
+  expect(config.responsibilities.automations.rules[0].title).toBe(
+    original.title,
+  );
+  expect(() => applyAutomationPlan(updated, change)).toThrow('changed');
+  expect(() => applyAutomationPlan(defaultConfig(), change)).toThrow('changed');
+  const { dailyTimes: _times, ...incomplete } = change.rule;
+  for (const rule of [
+    incomplete,
+    { ...original, enabled: true },
+    { ...original, id: 'other' },
+    { ...original, dailyTimes: ['36:70'] },
+  ])
+    expect(() => applyAutomationPlan(config, { ...change, rule })).toThrow();
+});
+
+it('preserves the game trigger and filters when renaming a lighting rule', () => {
+  const config = defaultConfig();
+  const current = applyAutomationPlan(
+    config,
+    parseAutomationPlan(draft, config, 'Lights'),
+  );
+  const original = current.responsibilities.lighting.rules[0];
+  const rule = { ...original, title: 'Sunday lights' };
+  const updated = applyAutomationPlan(current, {
+    type: 'update_rule',
+    original,
+    rule,
+  });
+  expect(updated.responsibilities.lighting.rules).toEqual([rule]);
+});

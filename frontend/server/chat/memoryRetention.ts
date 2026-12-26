@@ -73,6 +73,10 @@ export interface MemoryRetentionHealth {
   total: number;
   counts: Record<MemoryRetentionStatus, number>;
   recent: Array<Omit<MemoryRetentionRecord, 'userId'>>;
+  attention: Pick<
+    MemoryRetentionRecord,
+    'jobId' | 'operationId' | 'status' | 'updatedAt'
+  >[];
 }
 
 const queueKey = () => sessionKey(['memory-retention', 'queue', 'v1']);
@@ -621,6 +625,17 @@ export async function getMemoryRetentionHealth(
   return {
     total: records.length,
     counts,
+    // Counts span the whole window. A failure can be older than the recent 20.
+    attention: records
+      .filter(
+        (record) => record.status === 'failed' || record.status === 'timed_out',
+      )
+      .map(({ jobId, operationId, status, updatedAt }) => ({
+        jobId,
+        operationId,
+        status,
+        updatedAt,
+      })),
     recent: records
       .slice(0, 20)
       .map(({ userId: _userId, ...record }) => record),

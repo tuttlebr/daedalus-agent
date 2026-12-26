@@ -450,7 +450,7 @@ it('shows a custom automation schedule and supports its own pause and removal co
   expect(container.textContent).toContain('Morning forecast');
   expect(container.textContent).toContain('08:00 Eastern');
   expect(container.textContent).not.toContain('nws_weather_tool');
-  await act(async () => button('Pause').click());
+  await act(async () => button('Pause task').click());
   expect(fetch).toHaveBeenCalledWith(
     '/api/autonomy/plan',
     expect.objectContaining({
@@ -462,7 +462,17 @@ it('shows a custom automation schedule and supports its own pause and removal co
       }),
     }),
   );
-  await act(async () => button('Remove').click());
+  const confirm = vi
+    .spyOn(window, 'confirm')
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const calls = vi.mocked(fetch).mock.calls.length;
+  await act(async () => button('Remove Morning forecast').click());
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining('cannot be undone'),
+  );
+  expect(fetch).toHaveBeenCalledTimes(calls);
+  await act(async () => button('Remove Morning forecast').click());
   expect(fetch).toHaveBeenCalledWith(
     '/api/autonomy/plan',
     expect.objectContaining({
@@ -556,7 +566,7 @@ it('distinguishes an empty automation list from a saved task awaiting its first 
   await act(async () => button('Refresh').click());
   expect(container.textContent).not.toContain('No custom automations saved.');
   expect(container.textContent).toContain('1 saved');
-  expect(container.textContent).toContain('Not run yet');
+  expect(container.textContent).toContain('Last run · Unknown');
   expect(container.textContent).not.toContain('Succeeded');
 });
 
@@ -925,5 +935,220 @@ it('lets a personal account review saved tasks before opting in, with no built-i
       method: 'POST',
       body: JSON.stringify({ operation: 'personal', enabled: false }),
     }),
+  );
+});
+
+it.each([
+  [
+    'uncertain',
+    'Execution stopped without a verified result.',
+    'Stopped · unverified',
+  ],
+  [
+    'uncertain',
+    'The result did not pass validation after the automation attempted a change.',
+    'Validation failed',
+  ],
+  ['failed', 'The request failed.', 'Failed'],
+] as const)(
+  'keeps a reviewed %s outcome visible for %s',
+  async (status, summary, label) => {
+    config.responsibilities.automations.rules = [
+      automation('success', 'Successful'),
+      automation('problem', 'Check me'),
+    ];
+    state.actions.success = automationAction(
+      'success',
+      'success',
+      'completed',
+      200,
+    );
+    const task = automationAction('item', 'problem', status, 100);
+    task.runId = task.verifiedRunId = 'attempt';
+    task.outcome = { summary, status, mutationAttempted: true };
+    state.actions.item = task;
+    await render();
+    act(() => button('Custom automations').click());
+    const group = container.querySelector('[aria-label="Check me"]')!;
+    expect(container.querySelector('h4')?.textContent).toBe('Check me');
+    expect(group.textContent).toContain(label);
+    expect(group.textContent).toContain('Reviewed by you');
+    expect(group.textContent).toContain('Reconcile remote state');
+    expect(group.textContent).not.toMatch(/Succeeded|Clear hold/);
+  },
+);
+
+it('surfaces a failed job inside a completed health report, even in later evidence', async () => {
+  const task = automationAction('check', 'cluster', 'completed', 100);
+  task.kind = 'cluster_maintenance';
+  task.responsibility = 'cluster';
+  task.outcome = {
+    status: 'completed',
+    summary: 'Inspection completed.',
+    evidence: ['Ok', 'Ok', 'Ok', 'Job backup failed.'].map((description) => ({
+      description,
+    })),
+  };
+  state.actions.check = task;
+  await render();
+  expect(container.textContent).toContain('Failed job reported');
+  expect(container.textContent).not.toContain('Verified');
+  task.outcome.evidence = [];
+  task.outcome.summary = 'No failed jobs.';
+  await act(async () => button('Refresh').click());
+  expect(container.textContent).toContain('Health report completed');
+  expect(container.textContent).not.toContain('Failed job reported');
+});
+
+it('distinguishes elapsed days from a fixed time and only gives a next time for queued work', async () => {
+  const fixed = automation('fixed', 'Clock');
+  const daily = { ...automation('interval', 'Interval'), dailyTimes: [] };
+  const third = {
+    ...daily,
+    id: 'third',
+    title: 'Third',
+    intervalSeconds: 259200,
+  };
+  config.responsibilities.automations.rules = [fixed, daily, third];
+  const dueAt = Date.parse('2099-06-10T16:30:00Z');
+  state.actions.later = {
+    ...automationAction('later', 'interval', 'completed', 2),
+    status: 'pending',
+    dueAt,
+    outcome: null,
+  };
+  await render();
+  act(() => button('Custom automations').click());
+  const byName = (name: string) =>
+    container.querySelector('[aria-label="' + name + '"]')!.textContent;
+  expect(byName('Interval')).toContain('Every 1 day');
+  expect(byName('Interval')).toContain('Next run · Jun 10, 12:30 PM EDT');
+  expect(byName('Third')).toContain('Every 3 days');
+  expect(byName('Third')).toContain('Next run · Unknown');
+  expect(byName('Clock')).toContain('At 02:00 Eastern');
+  expect(byName('Clock')).not.toContain('Every 1 day');
+  expect(byName('Clock')).toContain('Effect unavailable');
+});
+
+it('distinguishes pause scopes, pending changes and a rejected individual pause', async () => {
+  config.responsibilities.automations.rules = [
+    automation('forecast', 'Forecast'),
+  ];
+  config.enabled = false;
+  await render();
+  act(() => button('Custom automations').click());
+  expect(button('Resume all automations')).toBeTruthy();
+  const group = container.querySelector('[aria-label="Forecast"]')!;
+  expect(group.textContent).toContain('Paused globally');
+  config.enabled = true;
+  config.responsibilities.automations.enabled = false;
+  await act(async () => button('Refresh').click());
+  expect(group.textContent).toContain('Paused by category');
+  expect(button('Resume Custom automations category')).toBeTruthy();
+  const hold = deferred<Response>();
+  vi.mocked(fetch).mockImplementationOnce(() => hold.promise);
+  act(() => button('Pause task Forecast').click());
+  expect(button('Pause task Forecast').getAttribute('aria-busy')).toBe('true');
+  expect(button('Resume Custom automations category').disabled).toBe(true);
+  await act(async () =>
+    hold.resolve(Response.json({ error: 'Could not pause.' }, { status: 409 })),
+  );
+  expect(group.textContent).toContain('Change unconfirmed');
+  expect(group.textContent).toContain('Paused by category');
+  expect(button('Pause task Forecast').disabled).toBe(false);
+  config.responsibilities.automations.enabled = true;
+  config.responsibilities.automations.rules[0].enabled = false;
+  await act(async () => button('Refresh').click());
+  expect(group.textContent).toContain('Paused individually');
+  expect(button('Resume task Forecast')).toBeTruthy();
+});
+
+it('keeps the exact schedule through an edit and preserves the draft after a failed save', async () => {
+  const original = {
+    ...automation('weather', 'Forecast'),
+    weekdays: [6, 1],
+    months: [12, 1],
+    intervalSeconds: 3611,
+    catchUpMinutes: 29,
+  };
+  config.responsibilities.automations.rules = [original];
+  await render();
+  act(() => button('Custom automations').click());
+  act(() => button('Edit Forecast').click());
+  const title = container.querySelector<HTMLInputElement>(
+    'input[name="title"]',
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(title, 'New name');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ error: 'Stale edit.' }, { status: 409 }),
+  );
+  await act(async () => button('Save changes').click());
+  const options = vi.mocked(fetch).mock.calls.at(-1)![1]!;
+  expect(options.method).toBe('PUT');
+  expect(JSON.parse(String(options.body))).toEqual({
+    type: 'update_automation',
+    original,
+    rule: { ...original, title: 'New name' },
+  });
+  expect(title.value).toBe('New name');
+  expect(container.textContent).toContain('Stale edit');
+  act(() => button('Cancel edit').click());
+  expect(document.activeElement).toBe(button('Edit Forecast'));
+  expect(container.contains(title)).toBe(false);
+});
+
+it('loads evidence on demand and handles an unavailable history without changing the run', async () => {
+  config.responsibilities.automations.rules = [
+    automation('weather', 'Forecast'),
+  ];
+  state.actions.forecast = automationAction(
+    'forecast',
+    'weather',
+    'uncertain',
+    1,
+  );
+  await render();
+  act(() => button('Custom automations').click());
+  const details = Array.from(container.querySelectorAll('details')).find(
+    (el) =>
+      el.querySelector('summary')?.textContent === 'Run history and evidence',
+  )!;
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+  });
+  expect(details.textContent).toContain('Run history unavailable');
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({
+      results: [
+        {
+          runId: 'old',
+          status: 'uncertain',
+          summary: 'Stopped.',
+          validationFailed: true,
+          verified: true,
+          mutationAttempted: true,
+          evidence: [],
+        },
+      ],
+    }),
+  );
+  await act(async () => button('Try again').click());
+  expect(details.textContent).toContain('Validation failed');
+  expect(details.textContent).toContain('Reviewed by you');
+  expect(details.textContent).toContain('Reconcile remote state');
+  expect(details.textContent).toContain('Recorded evidenceUnavailable');
+  expect(details.textContent).toContain('Time unavailable');
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/autonomy/state?history=automations&ruleId=weather',
+    expect.objectContaining({ cache: 'no-store' }),
   );
 });

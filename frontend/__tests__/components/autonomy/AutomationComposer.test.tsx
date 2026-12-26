@@ -201,3 +201,123 @@ it('clears an earlier savable preview when the next attempt fails', async () => 
   );
   retainedDraft();
 });
+
+const weather = {
+  type: 'automation',
+  rule: {
+    id: 'forecast',
+    title: 'Forecast',
+    instructions: 'Summarize rain.',
+    enabled: true,
+    allowedTools: ['weather'],
+    intervalSeconds: 86400,
+    weekdays: [0, 1, 2, 3, 4],
+    months: [2, 4],
+    dailyTimes: ['08:00'],
+    catchUpMinutes: 23,
+  },
+};
+function action(label: string) {
+  return Array.from(container.querySelectorAll('button')).find(
+    (el) => el.textContent === label,
+  )!;
+}
+it('announces a slow preview, cancels and ignores a late success during the next request', async () => {
+  vi.useFakeTimers();
+  let first!: (value: Response) => void;
+  let second!: (value: Response) => void;
+  vi.mocked(fetch)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          first = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          second = resolve;
+        }),
+    );
+  await preview();
+  expect(container.querySelector('progress')?.hasAttribute('value')).toBe(
+    false,
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(21000));
+  expect(container.querySelector('[role=status]')?.textContent).toContain(
+    'Still waiting',
+  );
+  expect(container.textContent).toContain('21s elapsed');
+  act(() => action('Cancel preview').click());
+  expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(document.activeElement?.id).toBe('automation-instructions');
+  retainedDraft();
+  await preview();
+  await act(async () => first(Response.json(weather)));
+  expect(action('Save automation')).toBeUndefined();
+  expect(action('Cancel preview')).toBeDefined();
+  await act(async () =>
+    second(Response.json({ type: 'clarify', message: 'Which city?' })),
+  );
+  expect(container.textContent).toContain('Which city?');
+  expect(apply).not.toHaveBeenCalled();
+});
+it('keeps a cancelled draft when parsing finishes after cancellation', async () => {
+  let finish!: (value: unknown) => void;
+  vi.mocked(fetch).mockResolvedValueOnce({
+    ok: true,
+    json: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  } as Response);
+  await preview();
+  act(() => action('Cancel preview').click());
+  await act(async () => finish(weather));
+  retainedDraft();
+});
+it('reviews schedule, time zone, tools and intended effect after edits and only saves explicitly', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(weather));
+  await preview();
+  expect(container.textContent).toContain('08:00 Eastern');
+  expect(container.textContent).toContain('23-minute window');
+  expect(container.textContent).toContain('America/Detroit');
+  expect(container.textContent).toContain('Requested tools · weather');
+  act(() => action('Edit preview').click());
+  change('[name=times]', '09:45');
+  change('[name=window]', '12');
+  change('[name=tools]', 'forecast, rain');
+  change('[name=instructions]', 'Report rain only.');
+  act(() =>
+    container
+      .querySelector<HTMLInputElement>('[name=weekdays][value="2"]')!
+      .click(),
+  );
+  expect(action('Save automation')).toBeUndefined();
+  act(() => action('Review changes').click());
+  expect(container.textContent).toContain('09:45 Eastern');
+  expect(container.textContent).toContain('12-minute window');
+  expect(apply).not.toHaveBeenCalled();
+  await act(async () => action('Save automation').click());
+  expect(apply).toHaveBeenCalledWith({
+    type: 'automation',
+    rule: {
+      ...weather.rule,
+      dailyTimes: ['09:45'],
+      catchUpMinutes: 12,
+      allowedTools: ['forecast', 'rain'],
+      instructions: 'Report rain only.',
+      weekdays: [0, 1, 3, 4],
+    },
+  });
+});
+it('rejects an incomplete preview and keeps the draft', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ type: 'automation', rule: { title: 'Missing schedule' } }),
+  );
+  await preview();
+  expect(container.querySelector('[role=alert]')?.textContent).toContain(
+    'unreadable',
+  );
+  retainedDraft();
+});

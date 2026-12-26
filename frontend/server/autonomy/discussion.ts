@@ -1,12 +1,9 @@
-import {
-  areaLabels,
-  outcomeNote,
-  shortText,
-} from '@/utils/app/autonomyPresentation';
+import { areaLabels, shortText } from '@/utils/app/autonomyPresentation';
 import { withConversationRevision } from '@/utils/app/conversationRevision';
 
 import type { Conversation } from '@/types/chat';
 
+import { publicResult } from './results';
 import { getState } from './store';
 
 import {
@@ -32,11 +29,8 @@ export async function openRunDiscussion(username: string, runId: string) {
     12,
     80,
   );
-  const evidence = (run.outcome.evidence ?? [])
-    .slice(0, 3)
-    .map((item) => shortText(item.description, 35, 220))
-    .filter(Boolean);
-  const summary = outcomeNote(run.outcome);
+  const result = publicResult(run.outcome, action, run);
+  const { summary, evidence } = result;
   const note = [
     title +
       ' · ' +
@@ -53,12 +47,10 @@ export async function openRunDiscussion(username: string, runId: string) {
       run.responsibility === 'summary'
         ? undefined
         : {
+            ...result,
             title,
             responsibility: run.responsibility,
             completedAt: run.completedAt,
-            status: run.outcome.status,
-            summary,
-            evidence,
           },
   };
   const id = uuidv5(JSON.stringify([username, runId]), namespace);

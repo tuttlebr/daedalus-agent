@@ -106,14 +106,20 @@ export default async function handler(
   if (req.method === 'PUT') {
     if (
       personal &&
-      !['automation', 'automation_state', 'remove_automation'].includes(
-        req.body?.type,
-      )
+      ![
+        'automation',
+        'update_automation',
+        'automation_state',
+        'remove_automation',
+      ].includes(req.body?.type)
     )
       return fail(new PlanningFailure('operation_unavailable'));
     stage = 'save_failed';
     try {
-      if (req.body?.type === 'automation') {
+      if (
+        req.body?.type === 'automation' ||
+        req.body?.type === 'update_automation'
+      ) {
         stage = 'capabilities_unavailable';
         const available = await capabilities(session.username);
         stage = 'save_failed';

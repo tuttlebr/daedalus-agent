@@ -223,6 +223,15 @@ describe('durable memory retention polling', () => {
     const health = await getMemoryRetentionHealth('alice');
 
     expect(health.counts.failed).toBe(1);
+    expect(health.attention).toEqual([
+      {
+        jobId: 'job-failed',
+        operationId: 'operation-failed',
+        status: 'failed',
+        updatedAt: expect.any(Number),
+      },
+    ]);
+    expect((await getMemoryRetentionHealth('other')).attention).toEqual([]);
     expect(
       mocks.fetchWithTimeout.mock.calls.filter(
         (call) => call[1].method === 'POST',

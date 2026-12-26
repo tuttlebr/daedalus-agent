@@ -22,6 +22,7 @@ describe('Memory Center curation', () => {
   let container: HTMLDivElement;
   let items: MemoryItem[];
   let mutationStatus: number;
+  let retention: unknown;
   const fetchMock = vi.fn();
 
   beforeEach(() => {
@@ -31,6 +32,7 @@ describe('Memory Center curation', () => {
     root = createRoot(container);
     items = [];
     mutationStatus = 200;
+    retention = { total: 0, counts: {} };
     fetchMock.mockReset();
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST') {
@@ -47,7 +49,7 @@ describe('Memory Center curation', () => {
         };
       }
       if (url === '/api/memory/status') {
-        return { ok: true, json: async () => ({ total: 0, counts: {} }) };
+        return { ok: true, json: async () => retention };
       }
       if (url === '/api/memory/pages') {
         return { ok: true, json: async () => ({ items: [], total: 0 }) };
@@ -92,6 +94,56 @@ describe('Memory Center curation', () => {
     expect(paragraph).toBeDefined();
     return paragraph!.parentElement!.parentElement!;
   }
+
+  it('moves focus to failed and timed-out operations and returns to the attention control', async () => {
+    retention = {
+      total: 36,
+      counts: { failed: 1, timed_out: 1 },
+      attention: [
+        {
+          jobId: 'a',
+          operationId: 'failed-item',
+          status: 'failed',
+          updatedAt: 1000,
+        },
+        {
+          jobId: 'b',
+          operationId: 'late-item',
+          status: 'timed_out',
+          updatedAt: 2000,
+        },
+      ],
+      recent: [
+        { jobId: 'other', operationId: 'unrelated-item', status: 'completed' },
+      ],
+    };
+    await showMemories();
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[aria-controls="memory-attention"]',
+    )!;
+    expect(trigger.textContent).toBe('Needs attention 2');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    act(() => trigger.click());
+    const list = container.querySelector('#memory-attention')!;
+    expect(document.activeElement).toBe(list);
+    expect(list.textContent).toContain('failed-item');
+    expect(list.textContent).toContain('late-item');
+    expect(list.textContent).not.toContain('unrelated-item');
+    act(() => list.querySelector('button')!.click());
+    expect(document.activeElement).toBe(trigger);
+    expect(list.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('reports when older attention items are outside a legacy response', async () => {
+    retention = { total: 30, counts: { failed: 1 }, recent: [] };
+    await showMemories();
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-controls="memory-attention"]')!
+        .click(),
+    );
+    expect(container.textContent).toContain('Details unavailable');
+  });
 
   it('checks the file size before reading and never infers completion from a partial import response', async () => {
     await showMemories();

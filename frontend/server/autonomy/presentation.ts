@@ -11,6 +11,8 @@ import type {
   AutonomyView,
 } from '@/types/autonomy';
 
+import { runFacts } from './results';
+
 import { createHash } from 'node:crypto';
 
 const areas = [
@@ -37,6 +39,7 @@ export function dashboardState(
   state: AutonomyState,
   now = Date.now(),
   savedRules?: ReadonlySet<string>,
+  savedLighting?: ReadonlySet<string>,
 ): AutonomyView {
   const actions: AutonomyView['actions'] = {};
   // Retrying or cancelling an action changes updatedAt. Keep its last result
@@ -50,8 +53,22 @@ export function dashboardState(
     )
       latestRuns.set(run.actionId, run);
   }
+  // A retry may display its previous completed result. Once it settles,
+  // never attach an older attempt's receipt or controls to the new outcome.
+  const displayedRun = (item: AutonomyAction) => {
+    const run = latestRuns.get(item.id);
+    if (
+      item.runId &&
+      item.runId !== run?.id &&
+      item.status !== 'running' &&
+      item.status !== 'pending' &&
+      item.outcome
+    )
+      return;
+    return run;
+  };
   const lastRunAt = (item: AutonomyAction) =>
-    latestRuns.get(item.id)?.completedAt ?? item.updatedAt;
+    displayedRun(item)?.completedAt ?? item.updatedAt;
   const visible = Object.values(state.actions).filter(
     (item) =>
       areas.includes(item.responsibility as (typeof areas)[number]) &&
@@ -67,7 +84,7 @@ export function dashboardState(
   );
   const add = (item: AutonomyAction, showFeedback = false) => {
     if (Object.hasOwn(actions, item.id)) return;
-    const latest = latestRuns.get(item.id);
+    const latest = displayedRun(item);
     const outcome = latest?.outcome ?? item.outcome;
     actions[item.id] = {
       id: item.id,
@@ -84,9 +101,8 @@ export function dashboardState(
       ...(needsVerification(item) && item.runId
         ? { verificationRunId: item.runId }
         : {}),
-      ...(item.runId && item.verifiedRunId === item.runId
-        ? { verified: true }
-        : {}),
+      ...(needsVerification(item) ? { held: true } : {}),
+      ...(outcome ? runFacts(outcome, item, latest) : {}),
       ...(outcome && (latest || item.kind === 'automation')
         ? { lastRunAt: lastRunAt(item) }
         : {}),
@@ -102,6 +118,9 @@ export function dashboardState(
                 80,
               ),
             }
+          : item.responsibility === 'lighting' &&
+            typeof item.payload.ruleId === 'string'
+          ? { ruleId: item.payload.ruleId }
           : {},
       outcome: outcome
         ? {
@@ -131,6 +150,37 @@ export function dashboardState(
     .sort((a, b) => lastRunAt(b) - lastRunAt(a))
     .slice(0, 50)
     .forEach((item) => add(item, true));
+  // Home has a built-in schedule as well as named rules. Keep each named
+  // rule's result and first queued event distinct from the area-wide check.
+  const lightingResults = new Map<string, AutonomyAction>();
+  const nextEvents = new Map<string, AutonomyAction>();
+  for (const item of visible) {
+    const id = item.payload.ruleId;
+    if (
+      item.responsibility !== 'lighting' ||
+      typeof id !== 'string' ||
+      (savedLighting && !savedLighting.has(id))
+    )
+      continue;
+    const previous = lightingResults.get(id);
+    if (item.outcome && (!previous || lastRunAt(item) > lastRunAt(previous)))
+      lightingResults.set(id, item);
+    if (
+      item.status === 'pending' &&
+      item.dueAt < (nextEvents.get(id)?.dueAt ?? Infinity)
+    )
+      nextEvents.set(id, item);
+  }
+  for (const result of lightingResults.values()) add(result, true);
+  for (const event of nextEvents.values()) add(event);
+  // A hold survives run retention. Never hide it behind a newer check.
+  for (const item of visible) {
+    if (
+      item.kind === 'automation' &&
+      (needsVerification(item) || item.status === 'pending')
+    )
+      add(item);
+  }
   for (const area of areas) {
     const latest = visible
       .filter((item) => item.responsibility === area && item.outcome)

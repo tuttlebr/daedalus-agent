@@ -2,6 +2,7 @@
 
 import {
   IconCircleCheck,
+  IconActivity,
   IconClock,
   IconCopy,
   IconAlertCircle,
@@ -9,13 +10,14 @@ import {
 import toast from 'react-hot-toast';
 
 import {
-  automationStatusLabels,
+  runLabel,
   savedResult,
-  statusLabels,
+  reportsFailedJob,
 } from '@/utils/app/autonomyPresentation';
 
 import type { Conversation } from '@/types/chat';
 
+import { RunInformation } from '@/components/autonomy/RunHistory';
 import { IconButton } from '@/components/primitives';
 
 type Discussion = NonNullable<Conversation['discussion']>;
@@ -34,16 +36,23 @@ const timestamp = new Intl.DateTimeFormat('en-US', {
 export function AutomationResult({ discussion }: { discussion: Discussion }) {
   const { note } = discussion;
   const result = savedResult(discussion);
+  const label =
+    result &&
+    runLabel(result.responsibility, result, {
+      ...result,
+      failedJob: result.failedJob || result.evidence.some(reportsFailedJob),
+    });
   const StatusIcon =
-    result?.status === 'completed'
-      ? IconCircleCheck
-      : result?.status === 'deferred'
+    result?.status === 'deferred'
       ? IconClock
+      : result?.status === 'completed' &&
+        result.responsibility !== 'cluster' &&
+        !result.validationFailed
+      ? IconCircleCheck
+      : result?.responsibility === 'cluster' &&
+        label === 'Health report completed'
+      ? IconActivity
       : IconAlertCircle;
-  const labels =
-    result?.responsibility === 'automations'
-      ? automationStatusLabels
-      : statusLabels;
   return (
     <article
       tabIndex={-1}
@@ -57,10 +66,10 @@ export function AutomationResult({ discussion }: { discussion: Discussion }) {
             {result?.title || 'Automation result'}
           </h2>
           {result && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-primary">
               <span className="inline-flex items-center gap-1 font-medium">
                 <StatusIcon size={16} aria-hidden />
-                {labels[result.status]}
+                {label}
               </span>
               <time dateTime={new Date(result.completedAt).toISOString()}>
                 {timestamp.format(result.completedAt)}
@@ -83,18 +92,10 @@ export function AutomationResult({ discussion }: { discussion: Discussion }) {
           }}
         />
       </header>
-      <p className="whitespace-pre-line leading-relaxed">
-        {result?.summary ?? note}
-      </p>
-      {!!result?.evidence.length && (
-        <div className="space-y-1 border-t border-separator pt-3 text-secondary">
-          <h3 className="text-xs font-medium">Recorded evidence</h3>
-          <ul className="list-disc space-y-1 pl-5">
-            {result.evidence.map((text, index) => (
-              <li key={index}>{text}</li>
-            ))}
-          </ul>
-        </div>
+      {result ? (
+        <RunInformation area={result.responsibility} result={result} />
+      ) : (
+        <p className="whitespace-pre-line leading-relaxed">{note}</p>
       )}
     </article>
   );

@@ -57,6 +57,10 @@ const failures = {
     422,
     'This automation is blocked because a required service operation is unavailable for unattended work. Check the connected service access and unattended approval settings, then preview again to confirm availability.',
   ],
+  rule_changed: [
+    409,
+    'This automation changed while you were editing. Refresh and reopen the editor to review its current settings.',
+  ],
   settings_changed: [
     409,
     'Settings changed after this preview. Preview your instructions again to review the current settings before saving.',

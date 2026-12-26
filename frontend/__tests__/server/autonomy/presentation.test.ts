@@ -4,6 +4,7 @@ import { outcomeNote } from '@/utils/app/autonomyPresentation';
 import type { AutonomyAction } from '@/types/autonomy';
 
 import { dashboardState } from '@/server/autonomy/presentation';
+import { runHistory } from '@/server/autonomy/results';
 import { emptyState } from '@/server/autonomy/store';
 import { expect, it } from 'vitest';
 
@@ -277,4 +278,109 @@ it('keeps a saved weekly result when 50 removed rules have newer outcomes', () =
   }
   const view = dashboardState(state, 100, new Set(['0']));
   expect(Object.keys(view.actions)).toEqual(['0']);
+});
+
+it('keeps only the latest result and next queued event for each saved Home rule', () => {
+  const state = emptyState();
+  for (const [id, ruleId, time, status] of [
+    ['early', 'one', 1, 'completed'],
+    ['last', 'one', 2, 'completed'],
+    ['another', 'two', 3, 'completed'],
+    ['next', 'one', 50, 'pending'],
+    ['later', 'one', 60, 'pending'],
+  ] as const) {
+    const item = action(id, time, status);
+    state.actions[id] = {
+      ...item,
+      kind: 'game_lighting',
+      responsibility: 'lighting',
+      payload: { ruleId, raw: 'DIAGNOSTIC' },
+      outcome: status === 'pending' ? null : item.outcome,
+    };
+  }
+  const view = dashboardState(state, 10, new Set(), new Set(['one', 'two']));
+  expect(Object.keys(view.actions).sort()).toEqual(['another', 'last', 'next']);
+  expect(view.actions.next.payload).toEqual({ ruleId: 'one' });
+  expect(JSON.stringify(view)).not.toContain('DIAGNOSTIC');
+});
+
+it('provides bounded evidence and a next step for a retained action with no run', async () => {
+  const state = emptyState();
+  state.actions.one = {
+    ...action('one', 1234, 'uncertain'),
+    kind: 'automation',
+    responsibility: 'automations',
+    payload: { ruleId: 'forecast' },
+    runId: 'expired',
+    verifiedRunId: 'expired',
+    outcome: {
+      status: 'uncertain',
+      summary: 'Remote state unclear.',
+      reportVersion: 1,
+      evidence: [{ description: 'First check', reference: 'PRIVATE' }],
+      recommendations: ['Inspect the service.'],
+    },
+  };
+  expect(runHistory(state, 'automations', 'forecast')).toEqual([
+    {
+      status: 'uncertain',
+      summary: 'Remote state unclear.',
+      verified: true,
+      evidence: ['First check'],
+      nextStep: 'Inspect the service.',
+    },
+  ]);
+});
+
+it('never pairs a newer hold with another attempt’s evidence, discussion or feedback', () => {
+  const state = emptyState();
+  const item: AutonomyAction = {
+    ...action('repeat', 40, 'uncertain'),
+    kind: 'automation',
+    responsibility: 'automations',
+    payload: { ruleId: 'task' },
+    runId: 'held',
+    verifiedRunId: 'old',
+    outcome: {
+      status: 'uncertain',
+      summary: 'Change unverified.',
+      mutationAttempted: true,
+    },
+  };
+  state.actions.repeat = item;
+  state.runs = [
+    {
+      id: 'old',
+      actionId: 'repeat',
+      kind: 'automation',
+      responsibility: 'automations',
+      startedAt: 10,
+      completedAt: 20,
+      status: 'completed',
+      outcome: {
+        status: 'completed',
+        summary: 'Previous success.',
+        evidence: [{ description: 'Old check.' }],
+      },
+      feedback: { rating: 'helpful', comment: 'Previous rating.' },
+    },
+  ];
+  const current = dashboardState(state).actions.repeat;
+  expect(current).toMatchObject({
+    held: true,
+    verificationRunId: 'held',
+    outcome: { status: 'uncertain' },
+    lastRunAt: 40,
+  });
+  expect(current.runId).toBeUndefined();
+  expect(current.feedback).toBeUndefined();
+  expect(current.verified).toBeUndefined();
+  const [latest, older] = runHistory(state, 'automations', 'task');
+  expect(latest).toMatchObject({ status: 'uncertain', evidence: [] });
+  expect(latest.verified).toBeUndefined();
+  expect(older).toMatchObject({
+    verified: true,
+    runId: 'old',
+    evidence: ['Old check.'],
+  });
 });
