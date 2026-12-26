@@ -843,7 +843,8 @@ def test_deployed_tool_surface_is_optimized():
         assert "try browser_tool" in scrape and "navigation is disabled" not in scrape
         assert "browser_tool" in static_tools
         assert "browser_tool" not in config["workflow"]["daily_summary_tools"]
-        assert _effective_operation_count(config, static_tools) <= 137, path
+        # Both geocoding operations count even though they load on demand.
+        assert _effective_operation_count(config, static_tools) <= 139, path
 
 
 def test_every_mcp_service_states_the_shipped_read_overlap_bound():
@@ -1309,6 +1310,7 @@ def test_mcp_approval_policy_follows_explicit_include_lists():
             "get_draft",
             "get_transactions",
         },
+        "geocoding_mcp_server": {"find_places", "reverse_geocode"},
         "x_mcp_server": {
             "search_news",
             "get_news",
@@ -1432,6 +1434,20 @@ def test_mcp_approval_policy_follows_explicit_include_lists():
                 "per_user_mcp_client",
             }:
                 assert group.get("include"), (path, group_name)
+
+
+def test_geocoding_mcp_is_available_on_demand_in_chat():
+    config = _config()
+    name = "geocoding_mcp_server"
+    assert name in config["workflow"]["tools"]
+    group = config["function_groups"][name]
+    assert group["_type"] == "mcp_client"
+    assert group["defer_discovery"] is True
+    assert not group.get("initial_tools")
+    assert group["server"] == {
+        "transport": "streamable-http",
+        "url": "http://geocoding-mcp.geocoding.svc.cluster.local:8000/mcp",
+    }
 
 
 def test_espn_mcp_uses_the_deployment_token_without_user_oauth():

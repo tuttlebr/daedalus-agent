@@ -146,6 +146,25 @@ function_groups:
       transport: streamable-http
       url: http://espn-mcp-server.daedalus.svc.cluster.local:8000/mcp
       auth_provider: espn_mcp_server
+  geocoding_mcp_server:
+    _type: mcp_client
+    defer_discovery: true
+    discovery_description: >-
+      Find coordinates for addresses, cities and landmarks or look up nearby
+      places by latitude and longitude using OpenStreetMap.
+    tool_call_timeout: 15
+    max_concurrency: 16
+    include:
+      - find_places
+      - reverse_geocode
+    tool_overrides:
+      find_places:
+        approval_policy: read_only
+      reverse_geocode:
+        approval_policy: read_only
+    server:
+      transport: streamable-http
+      url: http://geocoding-mcp.geocoding.svc.cluster.local:8000/mcp
   x_mcp_server:
     _type: mcp_client
     defer_discovery: true
@@ -1120,6 +1139,7 @@ workflow:
     - docs_mcp_server
     - domain_retriever_tool
     - espn_mcp_server
+    - geocoding_mcp_server
     - get_memory
     - github_mcp_server
     - gmail_mcp_server

@@ -19,6 +19,11 @@ when it changes. Start with `docs/architecture.md` and the affected YAML section
 | Human-facing behavior      | `frontend/server/chat/`, `frontend/pages/api/chat/async.ts`, `frontend/server/compat/`, `frontend/types/sourcePolicy.ts`: request controls, source selection, receipts, and final responses. Compatibility agent runs add a subordinate `[CALLER_INSTRUCTIONS]` message and request `response_mode: final_only`; `daedalus-model` instead forwards caller tools/history through `builder/runtime/src/model_endpoint.rs`, without the agent catalog or prompt. Follow the owning path when a prompt assumption depends on UI behavior.                                                |
 | Configuration delivery     | `deploy.sh`, `docker-compose.yaml`, `helm/daedalus/templates/config-backend-default.yaml`, `helm/daedalus/values.yaml`: which file is mounted and how overrides reach the runtime. Editing YAML is not a rollout.                                                                                                                                                                                                                                                                                                                                                                    |
 
+For geocoding, check that chat starts with `geocoding_mcp_server__connect`
+and discovers only `find_places` and `reverse_geocode`. Both are read-only.
+When testing a round trip, pass GeoJSON coordinates in longitude, latitude
+order to the matching named arguments. A nearby match can be approximate.
+
 For background routing, check the backend's complete
 `AUTONOMOUS_LLM_MODEL_{BASE_URL,API_KEY,MODEL}` override in
 `builder/runtime/src/preparation.rs`. A fixed alias bypasses automatic routing.
