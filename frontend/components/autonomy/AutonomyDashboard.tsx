@@ -662,7 +662,7 @@ export function AutonomyDashboard() {
                               {timestamp(latest.lastRunAt ?? latest.updatedAt)}
                             </p>
                             <p
-                              className="text-sm leading-relaxed"
+                              className="whitespace-pre-wrap break-words text-sm leading-relaxed"
                               data-testid="autonomy-note"
                             >
                               {outcomeNote(latest.outcome)}

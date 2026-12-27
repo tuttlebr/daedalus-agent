@@ -123,6 +123,7 @@ const MAX_REPORT_CORRECTIONS: usize = 2;
 const UNAVAILABLE_BATCH_LIMIT: usize = 2;
 const TOOL_BUDGET_REACHED: &str =
     "Tool budget reached. Submit the verified outcome now. Identify unfinished work.";
+const VERIFICATION_NEEDED: &str = "A mutation has no successful subsequent state read from its service. Read back each change with the available tools and compare it with the intended result. Submit a fresh report with that evidence. If verification is unavailable or inconclusive, report uncertain. Do not repeat a write.";
 
 /// Rides in the failed call's own result, like other recovery guidance.
 const REPEATED_FAILURE_GUIDANCE: &str = "This tool failed the same way repeatedly and is disabled for the rest of this run. Do not call it again. Continue with completed results and other available tools, and report the affected gap without claiming it succeeded.";
@@ -418,11 +419,6 @@ impl Agent {
             // one action, evidence and mutations must retain causal ordering.
             prepared.parallel_tool_calls = false;
         }
-        let charter_policies = preparation
-            .as_ref()
-            .filter(|_| charter_task.is_some())
-            .map(|p| crate::authorization::Policies::new(&p.config.raw))
-            .transpose()?;
         let mut charter_tool_calls = 0;
         let mut charter_mutated = false;
         let mut charter_mutations = std::collections::HashSet::new();
@@ -513,6 +509,13 @@ impl Agent {
         } else {
             None
         };
+        let charter_policies = preparation
+            .as_ref()
+            .map(|p| &p.config)
+            .or_else(|| legacy_context.as_ref().map(|(cfg, _)| cfg))
+            .filter(|_| charter_task.is_some())
+            .map(|cfg| crate::authorization::Policies::new(&cfg.raw))
+            .transpose()?;
         let mut evidence = preparation
             .as_ref()
             .map(|p| (&p.config, &p.outputs))
@@ -575,6 +578,7 @@ impl Agent {
         // Model transport retries refund their iteration. After the first
         // invalid charter report, only its bounded repair window remains.
         let mut completion_limit: Option<usize> = None;
+        let mut verification_until = None;
         let mut rejected_reports = 0;
         let mut first_rejection: Option<(String, Value)> = None;
         let mut summary_repair: Option<crate::autonomy_output::SummaryRepair> = None;
@@ -615,7 +619,9 @@ impl Agent {
         let mut scope_pending = interactive_auto && crate::tool_contracts::review_scenario(&query);
         let mut latest_steering = None;
         response_policy.observe_user(&query);
-        while (rejected_reports == 0 && iterations < prepared.max_iterations)
+        while (rejected_reports == 0
+            && verification_until.is_none()
+            && iterations < prepared.max_iterations)
             || (briefing_recovery.text_only() && !briefing_fallback_started)
             || completion_limit.is_some_and(|limit| iterations < limit)
         {
@@ -657,6 +663,39 @@ impl Agent {
             let final_synthesis = briefing_recovery != BriefingRecovery::None
                 || (prepared.daily_summary
                     && started.elapsed().as_secs_f64() >= prepared.research_budget_seconds);
+            // Keep verification separate from report correction. Once verification
+            // ends, even a successful read must not restore the research menu.
+            let recovery_read = |name: &str| {
+                charter_task.as_ref().is_some_and(|task| {
+                    task.recovery_read(
+                        name,
+                        &Value::Null,
+                        &charter_unverified_groups,
+                        charter_policies.as_ref(),
+                    )
+                })
+            };
+            if let Some(limit) = verification_until
+                && rejected_reports == 0
+            {
+                if iterations <= limit
+                    && charter_task
+                        .as_ref()
+                        .is_some_and(|task| charter_tool_calls < task.max_tool_calls)
+                    && prepared
+                        .tools
+                        .iter()
+                        .any(|t| validation_recovery.allows(&t.name) && recovery_read(&t.name))
+                {
+                    requirement = crate::tool_contracts::Requirement::Any;
+                } else {
+                    requirement = crate::tool_contracts::Requirement::Named(
+                        crate::autonomy_output::TOOL.into(),
+                    );
+                    completion_limit =
+                        completion_limit.map(|end| end.min(iterations + COMPLETION_ROUNDS - 1));
+                }
+            }
             // Use the runtime's dispatch count. Carry the current allowance
             // on this continuation only, keeping stale counts out of history.
             let budget_hint = if let Some(task) = &charter_task
@@ -699,6 +738,9 @@ impl Agent {
                     && (!final_synthesis || prepared.final_tools.contains(&tool.name))
                     && requirement.allows(&tool.name)
                     && validation_recovery.allows(&tool.name)
+                    && (verification_until.is_none()
+                        || tool.name == crate::autonomy_output::TOOL
+                        || recovery_read(&tool.name))
             };
             let in_menu = |tool: &&ToolDefinition| {
                 iterations != 1
@@ -734,6 +776,13 @@ impl Agent {
             }
             if let Some(note) = budget_hint.as_deref() {
                 guidance.push(note);
+            }
+            if charter_report && !charter_unverified_groups.is_empty() {
+                if tools.iter().any(|t| recovery_read(&t.name)) {
+                    guidance.push("Before finishing, read the affected service after its last write and compare the results. For memory writes, use get_memory to check the saved facts. Acknowledgements and earlier reads cannot verify a change.");
+                } else if !matches!(requirement, crate::tool_contracts::Requirement::Auto) {
+                    guidance.push("Verification is incomplete and no verification read is available. Report the unknown effect as uncertain and explain what to check.");
+                }
             }
             if standard_edition
                 && self.revision == 0
@@ -1371,6 +1420,45 @@ impl Agent {
                 );
                 continue;
             }
+            // The first attempt to finish may lack both evidence and valid
+            // fields. Check the effect first, then require a fresh full report.
+            // Do not freeze stale findings or spend a formatting attempt on a read.
+            let needs_verification = charter_report
+                && !charter_unverified_groups.is_empty()
+                && self.pending.is_empty()
+                && (matches!(requirement, crate::tool_contracts::Requirement::Auto)
+                    || verification_until.is_some()
+                        && matches!(requirement, crate::tool_contracts::Requirement::Any))
+                && match &calls[..] {
+                    [] => true,
+                    [call] if call.function.name.as_str() == crate::autonomy_output::TOOL => {
+                        !matches!(
+                            call.function.arguments["outcome"]["status"].as_str(),
+                            Some("failed" | "uncertain")
+                        )
+                    }
+                    _ => false,
+                };
+            if needs_verification
+                && verification_until.is_none()
+                && let Some(task) = &charter_task
+            {
+                // One turn per outstanding service plus one for a failed read.
+                let rounds = (charter_unverified_groups.len() + 1)
+                    .min(task.max_tool_calls.saturating_sub(charter_tool_calls))
+                    .min(prepared.max_iterations.saturating_sub(iterations));
+                verification_until = Some(iterations + rounds);
+                completion_limit = Some(iterations + rounds + COMPLETION_ROUNDS);
+                tracing::info!(
+                    event = "autonomy_verification_needed",
+                    services = charter_unverified_groups.len(),
+                    rounds
+                );
+                if calls.is_empty() {
+                    Self::attach_guidance(&mut history, VERIFICATION_NEEDED);
+                    continue;
+                }
+            }
             if calls.is_empty() && autonomy_output && self.pending.is_empty() {
                 // Research has finished. Force only the serialization tool;
                 // completed actions cannot be replayed during this phase. Like
@@ -1471,6 +1559,14 @@ impl Agent {
                 call.function.arguments = repair.merge(&call.function.arguments);
             }
             let mut problems = catalog.check_batch(&calls, &tools)?;
+            if needs_verification && let [call] = &calls[..] {
+                history.push(Message::tool_result(
+                    call.id.clone(),
+                    call.function.name.clone(),
+                    VERIFICATION_NEEDED,
+                ));
+                continue;
+            }
             // Count only batches that could not possibly execute. A connector,
             // an advertised call needing correction or a temporarily hidden
             // first-round tool still has a path to progress.
@@ -1728,11 +1824,11 @@ impl Agent {
                         "The edition did not run. Use the collected evidence for the sourced text briefing."
                     }
                 } else if revised_report && summary_repair.is_some() {
-                    "Last correction. Send only outcome.summary with a fresh call ID. Give the result and any unresolved gap in one short sentence. Leave dates, lists and diagnostics in the saved findings."
+                    "Last correction. Send only outcome.summary with a fresh call ID. Preserve the requested findings and any unresolved gaps within the field limit."
                 } else if revised_report {
                     "Last correction. Rebuild the report using only declared fields at each level. Preserve the verified evidence and any unfinished work. Submit it alone with a fresh call ID."
                 } else if repairing_report && summary_repair.is_some() {
-                    "Use a fresh call ID and send only outcome.summary. Write one short sentence for success or two for a blocker. Keep any uncertainty or partial failure explicit. All other fields are preserved."
+                    "Use a fresh call ID and send only outcome.summary. Preserve the requested detail, uncertainty and partial failures. All other fields are saved."
                 } else if repairing_report {
                     "Correct the reported fields and submit the full result alone with a fresh call ID. Use the existing tool results as evidence."
                 } else if recovery_exhausted {
@@ -1899,6 +1995,18 @@ impl Agent {
                             Some(
                                 "Not executed: this capability is outside the selected autonomous responsibility. Report the limitation and continue authorized work.",
                             )
+                        } else if verification_until.is_some()
+                            && !completion
+                            && !task.recovery_read(
+                                &name,
+                                &call.function.arguments,
+                                &charter_unverified_groups,
+                                charter_policies.as_ref(),
+                            )
+                        {
+                            Some(
+                                "Only a read of a service still awaiting verification can run. Do not repeat a write.",
+                            )
                         } else if crate::autonomy_policy::Task::patch_target(
                             &name,
                             &call.function.arguments,
@@ -1928,9 +2036,7 @@ impl Agent {
                                 Some("completed" | "partial")
                             )
                         {
-                            Some(
-                                "A mutation has no successful subsequent state read from its service. Verify remote state before claiming completed or partial; otherwise report uncertain or failed. A write acknowledgement alone is not verification.",
-                            )
+                            Some(VERIFICATION_NEEDED)
                         } else {
                             None
                         };
@@ -2146,6 +2252,8 @@ impl Agent {
                         charter_backups.insert(target);
                     }
                     if let Some(task) = &charter_task
+                        && (name != "get_memory"
+                            || crate::memory_tools::has_matches(&outcome.content))
                         && let Some(group) = task.verification_group_for(
                             &name,
                             &call.function.arguments,

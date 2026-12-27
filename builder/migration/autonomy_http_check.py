@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify charter dispatch and user-scoped OAuth through a built backend image.
 
-Only model, Google MCP, Hue, and Kubernetes transports are synthetic. Runtime
+Only model, memory, Google MCP, Hue, and Kubernetes transports are synthetic. Runtime
 admission, schema discovery, OAuth lookup, authorization, budgets, and completion
 validation execute from the image. No household or cluster service is contacted.
 """
@@ -20,7 +20,11 @@ from unittest.mock import patch as patch_environment
 from urllib.parse import urlencode
 
 from autonomous_agent.backend_client import BackendClient
-from autonomous_agent.charter import AutomationRule, CharterConfig
+from autonomous_agent.charter import (
+    RESULT_CHARACTER_LIMIT,
+    AutomationRule,
+    CharterConfig,
+)
 from autonomous_agent.prompt import (
     build_messages,
     output_schema,
@@ -33,6 +37,7 @@ from image_check import environment, require
 from leaf_check import measure
 from runtime_http_check import Peers
 
+OVERSIZED = "x" * (RESULT_CHARACTER_LIMIT + 1)
 GROUPS = {
     "calendar_mcp_server": ["list_events", "create_event", "update_event"],
     "hue_mcp_server": ["get_light", "set_light_state"],
@@ -64,6 +69,8 @@ class CharterPeers(Peers):
         super().__init__()
         self.plan = []
         self.remote = []
+        self.memories = []
+        self.recalls = []
         self.outputs = []
         self.chat_open = threading.Event()
         self.finish_chat = threading.Event()
@@ -79,8 +86,23 @@ class CharterPeers(Peers):
         peers = self
 
         class Handler(super().handler()):
+            def do_GET(self):
+                return self.reply({"status": "ok"})
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path.startswith("/v1/default/banks/"):
+                    if self.path.endswith("/memories/recall"):
+                        peers.recalls.append(body["query"])
+                        if body["query"] == "Missing fixture":
+                            return self.reply({"results": []})
+                        return self.reply(
+                            {"results": [{"text": text} for text in peers.memories]}
+                        )
+                    if self.path.endswith("/memories"):
+                        peers.memories.extend(item["content"] for item in body["items"])
+                        return self.reply({"success": True})
+                    return self.reply({"error": "Unexpected memory request"}, 404)
                 if self.path.startswith("/mcp/"):
                     group = self.path.rsplit("/", 1)[1]
                     if "id" not in body:
@@ -207,12 +229,17 @@ class CharterPeers(Peers):
                     if item.get("type") == "function_call_output"
                 ]
                 peers.outputs = outputs
-                index = len(outputs)
+                # A withheld prose answer consumes a turn without a tool result.
+                index = len(peers.requests) - 1
                 require(
                     index < len(peers.plan),
                     "Runtime exceeded the scripted charter plan",
                 )
                 call = peers.plan[index]
+                if call is None:
+                    return self.model_response(
+                        {**body, "input": [{"text": "TEXT_ONLY"}]}
+                    )
                 item = {
                     "type": "function_call",
                     "id": f"fc_{index}",
@@ -296,7 +323,7 @@ def completion(status="completed", **fields):
     )
 
 
-def check_next_run(fixture, peers):
+def check_next_run(fixture, peers, detailed):
     """Observe a corrected result through Redis and two fresh worker claims."""
     owner = "synthetic-learning"
     conn = fixture["redis"].connection_pool.connection_kwargs
@@ -320,10 +347,12 @@ def check_next_run(fixture, peers):
             )
             peers.plan = [call("current_datetime_tool"), completion()]
             if index == 0:
-                peers.plan.insert(1, completion(summary="Private. Draft. Too. Long."))
+                peers.plan.insert(1, completion(summary="Private. Draft." + OVERSIZED))
                 peers.plan[-1] = call(
                     "submit_autonomous_result", outcome={"summary": "Checked."}
                 )
+            elif index == 1:
+                peers.plan[-1] = completion(summary=detailed)
             peers.requests, peers.remote = [], []
             with patch_environment.dict(
                 os.environ,
@@ -346,7 +375,8 @@ def check_next_run(fixture, peers):
             )
             context = json.dumps(peers.requests[0]["input"])
             require(
-                ("one short sentence" in context) == (index == 1),
+                ("The last report needed a summary correction" in context)
+                == (index == 1),
                 "Correction was lost or became permanent",
             )
             require(
@@ -370,7 +400,16 @@ def check_next_run(fixture, peers):
                     ),
                 )
             elif index == 1:
+                require(
+                    run["outcome"]["summary"] == detailed,
+                    "The committed result lost requested detail",
+                )
                 store.update(owner, lambda state, _: state["runs"][1].pop("feedback"))
+            else:
+                require(
+                    "Section 0" in context and "Section 19" not in context,
+                    "The next worker did not receive a bounded excerpt",
+                )
     finally:
         store.release_lease(owner)
         store.redis.close()
@@ -416,8 +455,12 @@ def main(image, redis_image, preparation):
             }
             for group, names in GROUPS.items()
         }
+        config["functions"].update(
+            get_memory={"_type": "daedalus_get_memory"},
+            add_memory={"_type": "daedalus_add_memory"},
+        )
         config["workflow"].update(
-            tools=["current_datetime_tool", *GROUPS],
+            tools=["current_datetime_tool", "get_memory", "add_memory", *GROUPS],
             max_iterations=20,
             max_history=40,
             max_history_tokens=20000,
@@ -427,7 +470,7 @@ def main(image, redis_image, preparation):
         image,
         redis_image,
         peers=peers,
-        memory=False,
+        memory=True,
         configure=configure,
         extra_env=lambda _: {
             "DAEDALUS_PREPARATION": preparation,
@@ -486,7 +529,10 @@ def main(image, redis_image, preparation):
             result = measure(
                 fixture,
                 user=user,
-                extra_headers={"x-daedalus-execution-scope": "autonomy"},
+                extra_headers={
+                    "x-daedalus-execution-scope": "autonomy",
+                    "x-daedalus-execution-id": task["id"],
+                },
                 request_fields={
                     "messages": build_messages(
                         config=config,
@@ -581,7 +627,178 @@ def main(image, redis_image, preparation):
             )
             require(not peers.remote, "Capability discovery executed a service tool")
 
-        check_next_run(fixture, peers)
+        # A draft can be malformed and also lack a read after the last write.
+        # No part of its claimed verification can survive into the final report.
+        facts = [f"Fixture {n} was inspected." for n in range(3)]
+        detailed = "\n\n".join(
+            f"Section {n}\nThe inspection covered three fixtures. All three passed."
+            for n in range(20)
+        )
+        result = execute(
+            "automation",
+            [
+                call("get_memory", query="Earlier inspections"),
+                *(call("add_memory", memory=fact) for fact in facts),
+                completion(summary=detailed, evidence=[]),
+                call("add_memory", memory="Another write must not run."),
+                call("get_memory", query="Inspected fixtures"),
+                completion(summary=detailed),
+            ],
+            allowed_tools=["get_memory", "add_memory"],
+        )
+        require(
+            peers.memories == facts
+            and peers.recalls == ["Earlier inspections", "Inspected fixtures"]
+            and result["outcome"]["mutationAttempted"]
+            and result["outcome"]["summary"] == detailed
+            and result["outcome"]["status"] == "completed",
+            "Verification or report repair dropped a finding or repeated a write",
+        )
+        for request in peers.requests[5:7]:
+            require(
+                {tool["name"] for tool in request["tools"]}
+                == {"get_memory", "submit_autonomous_result"},
+                "Verification needs the authorized memory read and no other action",
+            )
+        require(
+            [tool["name"] for tool in peers.requests[-1]["tools"]]
+            == ["submit_autonomous_result"],
+            "A completed read must close verification",
+        )
+
+        # A miss, a failed service read and a missing grant must never turn a
+        # premature success into a verified result. No new operations are granted.
+        for allowed in (["add_memory"], ["add_memory", "get_memory"]):
+            can_read = "get_memory" in allowed
+            result = execute(
+                "automation",
+                [
+                    call("add_memory", memory="A pending fixture."),
+                    completion(),
+                    call("get_memory", query="Missing fixture"),
+                    *([completion("partial")] if can_read else []),
+                    completion("uncertain", summary="Check the saved facts."),
+                ],
+                allowed_tools=allowed,
+            )
+            require(
+                result["outcome"]["status"] == "uncertain"
+                and result["outcome"]["mutationAttempted"]
+                and peers.recalls.count("Missing fixture") == int(can_read),
+                "Missing memory evidence or a missing grant was treated as verified",
+            )
+
+        result = execute(
+            "automation",
+            [
+                call("calendar_mcp_server__connect"),
+                call("calendar_mcp_server__create_event", id="one"),
+                completion(evidence=[]),
+                call("calendar_mcp_server__list_events", id="unreachable"),
+                completion(),
+                completion("uncertain", summary="Check the calendar."),
+            ],
+            allowed_tools=[
+                "calendar_mcp_server__create_event",
+                "calendar_mcp_server__list_events",
+            ],
+        )
+        require(
+            result["outcome"]["status"] == "uncertain"
+            and [item["name"] for item in peers.remote]
+            == ["create_event", "list_events"],
+            "A failed service read cleared verification or led to replay",
+        )
+
+        # A prose answer can also be premature. A failed read can use the
+        # spare turn for a second read within the original budget.
+        result = execute(
+            "automation",
+            [
+                call("calendar_mcp_server__connect"),
+                call("calendar_mcp_server__create_event", id="retry"),
+                None,
+                call("calendar_mcp_server__list_events", id="unreachable"),
+                call("calendar_mcp_server__list_events", id="retry"),
+                completion(),
+            ],
+            allowed_tools=[
+                "calendar_mcp_server__create_event",
+                "calendar_mcp_server__list_events",
+            ],
+        )
+        require(
+            result["outcome"]["status"] == "completed"
+            and [item["name"] for item in peers.remote]
+            == ["create_event", "list_events", "list_events"],
+            "The verification retry was lost or repeated the write",
+        )
+
+        # A second premature draft must neither renew the window nor use up
+        # a report correction needed after the successful verification read.
+        result = execute(
+            "automation",
+            [
+                call("calendar_mcp_server__connect"),
+                call("calendar_mcp_server__create_event", id="revised"),
+                completion(summary=OVERSIZED),
+                completion(evidence=[]),
+                call("calendar_mcp_server__list_events"),
+                completion(evidence=[]),
+                completion(summary=detailed),
+            ],
+            allowed_tools=[
+                "calendar_mcp_server__create_event",
+                "calendar_mcp_server__list_events",
+            ],
+        )
+        require(
+            result["outcome"]["status"] == "completed"
+            and result["outcome"]["summary"] == detailed
+            and [item["name"] for item in peers.remote]
+            == ["create_event", "list_events"]
+            and [tool["name"] for tool in peers.requests[-1]["tools"]]
+            == ["submit_autonomous_result"],
+            "A premature draft prevented safe verification and correction",
+        )
+
+        # Each successful read retires only its own service. No read may use
+        # a sixth call, even if the malformed report needs correction.
+        result = execute(
+            "automation",
+            [
+                call("calendar_mcp_server__connect"),
+                call("calendar_mcp_server__create_event", id="two"),
+                call("add_memory", memory="A second fixture."),
+                completion(evidence=[]),
+                call("calendar_mcp_server__list_events"),
+                call("get_memory", query="Second fixture"),
+                completion(summary=""),
+                call("submit_autonomous_result", outcome={"summary": detailed}),
+            ],
+            budget=5,
+            allowed_tools=[
+                "calendar_mcp_server__create_event",
+                "calendar_mcp_server__list_events",
+                "get_memory",
+                "add_memory",
+            ],
+        )
+        require(
+            result["outcome"]["summary"] == detailed
+            and result["outcome"]["mutationAttempted"]
+            and [item["name"] for item in peers.remote]
+            == ["create_event", "list_events"]
+            and {t["name"] for t in peers.requests[5]["tools"]}
+            == {"get_memory", "submit_autonomous_result"}
+            and all(
+                [t["name"] for t in request["tools"]] == ["submit_autonomous_result"]
+                for request in peers.requests[6:]
+            ),
+            "Verification crossed services or reopened action tools during correction",
+        )
+
+        check_next_run(fixture, peers, detailed)
 
         # A user-created non-Hue task can write through its saved tools. Other
         # operations in that same connected service remain outside its scope.
@@ -747,8 +964,8 @@ def main(image, redis_image, preparation):
         invalid["arguments"]["outcome"]["observedState"] = {"fixture": "x" * 32768}
         variants.append((invalid, "32768 serialized UTF-8 bytes"))
         for note, hint in [
-            ("word " * 81, "80 words"),
-            ("One. Two. Three. Four.", "three sentences"),
+            (OVERSIZED, f"{RESULT_CHARACTER_LIMIT} characters"),
+            ("   ", "nonempty text"),
         ]:
             invalid = copy.deepcopy(valid)
             invalid["arguments"]["outcome"]["summary"] = note
@@ -771,26 +988,34 @@ def main(image, redis_image, preparation):
                 "Correction leaked private argument values or keys",
             )
 
-        # Correcting the paragraph still leaves a sentence-count error. It is
-        # progress on the same field, so the remaining correction is available.
-        two_limits = copy.deepcopy(valid)
-        two_limits["arguments"]["outcome"]["summary"] = "One.\nTwo. Three. Four."
-        sentences = copy.deepcopy(valid)
-        sentences["arguments"]["outcome"]["summary"] = "One. Two. Three. Four."
+        # Detailed findings, paragraph breaks and lists survive on the first try.
+        full = copy.deepcopy(valid)
+        full["arguments"]["outcome"]["summary"] = detailed
+        result = execute("sports_discovery", [full])
+        require(
+            result["outcome"]["summary"] == detailed and len(peers.requests) == 1,
+            "Formatting triggered a needless retry or shortened the result",
+        )
+        # Fixing a missing note with an oversized result needs a different hint.
+        absent = copy.deepcopy(valid)
+        del absent["arguments"]["outcome"]["summary"]
+        oversized = copy.deepcopy(valid)
+        oversized["arguments"]["outcome"]["summary"] = OVERSIZED
         result = execute(
             "sports_discovery",
-            [call("current_datetime_tool"), two_limits, sentences, valid],
+            [call("current_datetime_tool"), absent, oversized, full],
         )
         require(
-            result["games"] == [game] and len(peers.requests) == 4,
+            result["games"] == [game]
+            and len(peers.requests) == 4
+            and result["outcome"]["summary"] == detailed,
             "Summary repair lost the observations or repeated the source read",
         )
         feedback = [item["output"] for item in peers.outputs[-2:]]
         require(
-            all("three sentences" in message for message in feedback)
-            and "one line" in feedback[0]
-            and "one line" not in feedback[1],
-            "The model could not distinguish the remaining summary limit",
+            "nonempty text" in feedback[0]
+            and f"{RESULT_CHARACTER_LIMIT} characters" in feedback[1],
+            "The model could not distinguish a missing and oversized result",
         )
         for request in peers.requests[-2:]:
             require(
@@ -798,8 +1023,8 @@ def main(image, redis_image, preparation):
                 == ["submit_autonomous_result"],
                 "Summary repair offered action tools",
             )
-        still_too_many = completion(summary="First. Second. Third. Fourth. Fifth.")
-        result = execute("sports_discovery", [sentences, still_too_many])
+        still_oversized = completion(summary=OVERSIZED + "more")
+        result = execute("sports_discovery", [oversized, still_oversized])
         require(result["games"] == [game], "A revision silently dropped the game")
         revision = call(
             "submit_autonomous_result", outcome={"summary": "One game found."}
@@ -835,7 +1060,7 @@ def main(image, redis_image, preparation):
                 "Correcting a missing note lost the scheduled game or repeated work",
             )
         execute("sports_discovery", [missing, missing], expected_report_failure=False)
-        for note in ("One. Two. Three. Four.", "a" * 601):
+        for note in (" ", OVERSIZED):
             original = copy.deepcopy(valid)
             original["arguments"]["outcome"]["summary"] = note
             original["arguments"]["notes"] = "Keep this finding."
@@ -864,7 +1089,7 @@ def main(image, redis_image, preparation):
             "evolution",
         ):
             result = execute(
-                kind, [call("current_datetime_tool"), still_too_many, still_too_many]
+                kind, [call("current_datetime_tool"), still_oversized, still_oversized]
             )
             require(
                 result["outcome"]["status"] == "completed"
@@ -872,11 +1097,11 @@ def main(image, redis_image, preparation):
                 and len(peers.requests) == 3,
                 "Completed read lost to repeated formatting errors",
             )
-        unsafe = completion("partial", summary="First. Second. Third. Fourth.")
+        unsafe = completion("partial", summary=OVERSIZED)
         execute("sports_discovery", [unsafe, unsafe], expected_report_failure=False)
         # A skipped item rules out a generic fallback. Keep the findings and
         # let a changed note use the last correction even for the same limit.
-        limited = copy.deepcopy(sentences)
+        limited = copy.deepcopy(oversized)
         limited["arguments"]["outcome"]["skipped"] = ["Unknown kickoff time"]
         limited["arguments"]["notes"] = "Check the next schedule."
         state = empty_state()
@@ -884,7 +1109,7 @@ def main(image, redis_image, preparation):
         concise = call("submit_autonomous_result", outcome={"summary": note})
         result = execute(
             "sports_discovery",
-            [call("current_datetime_tool"), limited, still_too_many, concise],
+            [call("current_datetime_tool"), limited, still_oversized, concise],
             state=state,
         )
         require(
@@ -911,7 +1136,7 @@ def main(image, redis_image, preparation):
             )
         execute(
             "sports_discovery",
-            [limited, still_too_many, completion(summary="A. B. C. D.")],
+            [limited, still_oversized, completion(summary=OVERSIZED + "last")],
             expected_report_failure=False,
         )
         execute(
@@ -920,8 +1145,8 @@ def main(image, redis_image, preparation):
                 call("k8s_mcp_server__connect"),
                 call("k8s_mcp_server__rolloutRestart", id="once"),
                 call("k8s_mcp_server__getEvents"),
-                still_too_many,
-                sentences,
+                still_oversized,
+                oversized,
             ],
             expected_report_failure=True,
         )
@@ -931,7 +1156,7 @@ def main(image, redis_image, preparation):
         )
         result = execute(
             "sports_discovery",
-            [call("current_datetime_tool"), sentences, sentences],
+            [call("current_datetime_tool"), oversized, oversized],
         )
         require(
             result["games"] == [game]
@@ -942,7 +1167,7 @@ def main(image, redis_image, preparation):
             and len(peers.requests) == 3,
             "Exhausted prose repair lost a verified discovery or retried research",
         )
-        duplicate = copy.deepcopy(sentences)
+        duplicate = copy.deepcopy(oversized)
         duplicate["arguments"]["games"].append(game)
         execute(
             "sports_discovery", [duplicate, duplicate], expected_report_failure=False
@@ -972,7 +1197,7 @@ def main(image, redis_image, preparation):
         # At the tool budget, keep only the publisher available. The first
         # rejection exposes both fields. Fixing just the summary leaves a
         # different diagnostic, which still needs a correction of its own.
-        invalid_summary = completion(summary="One. Two. Three. Four.", evidence=[])
+        invalid_summary = completion(summary="", evidence=[])
         missing_evidence = completion(evidence=[])
         reads = [
             call("calendar_mcp_server__connect"),
@@ -1038,6 +1263,7 @@ def main(image, redis_image, preparation):
             [
                 call("calendar_mcp_server__connect"),
                 call("calendar_mcp_server__create_event", id="once"),
+                call("calendar_mcp_server__list_events"),
                 invalid_summary,
                 missing_evidence,
                 completion(observedState={"fixture": "x" * 32768}),
@@ -1045,7 +1271,7 @@ def main(image, redis_image, preparation):
             expected_report_failure=True,
         )
         require(
-            [item["name"] for item in peers.remote] == ["create_event"],
+            [item["name"] for item in peers.remote] == ["create_event", "list_events"],
             "Repair replayed the calendar write",
         )
 
@@ -1264,6 +1490,8 @@ def main(image, redis_image, preparation):
                     "application_probe": True,
                     "budget_enforced": True,
                     "report_recovery": True,
+                    "verification_recovery": True,
+                    "detailed_results": True,
                     "next_run_feedback": True,
                     "concurrent_chat_completed": True,
                 }

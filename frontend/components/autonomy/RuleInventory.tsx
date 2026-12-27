@@ -260,7 +260,9 @@ function RuleCard({
           <span>{running ? 'No previous result' : 'Last run · Unknown'}</span>
         )}
       </div>
-      <p>{summary || 'Effect unavailable'}</p>
+      <p className="whitespace-pre-wrap break-words leading-relaxed">
+        {summary || 'Effect unavailable'}
+      </p>
       {(uncertain || hold) && !/reconcile remote state/i.test(summary) && (
         <p className="font-medium">Effect unverified. {reconcile}</p>
       )}

@@ -78,7 +78,11 @@ impl Task {
 
     pub fn verification_group(name: &str, args: &Value) -> Option<String> {
         if name == "get_memory" {
-            return Some("memory".into());
+            // An empty query returns a local empty list without contacting memory.
+            return args["query"]
+                .as_str()
+                .filter(|query| !crate::memory_tools::trim(query).is_empty())
+                .map(|_| "memory".into());
         }
         if Self::backup_read(name, args).is_some() {
             return Some("k8s_mcp_server".into());
@@ -111,6 +115,40 @@ impl Task {
                 && policies.is_some_and(|policy| policy.read_only(group, tool)))
             .then(|| group.to_owned())
         })
+    }
+
+    /// A premature report closes all writes. Offer only scoped, read-only
+    /// operations on services that still need checking. A name prefix alone
+    /// cannot authorize an auto-approved operation during recovery.
+    pub fn recovery_read(
+        &self,
+        name: &str,
+        args: &Value,
+        pending: &std::collections::HashSet<String>,
+        policies: Option<&crate::authorization::Policies>,
+    ) -> bool {
+        if !self.allows(name, args) {
+            return false;
+        }
+        if name == "get_memory" && args.is_null() {
+            return pending.contains("memory");
+        }
+        // The Kubernetes group uses auto_approve for both reads and writes.
+        // These exact Context handlers only fetch resource state.
+        if !matches!(
+            name,
+            "get_memory"
+                | "k8s_mcp_server__getRolloutStatus"
+                | "k8s_mcp_server__getResource"
+                | "k8s_mcp_server__describeResource"
+                | "k8s_mcp_server__listResources"
+        ) && !name.split_once("__").is_some_and(|(group, tool)| {
+            policies.is_some_and(|policy| policy.read_only(group, tool))
+        }) {
+            return false;
+        }
+        self.verification_group_for(name, args, policies)
+            .is_some_and(|group| pending.contains(&group))
     }
 
     pub fn backup_target(name: &str, args: &Value) -> Option<(String, String)> {
@@ -841,6 +879,73 @@ mod tests {
                 .verification_group_for("service__unknown", &json!({}), Some(&policies))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn verification_recovery_only_allows_scoped_reads_for_pending_services() {
+        let policies = crate::authorization::Policies::new(&json!({"function_groups":{
+            "service":{"_type":"mcp_client","tool_overrides":{
+                "get_state":{"approval_policy":"read_only"},
+                "get_and_run":{"approval_policy":"auto_approve"}
+            }}
+        }}))
+        .unwrap();
+        let mut rule = task("automation");
+        rule.allowed_tools = [
+            "get_memory",
+            "add_memory",
+            "service__get_state",
+            "service__get_and_run",
+        ]
+        .map(String::from)
+        .to_vec();
+        let pending = ["service".to_owned()].into();
+        let allowed =
+            |name, args: &Value| rule.recovery_read(name, args, &pending, Some(&policies));
+        assert!(allowed("service__get_state", &Value::Null));
+        assert!(allowed("service__get_state", &json!({})));
+        assert!(!allowed("service__get_state", &json!({"action":"delete"})));
+        assert!(!allowed("service__get_and_run", &json!({})));
+        assert!(!allowed("service__connect", &json!({})));
+        assert!(!allowed("get_memory", &json!({"query":"other"})));
+        let memory = ["memory".to_owned()].into();
+        assert!(rule.recovery_read("get_memory", &Value::Null, &memory, None));
+        assert!(rule.recovery_read("get_memory", &json!({"query":"facts"}), &memory, None));
+        assert!(!rule.recovery_read("get_memory", &json!({"query":" "}), &memory, None));
+        assert!(!rule.recovery_read("add_memory", &json!({}), &memory, None));
+        assert!(!task("automation").recovery_read("get_memory", &Value::Null, &memory, None));
+    }
+
+    #[test]
+    fn cluster_verification_keeps_resource_reads_without_reopening_commands() {
+        let pending = ["k8s_mcp_server".to_owned()].into();
+        let task = task("cluster_maintenance");
+        for operation in [
+            "getResource",
+            "describeResource",
+            "listResources",
+            "getRolloutStatus",
+        ] {
+            assert!(task.recovery_read(
+                &format!("k8s_mcp_server__{operation}"),
+                &json!({}),
+                &pending,
+                None
+            ));
+        }
+        for operation in [
+            "rolloutRestart",
+            "execInPod",
+            "runKubectlCommand",
+            "getUnknown",
+        ] {
+            assert!(!task.recovery_read(
+                &format!("k8s_mcp_server__{operation}"),
+                &Value::Null,
+                &pending,
+                None
+            ));
+        }
     }
 
     #[test]

@@ -33,7 +33,7 @@ export function needsVerification(item: AutonomyAction): boolean {
   );
 }
 
-/** The dashboard receives current work and short public notes, never stored
+/** The dashboard receives current work and public results, never stored
  * runs, notes, briefings, raw evidence, observed state or repeated history. */
 export function dashboardState(
   state: AutonomyState,

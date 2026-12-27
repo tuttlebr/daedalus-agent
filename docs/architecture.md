@@ -101,7 +101,7 @@ own serial loop, lease and `autonomy:<user>:charter:*` Redis state. The worker
 never consumes the retired research queue, feed or workspace notes.
 A fenced transaction reserves each action before backend dispatch; unknown remote
 outcomes are recorded for reconciliation. Game activations are not replayed.
-The dashboard shows current work and a short result per area or custom task.
+The dashboard shows current work and the latest public result per area or custom task.
 The client treats `autonomy_status` as a signal to refresh the authenticated view.
 Opening a result in chat saves a bounded snapshot for that account. The server
 disables tools on follow-ups using the stored discussion. See
@@ -113,8 +113,10 @@ initial and discovered tools to the responsibility or the custom rule's
 selected operations and supporting tools. It checks permissions again at
 dispatch. At the call limit, only the report tool remains. The runtime exposes
 `submit_autonomous_result` for that run and validates the final arguments.
-Completion must be submitted alone after the action's tools finish. For charter
-tasks, the runtime also calls the authenticated Python
+Completion must be submitted alone after the action's tools finish. A premature
+attempt to finish after a write can still use scoped read-only tools to check
+the affected services. Once those checks finish, only reporting remains.
+For charter tasks, the runtime also calls the authenticated Python
 `/runtime/v1/autonomy/validate` endpoint before terminal publication. It uses the
 worker's `CharterOutput` model, including date, source, evidence and identity
 validators that JSON Schema cannot express. The runtime supplies `task_kind`
@@ -122,11 +124,11 @@ so the validator can reject observations outside that task during correction.
 Older callers still receive only the `problem` field. Older validators ignore
 the query parameter. When only the public note is invalid, `summary_only`
 preserves the findings through correction. A missing, blank or non-text note
-requires a replacement. An optional `fallback_summary` can cover a format
-violation after correction ends for a [verified read](autonomy.md#fallback-notes).
+requires a replacement. An optional `fallback_summary` can replace an oversized
+result after correction ends for a [verified read](autonomy.md#fallback-notes).
 The runtime checks the caller's schema again before publishing. Validation
 service failures fail closed.
-On the first rejected standalone submission, the runtime sends the worker
+On the first report validation error, the runtime sends the worker
 an `autonomy_report_correction` stream event with reason `summary_format` or
 `report_validation`. The worker saves that category separately from the
 model's report, even on eventual success. Older workers ignore this event.

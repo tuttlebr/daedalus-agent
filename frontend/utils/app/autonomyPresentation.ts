@@ -93,13 +93,19 @@ function firstSentence(text: string): string {
   return segments[Symbol.iterator]().next().value?.segment.trim() || plain;
 }
 export function outcomeNote(outcome: Outcome): string {
+  // Match ActionOutcome.summary. Count Unicode code points like the worker,
+  // and preserve paragraphs in the dashboard, history and discussion.
+  if (outcome.reportVersion === 1) {
+    const limit = 16_000;
+    if (outcome.summary.length <= limit) return outcome.summary;
+    const characters = Array.from(outcome.summary);
+    return characters.length <= limit
+      ? outcome.summary
+      : characters.slice(0, limit - 1).join('') + '…';
+  }
   // Older reports kept the owner's next step in recommendations. Carry just
   // that first step forward, never the audit trail or a list of rejected actions.
-  if (
-    !outcome.reportVersion &&
-    outcome.status !== 'completed' &&
-    outcome.recommendations?.[0]
-  ) {
+  if (outcome.status !== 'completed' && outcome.recommendations?.[0]) {
     const result = firstSentence(outcome.summary);
     const next = firstSentence(outcome.recommendations[0]);
     if (next && !result.includes(next))

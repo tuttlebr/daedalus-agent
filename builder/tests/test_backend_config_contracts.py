@@ -2437,7 +2437,9 @@ def test_chat_prompts_share_plain_english_writing_rules():
 def test_chat_prompts_default_to_brief_answers_and_honor_requested_detail():
     for path in (CONFIG, LOCAL_CHAT_CONFIG):
         output = _config(path)["workflow"]["instructions"].splitlines()[-1]
-        assert "Answer directly. Default to one sentence under 25 words" in output, path
+        assert (
+            "Interactive chat defaults to one sentence under 25 words" in output
+        ), path
         assert "Skip generic disclaimers" in output, path
         assert "Include only caveats that change the answer or action" in output, path
         assert "Then state any condition, limit, or fallback" not in output, path

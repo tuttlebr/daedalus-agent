@@ -89,6 +89,8 @@ it('preserves a short next step from legacy recommendations without reproducing 
 it('bounds legacy notes and ideas without exposing their long detail fields', () => {
   const state = emptyState();
   const legacy = action('legacy', 1);
+  delete legacy.outcome!.reportVersion;
+  delete legacy.outcome!.recommendations;
   legacy.outcome!.summary = 'A long sentence '.repeat(500);
   state.actions.legacy = legacy;
   state.proposals.p = {
@@ -110,6 +112,30 @@ it('bounds legacy notes and ideas without exposing their long detail fields', ()
   expect(view.proposals.p.title.length).toBeLessThanOrEqual(80);
   expect(view.proposals.p.benefit.length).toBeLessThanOrEqual(240);
   expect(JSON.stringify(view)).not.toContain('DIAGNOSTIC');
+});
+
+it('preserves a detailed result through both dashboard projections and history', () => {
+  const state = emptyState();
+  const item = action('long', 1);
+  const report =
+    'Inspection results\n\n' +
+    Array.from({ length: 100 }, (_, n) => `• Check ${n} passed.`).join('\n') +
+    '\n\nOne service still needs review.';
+  item.outcome!.summary = report;
+  state.actions.long = item;
+  const view = dashboardState(state);
+  expect(outcomeNote(view.actions.long.outcome!)).toBe(report);
+  expect(runHistory(state, 'cluster')[0].summary).toBe(report);
+  expect(JSON.stringify(view)).not.toContain('DIAGNOSTIC');
+});
+
+it('applies the worker limit to Unicode characters without splitting a pair', () => {
+  const summary = '🌲'.repeat(16_000);
+  const outcome = action('unicode', 1).outcome!;
+  expect(outcomeNote({ ...outcome, summary })).toBe(summary);
+  expect(outcomeNote({ ...outcome, summary: summary + 'x' })).toBe(
+    '🌲'.repeat(15_999) + '…',
+  );
 });
 
 it('keeps one latest result per automation, even when an older action was updated later', () => {

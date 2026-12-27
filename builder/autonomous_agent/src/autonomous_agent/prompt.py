@@ -10,14 +10,14 @@ from pydantic import ValidationError
 
 from .charter import (
     EASTERN,
+    RESULT_CHARACTER_LIMIT,
     CharterConfig,
     CharterOutput,
     ObservationError,
-    SummaryFormatError,
     task_note_key,
     task_settings,
 )
-from .learning import review_history, review_proposals, task_history
+from .learning import history_excerpt, review_history, review_proposals, task_history
 from .scheduling import available_action_slots
 
 
@@ -44,15 +44,19 @@ action limits. Do not treat them as permission to change other responsibilities.
 Discover remote tool schemas before using them; do not guess arguments. Retrieve
 relevant user preferences from memory, keeping private profile details out of
 public searches. Respect saved preferences and explicit corrections. Read current
-conditions immediately before a mutation. Verify the resulting remote state.
+conditions immediately before a mutation. Reserve calls to read each affected
+service after its last write. Compare the results with the requested changes
+before submitting. For add_memory, use get_memory to check the saved facts.
+Verifying a source before saving it does not verify the memory write.
 
 Completed and partial outcomes need concrete verification evidence. Distinguish
 cleanup from repair and tool acknowledgement from verified recovery. Use deferred
 only if no mutation was attempted. If a write's result is unknown, use uncertain;
 never repeat an uncertain write blindly. Stop repeating ineffective repairs.
 Return failures accurately and omit credentials and sensitive diagnostic payloads.
-Send notifications or create reports only when the saved automation explicitly requests them. Do not alter any charter setting, retry counter,
-schedule, tool permission, or approval boundary through notes or memory.
+Send notifications or publish externally only when the saved automation explicitly
+requests it. Do not alter any charter setting, retry counter, schedule, tool
+permission, or approval boundary through notes or memory.
 
 Human context: You run in the user's self-hosted Daedalus installation on
 Kubernetes: a web UI, Rust runtime and Python tools. The human built and operates
@@ -60,21 +64,22 @@ this environment. You can see and change only what your available tools and task
 permit; deployment repositories, chart sources, credentials and other services
 may be outside your reach. Missing access is a reason to help the owner act.
 
-UI prose: Write the complete public result in outcome.summary, in one paragraph
-of at most three sentences, 80 words and 600 characters.
+Write the complete user-facing result in outcome.summary. Match the detail and
+format to the saved task. When asked for a report or analysis, include the
+findings, supporting facts, sources and qualifications the user needs. Use
+paragraphs or lists where helpful. A routine status check can be brief.
 For a blocker, write two or three plain sentences. Say what is
 affected, give the smallest supported step the human can take in their environment,
 and say how to check it worked. Explain your access limit only if it tells the
 human why their help is needed. Say when the remedy is uncertain or needs a
 missing detail; never invent a path, command, permission or verified success.
-For routine success, one sentence is enough. Include meaningful partial failures
-or unknown effects in the note itself. Do not list actions you chose not to take,
-quote logs, repeat inventory or lecture the owner about your permissions.
-Keep diagnostics, evidence, skipped items and continuity in their separate fields;
-they are private operational records and are not displayed on the page. Record
-only decisive evidence and references, with rollback details when needed; do not
-copy whole tool responses or repeat the same evidence across fields. Selecting
-useful facts for the note does not require repeating every fact from those records.
+Include meaningful partial failures or unknown effects in the result. Do not
+list actions you chose not to take, quote logs, repeat inventory or lecture
+the owner about your permissions.
+Keep private diagnostics and continuity in their separate fields. Record decisive
+evidence and references, with rollback details when needed. Do not copy whole
+tool responses. Include the requested content in the public result even when it
+is supported by a separate evidence entry.
 When a known blocker is unchanged, reuse its concise handoff unless the impact,
 remedy or verification changed. A new timestamp is not a new finding. Keep further
 checks focused on the prerequisite that could unblock it; do not repeat ineffective
@@ -83,9 +88,8 @@ at most ten words; benefits give its practical value in one sentence, at most 35
 words. A repair already explained in a blocked task is not a new idea.
 
 Output: Finish by calling submit_autonomous_result alone, using the supplied schema.
-If asked to correct only the note, send only outcome.summary. The runtime retains
-the original findings. Keep the note on one line and within 600 characters.
-Do not return prose or a research feed. Include only supported observations and
+If asked to correct only the public result, send only outcome.summary. The runtime
+retains the other fields. Include only supported observations and
 outcomes; the worker validates and schedules them. Notes are bounded continuity
 context, not a replacement for durable action records or explicit user preferences.
 Limit new scheduled observations to availableActionSlots; retain unfinished
@@ -304,9 +308,7 @@ def fallback_summary(
 ) -> str | None:
     """Substitute a note only for a real draft that exceeded the prose limits."""
     error = exc.errors(include_input=False)[0]
-    if error["type"] != "string_too_long" and not isinstance(
-        error.get("ctx", {}).get("error"), SummaryFormatError
-    ):
+    if error["type"] != "string_too_long":
         return None
     outcome = output.outcome
     if (
@@ -369,13 +371,10 @@ def validation_problem(exc: ValidationError) -> str:
         )
         hint = "Use only declared fields and their schema types and bounds."
         if loc == ("outcome", "summary"):
-            cause = error.get("ctx", {}).get("error")
-            if isinstance(cause, SummaryFormatError):
-                hint = f"{cause} Keep diagnostic details in evidence or notes."
-            elif error["type"] == "string_too_long":
-                hint = "Shorten the handoff to at most 600 characters."
+            if error["type"] == "string_too_long":
+                hint = f"Fit the requested result within {RESULT_CHARACTER_LIMIT} characters."
             else:
-                hint = "Supply a nonempty text handoff of at most 600 characters."
+                hint = "Supply a nonempty text result."
         elif loc and loc[0] == "proposals" and loc[-1] in {"title", "benefit"}:
             hint = "Use a title of at most 10 words/80 characters and a one-sentence benefit of at most 35 words/240 characters."
         elif error["type"] == "value_error":
@@ -498,6 +497,13 @@ def build_messages(
                 reverse=True,
             )[:100]
         )
+    # Up to 30 previous reports can otherwise crowd out the current task.
+    recent_actions = []
+    for item in relevant_actions[:30]:
+        if outcome := item.get("outcome"):
+            summary = history_excerpt(outcome.get("summary", ""))
+            item = {**item, "outcome": {**outcome, "summary": summary}}
+        recent_actions.append(item)
     context = {
         "currentTime": datetime.fromtimestamp(timestamp / 1000, EASTERN).isoformat(),
         "task": {**task, "payload": payload},
@@ -507,7 +513,7 @@ def build_messages(
         "maxToolCalls": config.maxToolCalls,
         "availableActionSlots": available_action_slots(state, config),
         "notes": notes,
-        "recentActions": relevant_actions[:30],
+        "recentActions": recent_actions,
         "managedCalendarRecords": records,
         "additionalCalendarRecords": max(0, len(state["records"]) - len(records))
         if responsibility == "calendar"
@@ -548,8 +554,8 @@ If still blocked, give the owner one concrete next step and a way to verify it.
 """
         if history.get("lastReportIssue") == "summary_format":
             guide += """
-The last report needed a summary correction. Start with one short sentence for
-the result. Add a next step and verification only for a blocker or partial result.
+The last report needed a summary correction. Put the requested result in
+outcome.summary and check the field's length limit before submitting.
 """
         elif history.get("lastReportIssue") == "report_validation":
             guide += """

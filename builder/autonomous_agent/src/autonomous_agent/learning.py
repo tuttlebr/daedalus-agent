@@ -12,6 +12,11 @@ from itertools import islice, takewhile
 from .charter import TASK_RESPONSIBILITY, Proposal
 
 
+def history_excerpt(text: str) -> str:
+    """Bound previous results in model input without shortening the saved report."""
+    return text if len(text) <= 1000 else text[:999] + "…"
+
+
 def _issue(run: dict) -> str | None:
     reason = (run.get("reportFailure") or {}).get("reason") or run.get(
         "reportCorrection"
@@ -78,7 +83,7 @@ def task_history(state: dict, task: dict) -> dict:
                 {
                     "rating": rating,
                     "comment": run["feedback"]["comment"],
-                    "summary": outcome["summary"],
+                    "summary": history_excerpt(outcome["summary"]),
                     "completedAt": run["completedAt"],
                 }
             )
@@ -90,7 +95,7 @@ def task_history(state: dict, task: dict) -> dict:
         ):
             history["previousSuccess"] = {
                 "completedAt": run["completedAt"],
-                "summary": outcome["summary"],
+                "summary": history_excerpt(outcome["summary"]),
                 "check": outcome["evidence"][0]["description"][:300],
             }
     if feedback:

@@ -35,8 +35,8 @@ def test_report_schema_states_the_worker_checks_where_the_model_fills_the_fields
     definitions = output_schema()["$defs"]
     fields = definitions["ActionOutcome"]["properties"]
     assert "completed and partial" in fields["evidence"]["description"]
-    assert "three sentences" in fields["summary"]["description"]
-    assert "80 words" in fields["summary"]["description"]
+    assert fields["summary"]["maxLength"] == 16_000
+    assert "requested detail" in fields["summary"]["description"]
     assert "UTC offset" in definitions["Game"]["properties"]["start"]["description"]
 
 

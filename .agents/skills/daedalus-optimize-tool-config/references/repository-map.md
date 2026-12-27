@@ -219,7 +219,7 @@ which calls `check_task` on the worker's `CharterOutput` model with the
 runtime's `task_kind` before terminal publication. When `validated_findings`
 confirms that only the note needs correction, the runtime advertises only
 the outcome summary and merges that field into the original findings.
-Test a missing or blank draft separately from one that exceeded a format limit.
+Test a missing or blank draft separately from one that exceeded the character limit.
 Both preserve findings, but only the latter can receive a `fallback_summary`
 for a completed, evidenced read. Check the entire result again, including
 identity and task ownership, and retain the runtime's write guard. The scheduler
@@ -237,7 +237,7 @@ lighting results, mutation replay rejection, call budgets, cluster backup/read
 binding before patches, and constrained application health probes.
 
 The Autonomy dashboard (`frontend/components/autonomy/AutonomyDashboard.tsx`)
-shows current work, short public notes and bounded idea pages. The API projects
+shows current work, public results and bounded idea pages. The API projects
 stored state through `frontend/server/autonomy/presentation.ts`; it excludes
 briefings, run history, evidence, recommendations, notes and observed state.
 `frontend/utils/app/autonomyPresentation.ts` bounds legacy text and carries a
@@ -258,10 +258,10 @@ inside the human's Daedalus/Kubernetes environment with partial access. Blocked
 notes give the owner a supported next step and verification in two or three
 sentences. The worker prompt covers this directly. Reuse unchanged handoffs
 and keep evidence and recovery context private.
-`builder/autonomous_agent/src/autonomous_agent/charter.py` enforces note limits
-(one paragraph, at most three sentences, 80 words and 600 characters) plus short
-proposal titles/benefits. Preserve correction feedback and evidence requirements;
-never satisfy brevity by claiming success or replaying a mutation. The release CI
+`builder/autonomous_agent/src/autonomous_agent/charter.py` allows up to 16,000
+characters in the public result. Match the detail and layout to the task.
+Check multiline results in the dashboard, history and discussion. Only later
+model prompts use excerpts. Keep the short proposal fields separate. The release CI
 charter check exercises successive field corrections with the submission tool
 alone, preserves the attempted-write receipt on exhaustion and checks an
 overlapping interactive stream. See [Autonomy](../../../../docs/autonomy.md#validation).
@@ -314,14 +314,18 @@ to a model change.
 For built-in and custom tasks, `builder/runtime/src/autonomy_policy.rs` filters initial
 and discovered schemas. Inspect connection descriptions and the next model
 request. Check an unselected sibling write and an allowed write with verification.
+Try a malformed report immediately after a write. Only authorized reads of the
+affected service and the report tool should remain. Count writes at the target
+and check that the next report contains fresh evidence. A failed read must
+leave the effect unresolved. Exercise both Rust and Python preparation.
 `builder/runtime/src/agent.rs` reports remaining calls after half the budget
 and switches to submission at exhaustion. In the worker, verify that only
 tasks with the selected Kubernetes listing tool get its coverage guidance.
 
 Both chat workflows share six writing rules in the paragraph before the
 answer instructions. Keep the rules within 50 words and preserve the
-exception for awkward or unclear prose. Both workflows default to one
-sentence under 25 words and skip generic disclaimers. Keep a caveat when
+exception for awkward or unclear prose. The default of one sentence under
+25 words applies to interactive chat. Keep a caveat when
 it changes the answer or what the user should do. Requested depth, voice
 and exact formats take precedence. The home workflow answers from a
 sufficient excerpt without looking for the full document. Check both workflows in

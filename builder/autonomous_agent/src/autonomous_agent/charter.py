@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -315,16 +314,18 @@ class Evidence(Contract):
     reference: str = Field(default="", max_length=2048)
 
 
-class SummaryFormatError(ValueError):
-    """Correction text built exclusively from the violated rules' fixed hints."""
+RESULT_CHARACTER_LIMIT = 16_000
 
 
 class ActionOutcome(Contract):
     status: OutcomeStatus
     summary: Annotated[
-        str, StringConstraints(min_length=1, max_length=600, pattern=r"\S")
+        str,
+        StringConstraints(
+            min_length=1, max_length=RESULT_CHARACTER_LIMIT, pattern=r"\S"
+        ),
     ] = Field(
-        description="Give the result in one sentence. For a blocker or partial result, include the gap, the next step and how to verify it. Use one line, at most three sentences and 80 words. Keep diagnostics in evidence or notes."
+        description="The complete user-facing result. Match the task's requested detail and format. Include material findings and unresolved gaps. Keep private diagnostics in evidence or notes."
     )
     reportVersion: Literal[1] = 1
     # The runtime overwrites this field from actual dispatch history.
@@ -340,30 +341,6 @@ class ActionOutcome(Contract):
     observedState: dict = Field(default_factory=dict)
     skipped: list[str] = Field(default_factory=list, max_length=500)
     recommendations: list[Text] = Field(default_factory=list, max_length=20)
-
-    @field_validator("summary")
-    @classmethod
-    def concise_summary(cls, value: str) -> str:
-        # The runtime compares diagnostics to detect a repeated failed repair.
-        # Keep one stable hint per violated rule, independent of the input text.
-        hints = []
-        if "\n" in value or "\r" in value:
-            hints.append("Put the handoff on one line.")
-        if len(value.split()) > 80:
-            hints.append("Shorten the handoff to at most 80 words.")
-        # A time or title inside a sentence is not a sentence boundary.
-        # Keep a final period, and count "p.m. The ..." as two sentences.
-        prose = re.sub(
-            r"\b(?:[ap]\.m|e\.g|i\.e)\.(?=\s+(?:[a-z0-9]|Eastern\b|[ECMP][SD]?T\b))"
-            r"|\b(?:Mr|Mrs|Ms|Dr|Prof|St)\.(?=\s+[A-Z])",
-            "",
-            value,
-        )
-        if len(re.findall(r"[.!?](?:\s+|$)", prose)) > 3:
-            hints.append("Use at most three sentences.")
-        if hints:
-            raise SummaryFormatError(" ".join(hints))
-        return value
 
     @field_validator("evidence")
     @classmethod

@@ -978,6 +978,24 @@ it.each([
   },
 );
 
+it('shows the complete multiline result of a custom automation', async () => {
+  config.responsibilities.automations.rules = [
+    automation('report', 'Weekly report'),
+  ];
+  const task = automationAction('item', 'report', 'completed', 100);
+  const summary =
+    'First finding.\n\n' + 'More detail. '.repeat(100) + '\nFinal finding.';
+  task.outcome = { summary, reportVersion: 1, status: 'completed' };
+  state.actions.item = task;
+  await render();
+  act(() => button('Custom automations').click());
+  const group = container.querySelector('[aria-label="Weekly report"]')!;
+  const result = Array.from(group.querySelectorAll('p')).find(
+    (node) => node.textContent === summary,
+  );
+  expect(result?.classList.contains('whitespace-pre-wrap')).toBe(true);
+});
+
 it('surfaces a failed job inside a completed health report, even in later evidence', async () => {
   const task = automationAction('check', 'cluster', 'completed', 100);
   task.kind = 'cluster_maintenance';

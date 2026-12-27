@@ -89,12 +89,30 @@ def test_recurring_failures_recover_a_previous_checked_method_and_owner_correcti
     assert "OTHER_SCOPE" not in json.dumps(data)
     assert "Result 14." not in json.dumps(data)
     assert "PRIVATE" not in json.dumps(learned)
-    assert "one short sentence" in guide
+    assert "The last report needed a summary correction" in guide
     assert "prerequisite" in guide
     recorded(state, 15, settings=rule())
     guide, data = request(state, check(settings=rule()))
     assert data["runHistory"]["consecutiveSetbacks"] == 0
-    assert "one short sentence" not in guide
+    assert "The last report needed a summary correction" not in guide
+
+
+def test_detailed_reports_are_excerpted_only_in_later_prompts():
+    state = empty_state()
+    previous = recorded(state, 1, settings=rule())
+    previous["feedback"] = {"rating": "helpful", "comment": "Keep the comparison."}
+    report = "Section.\n" * 1000 + "Final finding."
+    previous["outcome"]["summary"] = report
+    recorded(state, 2, "failed", settings=rule())
+    guide, data = request(state, check(settings=rule()))
+    assert "paragraphs or lists" in guide
+    assert "80 words" not in guide and "one line" not in guide
+    excerpt = report[:999] + "…"
+    assert data["recentActions"][1]["outcome"]["summary"] == excerpt
+    assert data["runHistory"]["previousSuccess"]["summary"] == excerpt
+    assert data["runHistory"]["feedback"][0]["summary"] == excerpt
+    assert previous["outcome"]["summary"] == report
+    assert state["actions"][previous["actionId"]]["outcome"]["summary"] == report
 
 
 def test_prior_report_failure_is_scoped_and_no_model_text_becomes_policy():

@@ -40,13 +40,23 @@ pub struct SummaryRepair {
 
 impl SummaryRepair {
     pub fn advertise(tool: &mut ToolDefinition) {
-        tool.description = "Send only outcome.summary in one short paragraph. The original findings are saved for this correction.".into();
+        // Use the requesting worker's limit, including during a mixed rollout.
+        let outcome = &tool.parameters["properties"]["outcome"];
+        let outcome = outcome["$ref"]
+            .as_str()
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| tool.parameters.pointer(pointer))
+            .unwrap_or(outcome);
+        let mut summary = json!({"type":"string","minLength":1,"pattern":r"\S"});
+        if let Some(limit) = outcome["properties"]["summary"]["maxLength"].as_u64() {
+            summary["maxLength"] = json!(limit);
+        }
+        tool.description = "Send only outcome.summary. Preserve the requested detail and any unresolved gaps. All other fields are saved.".into();
         tool.parameters = json!({
             "type":"object", "additionalProperties":false, "required":["outcome"],
             "properties":{"outcome":{
                 "type":"object","additionalProperties":false,"required":["summary"],
-                "properties":{"summary":{"type":"string","minLength":1,"maxLength":600,
-                    "description":"One line, at most three sentences and 80 words."}}
+                "properties":{"summary":summary}
             }}
         });
     }
@@ -111,6 +121,26 @@ pub fn definition(body: &Value, autonomy: bool) -> Result<Option<ToolDefinition>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn correction_uses_the_callers_summary_limit() {
+        for limit in [600, 16000] {
+            let schema = json!({
+                "type":"object","additionalProperties":false,
+                "properties":{"outcome":{"$ref":"#/$defs/ActionOutcome"}},
+                "$defs":{"ActionOutcome":{"type":"object","properties":{
+                    "summary":{"type":"string","maxLength":limit}
+                }}}
+            });
+            let mut tool = definition(&json!({"autonomy_output_schema":schema}), true)
+                .unwrap()
+                .unwrap();
+            SummaryRepair::advertise(&mut tool);
+            let field = &tool.parameters["properties"]["outcome"]["properties"]["summary"];
+            assert_eq!(field["maxLength"], limit);
+            assert_eq!(field["pattern"], r"\S");
+        }
+    }
 
     #[test]
     fn whitespace_only_required_text_fails_the_worker_schema_pattern() {

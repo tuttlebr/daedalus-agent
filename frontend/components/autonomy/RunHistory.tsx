@@ -38,7 +38,7 @@ export function RunInformation({
   const uncertain = uncertainEffect(result.status, result);
   return (
     <div className="space-y-2 text-sm">
-      <p className="whitespace-pre-line leading-relaxed">
+      <p className="whitespace-pre-wrap break-words leading-relaxed">
         {result.summary || 'Summary unavailable'}
       </p>
       <dl className="space-y-1">

@@ -26,6 +26,20 @@ pub fn is_error(content: &str) -> bool {
         || content.starts_with("Tool failed (")
 }
 
+/// Both executors return an empty list for a miss or disabled memory.
+/// Neither can provide evidence of an earlier retain.
+pub fn has_matches(content: &str) -> bool {
+    content
+        .strip_prefix("Memories as a JSON:")
+        .and_then(|payload| serde_json::from_str::<Value>(payload).ok())
+        .and_then(|value| {
+            value
+                .as_array()
+                .map(|rows| rows.iter().any(Value::is_object))
+        })
+        .unwrap_or(false)
+}
+
 pub fn validate(raw: &Value) -> Result<()> {
     let mut compatible = raw.clone();
     if let Some(map) = compatible.as_object_mut() {
@@ -443,6 +457,15 @@ mod tests {
     };
     use std::sync::Arc;
     use tokio::sync::Mutex;
+
+    #[test]
+    fn memory_verification_needs_recalled_records() {
+        assert!(!has_matches("Memories as a JSON: \n[]"));
+        assert!(!has_matches(ADDED));
+        assert!(!has_matches(RECALL_UNAVAILABLE));
+        let records = recall_result(json!({"results":[{"text":"fixture"}]}), 5).unwrap();
+        assert!(has_matches(&records));
+    }
 
     #[test]
     fn memory_failures_are_distinct_from_receipts_and_recalled_text() {

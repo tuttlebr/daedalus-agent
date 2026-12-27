@@ -1,6 +1,6 @@
 # Autonomy
 
-The Autonomy tab shows the latest short note for each area, current work and
+The Autonomy tab shows the latest result for each area, current work and
 paged ideas behind a closed **Ideas** control. **Add automation** also starts
 closed, leaving current results in view. A blocked task explains what is affected, what the human can do,
 and how to verify the fix in two or three sentences. The agent runs inside a
@@ -141,16 +141,19 @@ for review before **Apply JSON**. Omitted fields are preserved, invalid fields
 are rejected, and failed saves retain the upload for retry. JSON configures built-in responsibilities and custom tasks through the same
 schema. Tool availability and service permissions are checked again at execution.
 
-Workers receive writing guidance in the task prompt. Publication validation limits
-outcome notes to one paragraph, three sentences, 80 words and 600 characters.
-Routine success can use one sentence; blockers should name a supported owner
-step and verification. Proposal titles allow ten words/80 characters and benefits
-35 words/240 characters. A rejected standalone charter report gets up to two
+The saved task determines the detail and format of the result. A routine check
+can use one sentence. A report can include paragraphs, lists, sources and
+qualifications. Put the complete public answer in `outcome.summary`, up to
+16,000 characters. The dashboard, run history and new chat discussions preserve
+the text and line breaks. For a blocker, explain the impact, the next step and
+how to check it worked. Proposal titles allow ten words and 80 characters.
+Benefits allow 35 words and 240 characters.
+
+A rejected standalone charter report gets up to two
 correction attempts using only the submission tool and the evidence already
 collected. Submitting the same invalid draft twice stops correction. If a
 read-only task has no safe fallback, a changed draft can use the remaining
-attempt even when it breaks the same rule. For example, shortening five
-sentences to four still leaves one sentence to cut. After a write attempt,
+attempt even when it breaks the same rule. After a write attempt,
 a repeated error ends correction even when the draft changed.
 
 The validator also checks which observations belong to the task. For example,
@@ -167,7 +170,7 @@ allowing this repair. The runtime checks the combined report against the
 original schema. A revision cannot silently remove a game or calendar event.
 
 A missing, blank or non-text note requires a valid replacement. Only a draft
-that exceeds a format limit can qualify for a [fallback note](#fallback-notes)
+that exceeds the character limit can qualify for a [fallback note](#fallback-notes)
 after correction ends.
 
 For other exhausted reports, the backend sends an error event
@@ -230,11 +233,12 @@ After two consecutive setbacks it checks the missing prerequisite first and
 looks for another permitted approach. A clean completion resets the streak.
 
 If a report needed a correction, the next matching check gets specific
-guidance for writing a short note or validating the report. A clean report
+guidance for checking the result field or validating the report. A clean report
 ends that reminder. The worker derives these signals from stored outcomes,
 including corrections on successful runs. It never uses a rejected draft as
 an example. Feedback and past results cannot authorize changes, verify a
-write, clear a hold or alter a schedule.
+write, clear a hold or alter a schedule. The worker includes at most 1,000
+characters of each prior result in later prompts. It keeps the full saved text.
 
 The improvement review gets counts for up to 30 attempts per responsibility,
 up to six recent action summaries per area, settings and continuity notes.
@@ -269,7 +273,7 @@ enabled rule that is within its configured days and months.
 
 Choose **Discuss in chat** beneath a result to open a saved conversation for
 that attempt. The server looks up the run under the signed-in account and copies
-its timestamp, status, short result and up to three evidence descriptions. Raw
+its timestamp, status, full public result and up to three evidence descriptions. Raw
 service responses and evidence reference fields stay in the run record.
 Reopening the same result returns the same chat. While a retry is running, the
 button still opens the completed attempt shown in the dashboard. A result whose
@@ -314,7 +318,7 @@ Following a task starts with its current result marked seen. If the task has
 never run, its first result counts as a change. The comparison uses the status
 and the public note. A new timestamp alone stays quiet, but different wording
 can trigger a notice. Multiple changes between visits collapse to the current
-result. The worker preserves the latest short note for each saved rule beyond
+result. The worker preserves the latest result for each saved rule beyond
 the detailed history limit, subject to the one-year cutoff. Once the full run
 expires, the note remains readable but cannot start a new discussion.
 
@@ -462,6 +466,16 @@ service before accepting completed or partial status. The agent still must
 compare that evidence with the intended result; a successful read alone does not
 establish application recovery.
 
+If the agent tries to finish too soon, the runtime closes write access for
+the rest of the run. It offers the report tool and only authorized reads of
+services that still need verification. This check comes before correcting
+report fields. It uses the remaining tool and iteration budgets, with one
+turn per outstanding service and one spare turn for a failed read. For
+`add_memory`, use `get_memory` after the last write to check the saved facts.
+An earlier search, an empty result or a write acknowledgement cannot verify
+the change. When the reads finish, the agent submits a fresh report using the
+new evidence. If verification is unavailable, report the effect as uncertain.
+
 Custom tasks also retain their own notes and recent outcomes. Editing a rule
 invalidates queued work from its previous configuration; removal cancels pending
 work and stops an active request. An uncertain result, or a failed run that
@@ -477,7 +491,7 @@ confirmation cannot release a newer attempt. Other rules continue independently.
 
 After [report correction](#validation) ends, a completed read with evidence
 can use a factual note based on the saved findings. The original note must
-have exceeded a line, word, sentence or character limit. Attempted changes,
+have exceeded the character limit. Attempted changes,
 skipped work and recommendations rule out a fallback. This applies to sports
 and calendar discovery, system health, learning and custom checks. A discovery
 count describes the returned observations, including an empty result. The
@@ -581,7 +595,9 @@ correction of invalid fields, timestamps, source URLs, duplicate identities,
 missing evidence, event ordering and oversized observed state. Successful
 reports also pass through the scheduler. The check covers task ownership and
 recovery of completed checks after repeated formatting errors. It verifies
-that a summary correction cannot remove an observation or repeat a write. Correction
+that a summary correction cannot remove an observation or repeat a write.
+The memory and calendar cases exercise a premature report, a blocked extra
+write, missing and failed reads, and verification across two services. Correction
 reuses completed research within the same run. Three successive worker runs
 verify that the next request includes the correction and rating, then drops
 the reminder after a clean report and omits the cleared rating.

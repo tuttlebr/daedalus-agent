@@ -124,7 +124,10 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
           runId = prefix + '-' + status;
         const summary =
           status === 'completed'
-            ? 'Tuesday’s check found one event.'
+            ? Array.from(
+                { length: 60 },
+                (_, i) => `Day ${i + 1} had one event.`,
+              ).join('\n')
             : 'The calendar account needs to be reconnected.';
         state.runs.push({
           id: runId,
@@ -186,7 +189,10 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         );
         expect(request.toolsDisabled).toBe(true);
         expect(messagesForNat.at(-2).content).toContain(runId);
-        expect(messagesForNat.at(-2).content).toContain(summary);
+        expect(convo.discussion.note).toContain(summary);
+        expect(messagesForNat.at(-2).content).toContain(
+          JSON.stringify(convo.discussion.note),
+        );
         expect(messagesForNat.at(-2).content).not.toContain('"result":');
         await finalizeSuccess(job, request, summary, []);
         expect(

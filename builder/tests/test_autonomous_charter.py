@@ -5,7 +5,12 @@ from copy import deepcopy
 from datetime import datetime
 
 import pytest
-from autonomous_agent.charter import CalendarEvent, CharterConfig, CharterOutput
+from autonomous_agent.charter import (
+    RESULT_CHARACTER_LIMIT,
+    CalendarEvent,
+    CharterConfig,
+    CharterOutput,
+)
 from autonomous_agent.prompt import (
     fallback_summary,
     parse_structured_output,
@@ -385,7 +390,7 @@ def test_discovery_note_requires_a_complete_task_and_only_a_format_error(
         "outcome": {
             "status": "completed",
             "evidence": [{"description": "Checked"}],
-            "summary": "One. Two. Three. Four.",
+            "summary": "x" * (RESULT_CHARACTER_LIMIT + 1),
             **overrides,
         },
         **observations,
@@ -714,34 +719,35 @@ def test_briefings_are_retired_even_with_old_settings_and_pending_work(when):
 
 
 @pytest.mark.parametrize(
-    ("note", "limits"),
+    "text",
     [
-        ("word " * 81, {"80 words"}),
-        ("x" * 601, {"600 characters"}),
-        ("Blocked.\nLogs follow.", {"one line"}),
-        ("First. Second. Third. Fourth.", {"three sentences"}),
-        (
-            "First.\r\nSecond. Third. Fourth. " + "word " * 81,
-            {"one line", "80 words", "three sentences"},
-        ),
+        "First. Second. Third. Fourth. Fifth.",
+        "Inspection results\n\n- First area\n- Second area\n"
+        + "Findings. " * 120
+        + "End.",
+        "🌲" * RESULT_CHARACTER_LIMIT,
     ],
 )
-def test_public_notes_report_only_violated_limits(note, limits):
+def test_public_results_allow_the_requested_detail_and_structure(text):
+    report = {"outcome": {"status": "deferred", "summary": text}}
+    assert parse_structured_output(json.dumps(report)).outcome.summary == text
+
+
+def test_result_too_large_reports_the_limit_without_echoing_content():
+    note = "PRIVATE" + "x" * RESULT_CHARACTER_LIMIT
     with pytest.raises(ValueError) as error:
         parse_structured_output(
             json.dumps({"outcome": {"status": "deferred", "summary": note}})
         )
-    assert {
-        rule
-        for rule in ("one line", "80 words", "three sentences", "600 characters")
-        if rule in str(error.value)
-    } == limits
-    assert note not in str(error.value)
+    assert f"{RESULT_CHARACTER_LIMIT} characters" in str(error.value)
+    assert "PRIVATE" not in str(error.value)
 
 
 @pytest.mark.parametrize("status", ["completed", "partial"])
 def test_invalid_summary_and_omitted_evidence_both_reach_the_first_correction(status):
-    report = {"outcome": {"status": status, "summary": "One. Two. Three. Four."}}
+    report = {
+        "outcome": {"status": status, "summary": "x" * (RESULT_CHARACTER_LIMIT + 1)}
+    }
     with pytest.raises(ValueError) as error:
         parse_structured_output(json.dumps(report))
     assert "/outcome/summary" in str(error.value)
@@ -785,20 +791,6 @@ def test_partial_lighting_handoff_keeps_unavailable_devices_explicit():
     )
     assert result.outcome.status == "partial"
     assert "offline" in result.outcome.summary
-
-
-def test_time_abbreviations_do_not_split_a_sentence():
-    text = (
-        "The check ran at 9 a.m. Eastern. The service answered. Check again tomorrow."
-    )
-    assert output(outcome={"status": "failed", "summary": text}).outcome.summary == text
-    with pytest.raises(ValidationError, match="three sentences"):
-        output(
-            outcome={
-                "status": "failed",
-                "summary": "Check at 9 p.m. Try again. Wait. Check status.",
-            }
-        )
 
 
 def test_new_discovery_rechecks_only_proven_unattempted_calendar_work():

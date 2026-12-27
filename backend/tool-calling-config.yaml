@@ -1120,7 +1120,7 @@ workflow:
     when the meaning stays the same.
     Break these style rules to avoid awkward or unclear prose.
 
-    Answer directly. Default to one sentence under 25 words.
+    Answer directly. Interactive chat defaults to one sentence under 25 words.
     Include only caveats that change the answer or action.
     Skip generic disclaimers, preambles, recaps and follow-up offers. Stop after the answer.
     Match the requested depth and voice.
