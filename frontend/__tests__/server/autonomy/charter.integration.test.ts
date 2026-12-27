@@ -212,5 +212,37 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
       expect(new Set(ids).size).toBe(1);
       expect(Object.keys((await store.getState(user)).actions)).toHaveLength(1);
     });
+    it('deduplicates simultaneous Run Now requests without moving the interval', async () => {
+      const user = 'manual-' + crypto.randomUUID();
+      users.push(user);
+      await store.saveConfig(user, {
+        responsibilities: {
+          automations: {
+            rules: [
+              {
+                id: 'weather',
+                title: 'Weather',
+                instructions: 'Check the forecast.',
+                allowedTools: ['weather'],
+              },
+            ],
+          },
+        },
+      });
+      const state = store.emptyState();
+      state.schedules['automation:weather'] = Date.now() - 300000;
+      await redis
+        .getRedis()
+        .set(store.autonomyKey(user, 'state'), JSON.stringify(state));
+      const ids = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          store.requestAutomation(user, 'weather'),
+        ),
+      );
+      expect(new Set(ids).size).toBe(1);
+      const updated = await store.getState(user);
+      expect(Object.keys(updated.actions)).toEqual([ids[0]]);
+      expect(updated.schedules).toEqual(state.schedules);
+    });
   },
 );

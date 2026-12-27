@@ -4,9 +4,14 @@ import json
 from datetime import datetime
 
 import pytest
-from autonomous_agent.charter import AutomationRule, CharterConfig, task_enabled
+from autonomous_agent.charter import (
+    AutomationRule,
+    CharterConfig,
+    revision,
+    task_enabled,
+)
 from autonomous_agent.prompt import build_messages
-from autonomous_agent.scheduling import empty_state, prune, schedule, select_due
+from autonomous_agent.scheduling import action, empty_state, prune, schedule, select_due
 from pydantic import ValidationError
 
 
@@ -28,6 +33,99 @@ def config(**settings):
         )
     ]
     return result
+
+
+def queue_manual(state, cfg, now):
+    rule = cfg.responsibilities.automations.rules[0]
+    task = action(
+        "automation",
+        "manual",
+        now,
+        payload={
+            "manual": True,
+            "ruleId": rule.id,
+            "title": rule.title,
+            "scheduledAt": now,
+            "ruleRevision": revision(rule.model_dump()),
+        },
+    )
+    state["actions"][task["id"]] = task
+    return task
+
+
+@pytest.mark.parametrize("daily", [False, True])
+def test_run_now_outside_calendar_window_preserves_next_regular_start(daily):
+    cfg = config(dailyTimes=["08:00"] if daily else [], weekdays=[0], months=[11])
+    state = empty_state()
+    saturday = ms("2026-10-31T13:00:00-04:00")
+    monday = ms("2026-11-02T08:00:00-05:00")
+    task = queue_manual(state, cfg, saturday)
+    # A busy worker can pick up a manual run after the daily catch-up window.
+    now = saturday + 20 * 60000
+    schedule(state, cfg, now)
+    assert select_due(state, cfg, now) == task
+    assert task_enabled(cfg, "automation", task["payload"], now)
+    guide, data = build_messages(config=cfg, task=task, state=state, timestamp=now)
+    assert "owner requested this run now" in guide["content"]
+    assert json.loads(data["content"])["settings"]["allowedTools"] == [
+        "nws_weather_tool"
+    ]
+    task.update(status="completed", updatedAt=now)
+    schedule(state, cfg, now + 1)
+    assert not state["schedules"]
+    assert select_due(state, cfg, now + 1) is None
+    schedule(state, cfg, monday)
+    scheduled = select_due(state, cfg, monday)
+    assert scheduled["id"] != task["id"]
+    assert "manual" not in scheduled["payload"]
+    assert state["schedules"] == {"automation:weather": monday}
+
+
+@pytest.mark.parametrize("duration", [1000, 90000])
+def test_manual_check_does_not_restart_an_interval_even_when_it_overlaps(duration):
+    cfg = config(intervalSeconds=300)
+    state = empty_state()
+    first = ms("2026-11-09T08:00:00-05:00")
+    schedule(state, cfg, first)
+    select_due(state, cfg, first)["status"] = "completed"
+    start = first + 240000
+    manual = queue_manual(state, cfg, start)
+    schedule(state, cfg, start)
+    assert select_due(state, cfg, start) == manual
+    assert state["schedules"] == {"automation:weather": first}
+    manual.update(status="completed", updatedAt=start + duration)
+    now = max(start + duration, first + 300000)
+    schedule(state, cfg, now)
+    second = select_due(state, cfg, now)
+    assert second["dueAt"] == first + 300000
+    second.update(status="completed")
+    schedule(state, cfg, first + 599999)
+    assert select_due(state, cfg, first + 599999) is None
+    schedule(state, cfg, first + 600000)
+    assert select_due(state, cfg, first + 600000)["dueAt"] == first + 600000
+
+
+def test_manual_task_cannot_bypass_pauses_edits_holds_or_removal():
+    cfg = config(weekdays=[6])
+    state = empty_state()
+    now = ms("2026-11-09T08:00:00-05:00")
+    task = queue_manual(state, cfg, now)
+    area = cfg.responsibilities.automations
+    for settings in (cfg, area, area.rules[0]):
+        settings.enabled = False
+        assert not task_enabled(cfg, "automation", task["payload"], now)
+        assert select_due(state, cfg, now) is None
+        settings.enabled = True
+    state["actions"]["held"] = {**task, "id": "held", "status": "uncertain"}
+    assert select_due(state, cfg, now) is None
+    del state["actions"]["held"]
+    area.rules[0].instructions = "Different task."
+    schedule(state, cfg, now)
+    assert task["status"] == "cancelled"
+    task = queue_manual(state, cfg, now)
+    area.rules.clear()
+    schedule(state, cfg, now)
+    assert task["status"] == "cancelled"
 
 
 def test_independent_rules_schedule_once_and_keep_scoped_instructions():

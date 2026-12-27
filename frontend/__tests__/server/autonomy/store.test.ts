@@ -9,6 +9,7 @@ import {
   emptyState,
   getConfig,
   getState,
+  requestAutomation,
   requestResponsibility,
   saveAutomationPlan,
   saveConfig,
@@ -209,6 +210,119 @@ it('rejects manual runs of paused responsibilities', async () => {
   });
   await expect(requestResponsibility('alice', 'calendar')).rejects.toThrow();
 });
+
+const forecast = {
+  id: 'weather',
+  title: 'Prévision 🌦',
+  instructions: '\u0085  Check today’s forecast.\n',
+  allowedTools: ['weather'],
+  dailyTimes: ['08:00'],
+  weekdays: [0],
+  months: [11],
+};
+
+it('queues only the requested saved revision off cycle and leaves every schedule untouched', async () => {
+  const config = await saveConfig('alice', {
+    responsibilities: {
+      automations: { rules: [forecast, { ...forecast, id: 'other' }] },
+    },
+  });
+  const state = emptyState();
+  state.schedules = { 'automation:weather': 123, 'automation:other': 456 };
+  const key = autonomyKey('alice', 'state');
+  mock.data.set(key, JSON.stringify(state));
+  mock.publish.mockClear();
+  expect(await requestAutomation('bob', 'weather')).toBeNull();
+  expect(await requestAutomation('alice', 'missing')).toBeNull();
+  expect(await requestAutomation('alice', 'weather', ['clock'])).toBeNull();
+  expect(mock.publish).not.toHaveBeenCalled();
+  const id = (await requestAutomation('alice', 'weather', ['weather']))!;
+  expect(mock.publish).toHaveBeenCalledWith(
+    'alice',
+    expect.objectContaining({ type: 'autonomy_status' }),
+  );
+  const next = await getState('alice');
+  expect(Object.keys(next.actions)).toEqual([id]);
+  const task = next.actions[id];
+  expect(task).toMatchObject({
+    kind: 'automation',
+    responsibility: 'automations',
+    status: 'pending',
+    attempts: 0,
+    dueAt: task.createdAt,
+  });
+  expect(task.payload).toEqual({
+    ruleId: forecast.id,
+    title: forecast.title,
+    // charter.revision on the normalized Python AutomationRule, including defaults.
+    ruleRevision: 'b274e9750a27865f25ff21a8cfc5158b',
+    scheduledAt: task.createdAt,
+    manual: true,
+  });
+  expect(next.schedules).toEqual(state.schedules);
+  expect(await requestAutomation('alice', 'weather')).toBe(id);
+  task.status = 'running';
+  mock.data.set(key, JSON.stringify(next));
+  expect(await requestAutomation('alice', 'weather')).toBe(id);
+  expect(await getState('alice')).toEqual(next);
+  expect(await getConfig('alice')).toEqual(config);
+});
+
+it('respects every pause, unresolved effects, pending retries and queue capacity', async () => {
+  const user = 'alice';
+  const save = (enabled: boolean, area: boolean, rule: boolean) =>
+    saveConfig(user, {
+      enabled,
+      maxPendingActions: 10,
+      responsibilities: {
+        automations: { enabled: area, rules: [{ ...forecast, enabled: rule }] },
+      },
+    });
+  for (const [enabled, area, rule] of [
+    [false, true, true],
+    [true, false, true],
+    [true, true, false],
+  ]) {
+    await save(enabled, area, rule);
+    expect(await requestAutomation(user, 'weather')).toBeNull();
+  }
+  expect(await getState(user)).toEqual(emptyState());
+  await save(true, true, true);
+  const id = (await requestAutomation(user, 'weather'))!;
+  const state = await getState(user);
+  const action = state.actions[id];
+  const persist = () =>
+    mock.data.set(autonomyKey(user, 'state'), JSON.stringify(state));
+  delete action.payload.manual;
+  action.dueAt = Date.now() + 60000;
+  persist();
+  expect(await requestAutomation(user, 'weather')).toBe(id);
+  expect(await getState(user)).toEqual(state);
+  for (const status of ['uncertain', 'failed'] as const) {
+    action.status = status;
+    action.outcome = {
+      status,
+      summary: 'Check first.',
+      mutationAttempted: true,
+    };
+    persist();
+    expect(await requestAutomation(user, 'weather')).toBeNull();
+    expect(await getState(user)).toEqual(state);
+  }
+  action.runId = action.verifiedRunId = 'reviewed';
+  for (let index = 0; index < 10; index++) {
+    state.actions[index] = {
+      ...action,
+      id: String(index),
+      status: 'pending',
+      payload: { ruleId: 'other' },
+    };
+  }
+  persist();
+  await expect(requestAutomation(user, 'weather')).rejects.toThrow(/capacity/);
+  expect(await getState(user)).toEqual(state);
+});
+
 it('cancels pending work and signals running work without claiming its effects were undone', async () => {
   const id = await requestResponsibility('alice', 'cluster');
   expect(await cancelAction('alice', id)).toBe(true);

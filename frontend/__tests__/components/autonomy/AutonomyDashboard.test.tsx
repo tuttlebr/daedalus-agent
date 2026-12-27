@@ -554,6 +554,60 @@ function automationAction(
     },
   };
 }
+it('runs just the selected custom task and keeps its regular schedule visible', async () => {
+  config.responsibilities.automations.rules = [
+    automation('weather', 'Forecast'),
+    automation('second', 'Other task'),
+  ];
+  await render();
+  act(() => button('Custom automations').click());
+  const run = () => button('Run Now · Forecast');
+  expect(run().textContent).toBe('Run Now');
+  const pending = deferred<Response>();
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
+  act(() => run().click());
+  expect(run().getAttribute('aria-busy')).toBe('true');
+  expect(run().disabled).toBe(true);
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/autonomy/state',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        operation: 'run',
+        responsibility: 'automations',
+        ruleId: 'weather',
+      }),
+    }),
+  );
+  state.actions.manual = {
+    ...automationAction('manual', 'weather', 'completed', Date.now()),
+    status: 'pending',
+    outcome: null,
+  };
+  await act(async () => pending.resolve(response({ id: 'manual' })));
+  expect(container.textContent).toContain(
+    'Forecast queued. The regular schedule is unchanged.',
+  );
+  expect(container.textContent).toContain('At 02:00 Eastern');
+  expect(run().disabled).toBe(true);
+  expect(button('Run Now · Other task').disabled).toBe(false);
+  state.actions.manual.status = 'running';
+  await act(async () => button('Refresh').click());
+  expect(run().disabled).toBe(true);
+  expect(button('Stop action').disabled).toBe(false);
+  state.actions.manual.status = 'cancelled';
+  await act(async () => button('Refresh').click());
+  expect(run().disabled).toBe(false);
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ error: 'Task is on hold.' }, { status: 409 }),
+  );
+  await act(async () => run().click());
+  expect(
+    container.querySelector('[aria-label="Forecast"]')!.textContent,
+  ).toContain('Task is on hold.');
+  expect(run().disabled).toBe(false);
+});
+
 it('distinguishes an empty automation list from a saved task awaiting its first run', async () => {
   await render();
   act(() => button('Custom automations').click());
@@ -744,6 +798,7 @@ it('binds confirmation to the displayed attempt and requires checking again afte
   await render();
   act(() => button('Custom automations').click());
   expect(container.textContent).toContain('On hold until verified');
+  expect(button('Run Now · Pod cleanup').disabled).toBe(true);
   expect(button('Clear hold').disabled).toBe(true);
   const check = () =>
     container.querySelector<HTMLInputElement>(
@@ -912,6 +967,7 @@ it('lets a personal account review saved tasks before opting in, with no built-i
   expect(container.textContent).toContain('Morning forecast');
   expect(container.textContent).not.toContain('System health');
   expect(container.textContent).not.toContain('Check now');
+  expect(button('Run Now · Morning forecast').disabled).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(2);
   await act(async () => button('Enable my automations').click());
   expect(fetch).toHaveBeenCalledWith(
@@ -928,6 +984,7 @@ it('lets a personal account review saved tasks before opting in, with no built-i
   );
   worker.active = true;
   await act(async () => button('Refresh').click());
+  expect(button('Run Now · Morning forecast').disabled).toBe(false);
   await act(async () => button('Turn off scheduling').click());
   expect(fetch).toHaveBeenCalledWith(
     '/api/autonomy/state',
@@ -1058,10 +1115,12 @@ it('distinguishes pause scopes, pending changes and a rejected individual pause'
   expect(button('Resume all automations')).toBeTruthy();
   const group = container.querySelector('[aria-label="Forecast"]')!;
   expect(group.textContent).toContain('Paused globally');
+  expect(button('Run Now · Forecast').disabled).toBe(true);
   config.enabled = true;
   config.responsibilities.automations.enabled = false;
   await act(async () => button('Refresh').click());
   expect(group.textContent).toContain('Paused by category');
+  expect(button('Run Now · Forecast').disabled).toBe(true);
   expect(button('Resume Custom automations category')).toBeTruthy();
   const hold = deferred<Response>();
   vi.mocked(fetch).mockImplementationOnce(() => hold.promise);
@@ -1078,6 +1137,7 @@ it('distinguishes pause scopes, pending changes and a rejected individual pause'
   config.responsibilities.automations.rules[0].enabled = false;
   await act(async () => button('Refresh').click());
   expect(group.textContent).toContain('Paused individually');
+  expect(button('Run Now · Forecast').disabled).toBe(true);
   expect(button('Resume task Forecast')).toBeTruthy();
 });
 
@@ -1093,6 +1153,7 @@ it('keeps the exact schedule through an edit and preserves the draft after a fai
   await render();
   act(() => button('Custom automations').click());
   act(() => button('Edit Forecast').click());
+  expect(button('Run Now · Forecast').disabled).toBe(true);
   const title = container.querySelector<HTMLInputElement>(
     'input[name="title"]',
   )!;

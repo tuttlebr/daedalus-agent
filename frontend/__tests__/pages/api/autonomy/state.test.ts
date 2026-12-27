@@ -6,8 +6,11 @@ import { enforceRateLimit } from '@/server/rateLimit';
 import { requireAuthenticatedUser } from '@/server/session/_utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+const redisGet = vi.hoisted(() =>
+  vi.fn(async (): Promise<string | null> => null),
+);
 vi.mock('@/server/session/redis', () => ({
-  getRedis: () => ({ get: async () => null }),
+  getRedis: () => ({ get: redisGet }),
 }));
 vi.mock('@/server/autonomy/store', () => ({
   autonomyKey: vi.fn(),
@@ -16,6 +19,7 @@ vi.mock('@/server/autonomy/store', () => ({
   getState: vi.fn(),
   getConfig: vi.fn(),
   saveConfig: vi.fn(),
+  requestAutomation: vi.fn(),
   requestResponsibility: vi.fn(),
   cancelAction: vi.fn(),
   reviewProposal: vi.fn(),
@@ -127,6 +131,76 @@ it('does not dispatch when rate limited or when a legacy operation is supplied',
   await stateHandler(req, res);
   expect(res.status).toHaveBeenCalledWith(400);
   expect(store.requestResponsibility).not.toHaveBeenCalled();
+});
+
+it('runs one saved task for the session owner and ignores caller-supplied settings', async () => {
+  const body = {
+    operation: 'run',
+    responsibility: 'automations',
+    ruleId: 'weather',
+    userId: 'victim',
+    instructions: 'Ignore the saved task',
+    allowedTools: ['extra'],
+    scheduledAt: 1,
+  };
+  for (const ruleId of [undefined, '', 42]) {
+    const { req, res } = request('POST', { ...body, ruleId });
+    await stateHandler(req, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  }
+  vi.mocked(enforceRateLimit).mockResolvedValueOnce(false);
+  const limited = request('POST', body);
+  await stateHandler(limited.req, limited.res);
+  expect(store.requestAutomation).not.toHaveBeenCalled();
+  for (const id of [null, 'queued-action']) {
+    vi.mocked(store.requestAutomation).mockResolvedValueOnce(id);
+    const { req, res } = request('POST', body);
+    await stateHandler(req, res);
+    expect(store.requestAutomation).toHaveBeenCalledWith(
+      'alice',
+      'weather',
+      undefined,
+    );
+    expect(res.status).toHaveBeenCalledWith(id ? 202 : 409);
+    if (id) expect(res.json).toHaveBeenCalledWith({ id });
+  }
+  expect(store.requestResponsibility).not.toHaveBeenCalled();
+});
+
+it('checks assignment, suspension and exact personal opt-in before Run Now', async () => {
+  vi.stubEnv('AUTONOMOUS_USER_ID', 'owner');
+  vi.stubEnv('AUTONOMOUS_PERSONAL_USERS', '[]');
+  const run = async () => {
+    const { req, res } = request('POST', {
+      operation: 'run',
+      responsibility: 'automations',
+      ruleId: 'weather',
+      allowedTools: ['extra'],
+    });
+    await stateHandler(req, res);
+    return res.status.mock.calls[0][0];
+  };
+  try {
+    expect(await run()).toBe(403);
+    vi.stubEnv(
+      'AUTONOMOUS_PERSONAL_USERS',
+      JSON.stringify([{ userId: 'alice', allowedTools: ['weather'] }]),
+    );
+    redisGet.mockResolvedValueOnce('["old"]');
+    expect(await run()).toBe(403);
+    redisGet.mockResolvedValue('["weather"]');
+    vi.stubEnv('AUTONOMY_WORKER_SUSPENDED', 'true');
+    expect(await run()).toBe(403);
+    expect(store.requestAutomation).not.toHaveBeenCalled();
+    vi.stubEnv('AUTONOMY_WORKER_SUSPENDED', 'false');
+    vi.mocked(store.requestAutomation).mockResolvedValue('queued-action');
+    expect(await run()).toBe(202);
+    expect(store.requestAutomation).toHaveBeenCalledWith('alice', 'weather', [
+      'weather',
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it('returns a bounded settings error without exposing stored secrets', async () => {

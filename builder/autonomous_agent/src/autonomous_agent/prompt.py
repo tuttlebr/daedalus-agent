@@ -531,6 +531,11 @@ def build_messages(
             if name in state["notes"]
         }
     guide = TASKS[kind]
+    if kind == "automation" and payload.get("manual") is True:
+        guide += """
+The owner requested this run now. Schedule fields control automatic starts only.
+Still check every condition in the saved instructions before acting.
+"""
     if prior_effects:
         context["priorEffects"] = prior_effects
         guide += """

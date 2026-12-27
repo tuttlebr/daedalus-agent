@@ -14,6 +14,7 @@ import {
   verifyAutomation,
   getConfig,
   getState,
+  requestAutomation,
   requestResponsibility,
 } from '@/server/autonomy/store';
 import {
@@ -125,21 +126,39 @@ export default async function handler(
           });
         return res.status(200).json({});
       }
-      if (
-        req.body?.operation === 'run' &&
-        policy &&
-        (policy.scope !== 'primary' || policy.suspended)
-      )
-        return res
-          .status(403)
-          .json({ error: 'No worker is available for this check.' });
-      if (req.body?.operation === 'run')
-        return res.status(202).json({
-          id: await requestResponsibility(
+      if (req.body?.operation === 'run') {
+        const { responsibility, ruleId } = req.body;
+        const custom = responsibility === 'automations';
+        const worker = await workerStatus(session.username, policy);
+        if (
+          worker?.suspended ||
+          worker?.scope === 'unassigned' ||
+          (worker?.scope === 'personal' && (!custom || !worker.active))
+        )
+          return res
+            .status(403)
+            .json({ error: 'No worker is available for this check.' });
+        if (custom) {
+          if (typeof ruleId !== 'string' || !ruleId.trim())
+            return res
+              .status(400)
+              .json({ error: 'Choose a saved automation.' });
+          const id = await requestAutomation(
             session.username,
-            req.body.responsibility,
-          ),
+            ruleId,
+            worker?.scope === 'personal' ? worker.allowedTools : undefined,
+          );
+          if (!id)
+            return res.status(409).json({
+              error:
+                'Refresh Autonomy and check this task for pauses, unavailable tools or a verification hold.',
+            });
+          return res.status(202).json({ id });
+        }
+        return res.status(202).json({
+          id: await requestResponsibility(session.username, responsibility),
         });
+      }
       if (
         req.body?.operation === 'verify' &&
         req.body.confirmed === true &&

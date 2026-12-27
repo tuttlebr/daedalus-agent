@@ -253,6 +253,13 @@ While visible, the dashboard reloads through the authenticated API on
 bounded note and optional display fields. `frontend/server/chat/submission.ts`
 uses the stored run ID and note for follow-ups and keeps tools disabled.
 
+**Run Now** in `frontend/components/autonomy/RuleInventory.tsx` queues one saved
+custom task through `requestAutomation` in `frontend/server/autonomy/store.ts`.
+Keep its rule revision aligned with `revision` in
+`builder/autonomous_agent/src/autonomous_agent/charter.py`. Check a manual
+run outside the calendar window and the next regular start. The worker still
+enforces pauses, holds, revisions, personal scheduling and the saved tools.
+
 In `builder/autonomous_agent/src/autonomous_agent/prompt.py`, tasks know they run
 inside the human's Daedalus/Kubernetes environment with partial access. Blocked
 notes give the owner a supported next step and verification in two or three

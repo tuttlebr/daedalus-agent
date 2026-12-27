@@ -194,10 +194,23 @@ def schedule(state: dict, config: CharterConfig, timestamp: int) -> None:
                 due_at = max(candidates)
                 if last is not None and due_at <= last:
                     continue
-            elif (
-                last is not None and timestamp - last < settings.intervalSeconds * 1000
-            ):
-                continue
+            elif last is not None:
+                interval = settings.intervalSeconds * 1000
+                if timestamp - last < interval:
+                    continue
+                # One worker runs the account serially. If a manual check
+                # spanned a regular start, keep the interval anchored to that
+                # slot instead of measuring it from the end of the check.
+                slot = last + ((timestamp - last) // interval) * interval
+                if in_window(settings, slot) and any(
+                    item["kind"] == kind
+                    and item["payload"].get("ruleId") == payload["ruleId"]
+                    and item["payload"].get("ruleRevision") == payload["ruleRevision"]
+                    and item["payload"].get("manual") is True
+                    and item["createdAt"] <= slot <= item["updatedAt"]
+                    for item in actions.values()
+                ):
+                    due_at = slot
         elif last is not None and timestamp - last < settings.intervalSeconds * 1000:
             continue
         if pending >= config.maxPendingActions:
@@ -251,6 +264,7 @@ def select_due(state: dict, config: CharterConfig, timestamp: int) -> dict | Non
             settings = task_settings(config, item["kind"], item["payload"])
             if (
                 settings.dailyTimes
+                and item["payload"].get("manual") is not True
                 and timestamp
                 > item["payload"]["scheduledAt"] + settings.catchUpMinutes * 60000
             ):

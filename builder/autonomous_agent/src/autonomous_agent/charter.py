@@ -482,6 +482,7 @@ def task_enabled(
 ) -> bool:
     if not config.enabled:
         return False
+    payload = payload or {}
     name = TASK_RESPONSIBILITY.get(kind)
     settings = task_settings(config, kind, payload)
     return bool(
@@ -491,13 +492,16 @@ def task_enabled(
         and settings.enabled
         and (
             kind != "automation"
-            or (payload or {}).get("ruleRevision") == revision(settings.model_dump())
+            or payload.get("ruleRevision") == revision(settings.model_dump())
         )
         and (
             timestamp is None
+            # Run Now bypasses only the calendar window. Saved permissions,
+            # pauses and the exact rule revision still apply at every check.
+            or (kind == "automation" and payload.get("manual") is True)
             or in_window(
                 settings,
-                (payload or {}).get("scheduledAt", timestamp)
+                payload.get("scheduledAt", timestamp)
                 if kind == "automation" and settings.dailyTimes
                 else timestamp,
             )

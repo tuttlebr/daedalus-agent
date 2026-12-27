@@ -187,12 +187,14 @@ function RuleCard({
     latest?.validationFailed ||
     outcome?.status === 'failed';
   const lastAt = latest?.lastRunAt ?? latest?.updatedAt;
+  const runKey = 'run:automation:' + rule.id;
   const editKey = 'edit:' + rule.id;
   const pauseKey = 'rule:' + rule.id;
   const removeKey = 'remove:' + rule.id;
   const failed =
     failure &&
     [
+      runKey,
       editKey,
       pauseKey,
       removeKey,
@@ -346,6 +348,32 @@ function RuleCard({
       </div>
       <div className="flex flex-wrap items-start gap-2">
         {resultControls(latest)}
+        {custom && (
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={
+              busy || !!editing || !!paused || !!hold || !!running || !!queued
+            }
+            aria-busy={pending === runKey}
+            aria-label={'Run Now · ' + rule.title}
+            title="Run once without changing the schedule"
+            onClick={() =>
+              void perform(
+                runKey,
+                '/api/autonomy/state',
+                {
+                  operation: 'run',
+                  responsibility: 'automations',
+                  ruleId: rule.id,
+                },
+                `${rule.title} queued. The regular schedule is unchanged.`,
+              )
+            }
+          >
+            {pending === runKey ? 'Queueing…' : 'Run Now'}
+          </button>
+        )}
         <button
           className={buttonClass}
           disabled={busy || !!editing}

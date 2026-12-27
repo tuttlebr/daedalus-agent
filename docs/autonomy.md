@@ -69,6 +69,14 @@ missed-start window, defaulting to fifteen minutes. Nonexistent spring-forward
 times are skipped and repeated fall-back times run once. The planner asks for
 missing scheduling details and must preserve all requested conditions.
 
+Choose **Run Now** on a saved custom automation to queue one extra run,
+even outside its usual hours, weekdays or months. Its regular schedule stays
+in place. For example, running an hourly task at 8:40 leaves its 9:00 run due.
+The worker still checks the saved conditions and tool permissions. Pauses,
+verification holds and personal scheduling settings still apply. If the task
+is queued, waiting to retry or running, wait for it to finish before requesting
+another run.
+
 The preview records the necessary tool names and complete task instructions.
 Saving rechecks tool availability. Runtime calls remain scoped to that saved
 list and pass the existing exposure, schema, service authorization and
@@ -537,9 +545,11 @@ and verification from a non-node LAN source. If those prerequisites cannot be
 satisfied, defer that change rather than claiming a successful repair. Never
 interpret failed-pod deletion as root-cause recovery without verification.
 
-`GET /api/autonomy/state` returns the compact dashboard projection. POST requests
-an existing responsibility, cancels an action, or records whether an idea is
-useful or dismissed. Marking an idea useful does not grant new execution
+`GET /api/autonomy/state` returns the compact dashboard projection.
+For **Run Now**, POST `{"operation":"run","responsibility":"automations","ruleId":"weather"}`
+with the saved rule ID. The server queues the current revision under the signed-in
+account and returns the action ID. The same endpoint accepts built-in checks,
+cancellations and idea feedback. Marking an idea useful does not grant new execution
 authority. Cancellation closes the backend stream; uncertain remote effects
 remain recorded. Periodic action and
 run histories use `maxRunsStored`; event identities remain for a year or while

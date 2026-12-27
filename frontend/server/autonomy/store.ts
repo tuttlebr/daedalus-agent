@@ -2,6 +2,7 @@ import { isRunFeedback } from '@/utils/app/autonomyPresentation';
 import { publishSyncEvent } from '@/utils/sync/publish';
 
 import type {
+  AutomationRule,
   AutonomyConfig,
   AutonomyState,
   Responsibility,
@@ -92,6 +93,108 @@ const kinds: Record<Exclude<Responsibility, 'automations'>, TaskKind> = {
   cluster: 'cluster_maintenance',
   evolution: 'evolution',
 };
+
+function queueCheck(
+  state: AutonomyState,
+  config: AutonomyConfig,
+  kind: TaskKind,
+  responsibility: Responsibility,
+  payload: Record<string, unknown>,
+  timestamp: number,
+): string {
+  const active = Object.values(state.actions).filter((item) =>
+    ['pending', 'running'].includes(item.status),
+  );
+  const existing = active.find(
+    (item) => item.kind === kind && item.payload.ruleId === payload.ruleId,
+  );
+  if (existing) return existing.id;
+  if (active.length >= config.maxPendingActions)
+    throw new Error('Pending action capacity reached');
+  const id = `${kind}:${createHash('sha256')
+    .update(`${kind}:${randomUUID()}`)
+    .digest('hex')
+    .slice(0, 32)}`;
+  state.actions[id] = {
+    id,
+    kind,
+    responsibility,
+    status: 'pending',
+    dueAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    attempts: 0,
+    payload,
+    outcome: null,
+  };
+  return id;
+}
+
+// Match the worker's revision(AutomationRule.model_dump()). Pydantic trims
+// Unicode whitespace. Python's JSON encoder escapes each non-ASCII code unit.
+function automationRevision(rule: AutomationRule): string {
+  const whitespace = /^\p{White_Space}+|\p{White_Space}+$/gu;
+  const normalized = {
+    ...rule,
+    title: rule.title.replace(whitespace, ''),
+    instructions: rule.instructions.replace(whitespace, ''),
+  };
+  const json = JSON.stringify(normalized, Object.keys(rule).sort()).replace(
+    /[\u007f-\uffff]/g,
+    (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+  return createHash('sha256').update(json).digest('hex').slice(0, 32);
+}
+
+/** Only the scheduler advances the rule's clock. A manual check gets its
+ * own action and the same saved revision, holds and queue limits. */
+export async function requestAutomation(
+  userId: string,
+  ruleId: string,
+  allowedTools?: string[],
+): Promise<string | null> {
+  let id = '';
+  const updated = await updateJsonAtomically<AutonomyState>(
+    autonomyKey(userId, 'state'),
+    async (current) => {
+      const state = current ?? emptyState();
+      const config = await getConfig(userId);
+      const area = config.responsibilities.automations;
+      const rule = area.rules.find((item) => item.id === ruleId);
+      if (
+        !config.enabled ||
+        !area.enabled ||
+        !rule?.enabled ||
+        (allowedTools &&
+          rule.allowedTools.some((tool) => !allowedTools.includes(tool))) ||
+        Object.values(state.actions).some(
+          (item) => needsVerification(item) && item.payload.ruleId === ruleId,
+        )
+      )
+        return null;
+      const now = Date.now();
+      id = queueCheck(
+        state,
+        config,
+        'automation',
+        'automations',
+        {
+          ruleId,
+          title: rule.title,
+          ruleRevision: automationRevision(rule),
+          scheduledAt: now,
+          manual: true,
+        },
+        now,
+      );
+      return state;
+    },
+  );
+  if (!updated) return null;
+  await notify(userId);
+  return id;
+}
+
 export async function requestResponsibility(
   userId: string,
   responsibility: unknown,
@@ -140,39 +243,14 @@ export async function requestResponsibility(
     (current) => {
       const state = current || emptyState();
       for (const { ruleId } of checks) {
-        const existing = Object.values(state.actions).find(
-          (item) =>
-            item.kind === kind &&
-            item.payload.ruleId === ruleId &&
-            ['pending', 'running'].includes(item.status),
-        );
-        if (existing) {
-          selectedId = existing.id;
-          continue;
-        }
-        if (
-          Object.values(state.actions).filter((item) =>
-            ['pending', 'running'].includes(item.status),
-          ).length >= config.maxPendingActions
-        )
-          throw new Error('Pending action capacity reached');
-        const id = `${kind}:${createHash('sha256')
-          .update(`${kind}:${randomUUID()}`)
-          .digest('hex')
-          .slice(0, 32)}`;
-        selectedId = id;
-        state.actions[id] = {
-          id,
+        selectedId = queueCheck(
+          state,
+          config,
           kind,
-          responsibility: name,
-          status: 'pending',
-          dueAt: timestamp,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          attempts: 0,
-          payload: ruleId ? { ruleId } : {},
-          outcome: null,
-        };
+          name,
+          ruleId ? { ruleId } : {},
+          timestamp,
+        );
       }
       return state;
     },
