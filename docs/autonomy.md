@@ -155,7 +155,10 @@ qualifications. Put the complete public answer in `outcome.summary`, up to
 16,000 characters. The dashboard, run history and new chat discussions use
 Chat's renderer for Markdown, tables, code, math and sanitized inline HTML.
 Standalone HTML opens in a sandboxed preview with a code view. Paragraphs
-retain line breaks. Evidence and next steps remain plain text.
+retain line breaks. For long reports saved as a single line of plain text,
+the viewer separates sentences and displays consecutive findings marked
+`(1)`, `(2)` as a numbered list. The saved result stays unchanged.
+Evidence and next steps remain plain text.
 For a blocker, explain the impact, the next step and
 how to check it worked. Proposal titles allow ten words and 80 characters.
 Benefits allow 35 words and 240 characters.

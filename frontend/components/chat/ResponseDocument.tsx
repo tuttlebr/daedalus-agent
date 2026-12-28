@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Fragment, memo, useMemo } from 'react';
+import type { Options } from 'react-markdown';
 
 import { extractStandaloneHtmlResponse } from '@/utils/app/htmlResponse';
 import { splitStreamingMarkdown } from '@/utils/app/streamingMarkdown';
@@ -36,6 +37,8 @@ interface ResponseDocumentProps {
   fullscreen?: boolean;
   /** Commands that join an HTML document's header, such as View fullscreen. */
   documentActions?: React.ReactNode;
+  /** Additional transforms for a completed Markdown document. */
+  remarkPlugins?: Options['remarkPlugins'];
   /**
    * While tokens are still arriving, completed top-level blocks keep their
    * rendered output and only the growing tail is parsed again, and the
@@ -93,6 +96,7 @@ export const ResponseDocument = memo(
     className = RESPONSE_PROSE_CLASSES,
     fullscreen = false,
     documentActions,
+    remarkPlugins,
     isStreaming = false,
   }: ResponseDocumentProps) => {
     if (document.kind === 'html') {
@@ -122,6 +126,7 @@ export const ResponseDocument = memo(
     return (
       <MarkdownRenderer
         content={document.content}
+        remarkPlugins={remarkPlugins}
         messageIndex={messageIndex}
         messageId={messageId}
         className={className}

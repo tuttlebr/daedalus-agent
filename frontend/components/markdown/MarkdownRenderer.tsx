@@ -59,6 +59,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
     allowHtml = true,
     isStreaming = false,
     enableMath = true,
+    remarkPlugins: extraRemarkPlugins,
     ...props
   }) => {
     // Build rehype plugins
@@ -80,6 +81,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
     if (allowHtml) {
       remarkPlugins.push(remarkSearchResults);
     }
+    if (extraRemarkPlugins) remarkPlugins.push(...extraRemarkPlugins);
 
     return (
       <ReactMarkdown
@@ -105,6 +107,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
       prevProps.messageId === nextProps.messageId &&
       prevProps.className === nextProps.className &&
       prevProps.allowHtml === nextProps.allowHtml &&
+      prevProps.remarkPlugins === nextProps.remarkPlugins &&
       prevProps.isStreaming === nextProps.isStreaming &&
       prevProps.enableMath === nextProps.enableMath
     );
