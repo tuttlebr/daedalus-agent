@@ -24,7 +24,11 @@ list and the menu after `github_mcp_server__connect`. Keep pull request search
 read-only and creation unavailable. Test `fork_repository`, `create_branch`,
 `create_or_update_file` and `push_files` with an isolated MCP peer. Each
 write needs its own approval. Verify the fork owner and new branch in the
-approved arguments and check that replay sends no second write.
+approved arguments and check that replay sends no second write. Follow a
+successful result through `frontend/components/chat/McpApprovalCard.tsx` and
+`frontend/server/chat/submission.ts`. The approving tab starts the next chat
+job only from the latest saved result. Exercise the approval sequence in
+`frontend/e2e/tests/agentic-app.spec.ts` and check that reload stays idle.
 
 For geocoding, check that chat starts with `geocoding_mcp_server__connect`
 and discovers only `find_places` and `reverse_geocode`. Both are read-only.

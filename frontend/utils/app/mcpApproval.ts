@@ -1,3 +1,5 @@
+import type { Message } from '@/types/chat';
+
 export const MCP_APPROVAL_MARKER_PATTERN =
   /<!--daedalus-mcp-approval:([A-Za-z0-9_-]+)-->/;
 const MCP_APPROVAL_ESCAPED_MARKER_PATTERN =
@@ -54,6 +56,31 @@ export function formatMcpApprovalResult(
     fenceLength = Math.max(fenceLength, match[0].length + 1);
   const fence = '`'.repeat(fenceLength);
   return `${summary}\n\n${fence}text\n${output}\n${fence}`;
+}
+
+// Saved results predate automatic continuation. Recognize the same summary
+// on those threads as on new ones, and keep the tool output out of the label.
+export function githubApprovalResult(message?: Message) {
+  const requestId = message?.metadata?.mcpApprovalRequestId;
+  if (message?.role !== 'assistant' || typeof requestId !== 'string') return;
+  const match =
+    /^Approved operation completed: github_mcp_server\.(fork_repository|create_branch|create_or_update_file|push_files) on (.+?)\.(?:\n\n|$)/.exec(
+      message.content,
+    );
+  if (!match) return;
+  const [, tool, target] = match;
+  const label =
+    tool === 'fork_repository'
+      ? 'Fork created'
+      : tool === 'create_branch'
+      ? 'Branch created'
+      : 'Changes committed';
+  return { requestId, label, target };
+}
+
+export interface GithubContinuation {
+  requestId: string;
+  content?: string;
 }
 
 /** A stale browser or job snapshot must not replace a delivered result with its gate. */

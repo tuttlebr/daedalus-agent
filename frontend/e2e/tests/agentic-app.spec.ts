@@ -1215,3 +1215,87 @@ test('reopens a saved automation discussion after a streamed follow-up and reloa
     redis.disconnect();
   }
 });
+
+test('resumes the GitHub patch after each approval and stops at the next write', async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  const redis = new Redis(redisUrl);
+  const user = 'e2e-user';
+  const prefix = createHash('sha256').update(user).digest('hex').slice(0, 16);
+  const args = '{"repo":"example"}';
+  const tools = ['fork_repository', 'create_branch', 'push_files'];
+  const calls: string[] = [];
+  const resumes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'POST') return;
+    if (request.url().includes('/api/mcp-approvals/'))
+      calls.push(request.url().split('/').at(-1)!);
+    if (
+      request.url().endsWith('/api/chat/async') &&
+      request.postDataJSON().resumeApprovalId
+    )
+      resumes.push(request.postDataJSON().resumeApprovalId);
+  });
+  try {
+    for (const tool of tools) {
+      const id = 'e2e_github_' + tool;
+      await redis.del('mcp-approval-status:' + prefix + ':' + id);
+      await redis.setex(
+        'approval-pending:' + prefix + ':' + id,
+        300,
+        JSON.stringify({
+          request_id: id,
+          user_id: user,
+          action_type: 'mcp_mutation',
+          action: 'Review ' + tool,
+          reason: 'Approve this exact action.',
+          target: 'sample/example',
+          server_name: 'github_mcp_server',
+          tool_name: tool,
+          canonical_arguments: args,
+          arguments_sha256: createHash('sha256').update(args).digest('hex'),
+          created_at: Math.floor(Date.now() / 1000),
+        }),
+      );
+    }
+    await sendMessage(page, 'E2E_GITHUB_PATCH', { expectActive: false });
+    for (const [index, tool] of tools.entries()) {
+      await expect(
+        page.getByText('Review ' + tool, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Stop generating' }),
+      ).toBeHidden();
+      expect(calls).toHaveLength(index);
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await expect(
+        page.getByText(
+          ['Fork created', 'Branch created', 'Changes committed'][index],
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Stop generating' }),
+      ).toBeVisible();
+    }
+    await expect(
+      page.getByText('Verified the patch on the new branch.', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop generating' }),
+    ).toBeHidden();
+    await page.reload();
+    await expect(
+      page.getByText('Verified the patch on the new branch.', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Continue task' }),
+    ).toBeHidden();
+    expect(calls).toEqual(tools.map((tool) => 'e2e_github_' + tool));
+    expect(resumes).toEqual(calls);
+  } finally {
+    await redis.quit();
+  }
+});

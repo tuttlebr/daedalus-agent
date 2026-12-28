@@ -37,6 +37,11 @@ import {
   mergeIntermediateStepSnapshot,
 } from '@/utils/app/intermediateSteps';
 import {
+  githubApprovalResult,
+  type GithubContinuation,
+  parseMcpApprovalMarker,
+} from '@/utils/app/mcpApproval';
+import {
   OAuthPrompt,
   oauthPromptConversationKeyPrefix,
   oauthPromptKey,
@@ -1223,13 +1228,46 @@ export const ChatView = memo(() => {
   // the store. Capturing the rendered copy would give the memoized composer a
   // new callback for every streamed flush.
   const handleSend = useCallback(
-    async (message: Message) => {
+    async (input: Message | GithubContinuation) => {
       const store = useConversationStore.getState();
+      const message = 'role' in input ? input : undefined;
+      const resumeApprovalId =
+        'requestId' in input ? input.requestId : undefined;
       let selectedConversation = selectedConversationId
         ? store.conversations.find(
             (conversation) => conversation.id === selectedConversationId,
           )
         : undefined;
+      if (resumeApprovalId) {
+        const last = selectedConversation?.messages.at(-1);
+        if (
+          !selectedConversation ||
+          store.selectedConversationId !== selectedConversation.id ||
+          store.streamingConversationIds.has(selectedConversation.id) ||
+          last?.role !== 'assistant'
+        )
+          return;
+
+        // HTTP and the conversation update can arrive in either order. Adopt
+        // only the matching result and never start over a newer turn.
+        if (githubApprovalResult(last)?.requestId !== resumeApprovalId) {
+          if (
+            !input.content ||
+            parseMcpApprovalMarker(last.content)?.requestId !== resumeApprovalId
+          )
+            return;
+          const result = {
+            ...last,
+            content: input.content,
+            metadata: {
+              ...last.metadata,
+              mcpApprovalRequestId: resumeApprovalId,
+            },
+          };
+          if (!githubApprovalResult(result)) return;
+          store.updateLastMessage(selectedConversation.id, result);
+        }
+      }
       if (!selectedConversation) {
         // The selection can name a conversation that no longer exists (for
         // example one deleted on another device). The composer has already
@@ -1246,15 +1284,13 @@ export const ChatView = memo(() => {
 
       const turnId = uuidv4();
       const assistantMessageId = uuidv4();
-      const messageWithId = { ...message, id: uuidv4() };
-
-      // Add user message to store
-      addMessage(convId, messageWithId);
+      const messageWithId = message && { ...message, id: uuidv4() };
+      if (messageWithId) addMessage(convId, messageWithId);
 
       // Auto-name conversation from first user message
       const isNewConversation = selectedConversation.messages.length === 0;
-      const autoNamed = isNewConversation && Boolean(message.content.trim());
-      if (autoNamed) {
+      const autoNamed = isNewConversation && Boolean(message?.content.trim());
+      if (autoNamed && message) {
         const firstLine = message.content.trim().split('\n')[0];
         const name =
           firstLine.slice(0, 60) + (firstLine.length > 60 ? '...' : '');
@@ -1273,7 +1309,10 @@ export const ChatView = memo(() => {
 
       // Mark as streaming
       setStreaming(convId, true);
-      setActivityText(convId, 'Starting...');
+      setActivityText(
+        convId,
+        resumeApprovalId ? 'Continuing your request…' : 'Starting...',
+      );
       setStreamAnnouncement(convId, 'Response started');
       clearOpenedOAuthPromptsForConversation(convId);
       setOauthPrompts((current) =>
@@ -1281,8 +1320,9 @@ export const ChatView = memo(() => {
       );
 
       // Build the messages array for the backend
-      const allMessages = [...selectedConversation.messages, messageWithId];
-      const cleanedMessages = cleanMessagesForLLM(allMessages);
+      const cleanedMessages = messageWithId
+        ? cleanMessagesForLLM([...selectedConversation.messages, messageWithId])
+        : [];
 
       // Build additional props
       const additionalProps: Record<string, any> = {};
@@ -1320,9 +1360,30 @@ export const ChatView = memo(() => {
           conversationName,
           turnId,
           assistantMessageId,
-          saveTurn,
+          resumeApprovalId ? undefined : saveTurn,
+          resumeApprovalId,
         );
       } catch (err: any) {
+        if (resumeApprovalId) {
+          // Admission failed. Leave the saved action as the last message so
+          // Continue task retries the handoff without resending the prompt.
+          const current = useConversationStore
+            .getState()
+            .conversations.find((c) => c.id === convId);
+          if (current?.messages.at(-1)?.id === assistantMessageId) {
+            updateConversation(convId, {
+              messages: current.messages.slice(0, -1),
+            });
+          }
+          setStreaming(convId, false);
+          setActivityText(convId, '');
+          setStreamAnnouncement(convId, 'Task paused');
+          toast.error(
+            err.message ||
+              'The GitHub action succeeded, but the task could not resume.',
+          );
+          return;
+        }
         // useAsyncChat has already reported this through onError, which saved
         // the turn with its error: no server copy held it yet.
         console.error('Failed to start async job:', err);
@@ -1504,6 +1565,13 @@ export const ChatView = memo(() => {
   const isAutonomousConversation =
     selectedConversationId === 'autonomous-agent-thoughts';
   const lastMessage = selectedConversation?.messages.at(-1);
+  const savedGithubResult = githubApprovalResult(lastMessage);
+  const remoteStreaming = useConversationStore((s) =>
+    Boolean(
+      selectedConversationId &&
+        s.remoteStreamingConversationIds.has(selectedConversationId),
+    ),
+  );
   // Keep the activity panel independent of text-only batches.
   const selectedJob = selectedConversationId
     ? jobStatusByConversationId[selectedConversationId]
@@ -1645,9 +1713,35 @@ export const ChatView = memo(() => {
                       isAssistantStreaming ? activityProgress : undefined
                     }
                     onRetry={canRetry ? handleRetryMessage : undefined}
+                    onContinueGithub={
+                      isLastMessage && !isStreaming ? handleSend : undefined
+                    }
                   />
                 );
               })}
+
+              {savedGithubResult && !isStreaming && (
+                <div className="flex flex-wrap items-center gap-3 text-sm text-dark-text-secondary md:ml-11">
+                  <span role="status">
+                    {remoteStreaming
+                      ? 'The agent is working in another session.'
+                      : 'Task paused after the GitHub action.'}
+                  </span>
+                  {!remoteStreaming && (
+                    <button
+                      type="button"
+                      className="rounded-lg bg-action px-3 py-2 font-medium text-on-action hover:bg-action-hover focus-visible:ring-2 focus-visible:ring-focus"
+                      onClick={() =>
+                        void handleSend({
+                          requestId: savedGithubResult.requestId,
+                        })
+                      }
+                    >
+                      Continue task
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Document ingestion progress (replaces heartbeat for ingestion jobs) */}
               {isStreaming && selectedJob?.ingestProgress ? (

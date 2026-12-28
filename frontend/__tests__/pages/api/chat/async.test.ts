@@ -1488,6 +1488,108 @@ describe('chat/async backend pinning helpers', () => {
     expect(queuedPayload.messagesForNat[1].content).toBe('What is the status?');
   });
 
+  it.each([
+    'saved',
+    'stale',
+    'other-owner',
+    'other-thread',
+    'unsaved',
+    'failed',
+    'modified',
+    'extra-message',
+  ])(
+    'resumes only a confirmed GitHub result at the end of the owned thread (%s)',
+    async (mode) => {
+      mocks.resolve4.mockResolvedValue(['10.0.2.61']);
+      mocks.fetchWithTimeout.mockResolvedValue({ ok: true, status: 200 });
+      const id = 'approve-fork-123';
+      const user = 'testuser';
+      const prefix = createHash('sha256')
+        .update(user)
+        .digest('hex')
+        .slice(0, 16);
+      const conversationId = 'conv-1';
+      const messages = [
+        { id: 'u1', role: 'user', content: 'Fork and patch this repository' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          content:
+            'Approved operation completed: github_mcp_server.fork_repository on example/repo.\n\nThe operation returned no output.',
+          metadata: { mcpApprovalRequestId: id },
+        },
+      ];
+      if (mode === 'stale')
+        messages.push({ id: 'u2', role: 'user', content: 'Stop here' });
+      if (mode === 'modified') messages[1].content += 'changed';
+      const data = new Map<string, any>([
+        ['daedalus:conversation:conv-1', { id: conversationId, messages }],
+        [
+          'daedalus:mcp-approval-status:' + prefix + ':' + id,
+          {
+            requestId: id,
+            decision: 'approved',
+            status: mode === 'failed' ? 'failed' : 'completed',
+            userId: mode === 'other-owner' ? 'bob' : user,
+            conversationId:
+              mode === 'other-thread' ? 'different' : conversationId,
+            resultSaved: mode !== 'unsaved',
+            approval: {
+              serverName: 'github_mcp_server',
+              toolName: 'fork_repository',
+              target: 'example/repo',
+            },
+            result: { content: '' },
+          },
+        ],
+      ]);
+      (jsonSetWithExpiry as any).mockImplementation(
+        async (key: string, value: any) => {
+          data.set(key, value);
+        },
+      );
+      (jsonGet as any).mockImplementation(
+        async (key: string) => data.get(key) ?? null,
+      );
+      const req = {
+        method: 'POST',
+        headers: { cookie: 'sid=current-session' },
+        body: {
+          conversationId,
+          resumeApprovalId: id,
+          messages: mode === 'extra-message' ? [messages[0]] : [],
+        },
+      } as any;
+      const res = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn().mockReturnThis(),
+        setHeader: vi.fn(),
+      } as any;
+      await handler(req, res);
+      const queued = Array.from(data.entries()).find(([key]) =>
+        key.includes('async-stream-payload'),
+      )?.[1];
+      if (mode !== 'saved') {
+        expect(res.status).toHaveBeenCalledWith(
+          mode === 'extra-message' ? 400 : 409,
+        );
+        expect(queued).toBeUndefined();
+        return;
+      }
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(queued.messagesForNat.map((m: any) => m.content)).toEqual([
+        expect.stringContaining('[IDENTITY]'),
+        messages[0].content,
+        messages[1].content,
+        expect.stringContaining('Do not repeat completed actions'),
+      ]);
+      const job = Array.from(data.entries()).find(([key]) =>
+        key.includes('async-job-request'),
+      )?.[1];
+      expect(job.messages).toEqual(messages);
+    },
+  );
+
   it('loads stored conversation history before forwarding a chat turn', async () => {
     mocks.resolve4.mockResolvedValue(['10.0.2.61']);
     mocks.fetchWithTimeout.mockResolvedValue({ ok: true, status: 200 });

@@ -11,6 +11,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  formatMcpApprovalResult,
+  type GithubContinuation,
   requiresAdditionalMcpConfirmation,
   parseMcpApprovalResult,
   type McpApprovalResult,
@@ -39,12 +41,14 @@ interface McpApprovalCardProps {
   conversationId?: string;
   approval: McpApprovalMarker;
   jobId?: string;
+  onContinueGithub?: (result: GithubContinuation) => void;
 }
 
 export function McpApprovalCard({
   approval,
   jobId,
   conversationId,
+  onContinueGithub,
 }: McpApprovalCardProps) {
   const [state, setState] = useState<ApprovalState>('checking');
   const [authUrl, setAuthUrl] = useState<string | undefined>();
@@ -54,6 +58,7 @@ export function McpApprovalCard({
   const [conversationPending, setConversationPending] = useState(false);
   const [confirmingHighImpact, setConfirmingHighImpact] = useState(false);
   const decisionStarted = useRef(false);
+  const continueAfterSave = useRef(false);
   const statusReadSequence = useRef(0);
   const latestStatusApplied = useRef(0);
   const requiresAdditionalConfirmation =
@@ -62,6 +67,35 @@ export function McpApprovalCard({
     latestStatusApplied.current = ++statusReadSequence.current;
   }, []);
 
+  // Only the tab that submitted this approval can start a follow-up. A
+  // saved result may replace this card over WebSocket before HTTP returns.
+  const deliverResult = useCallback(
+    (payload: {
+      status: string;
+      savedConversationId?: string;
+      approval?: McpApprovalPreview;
+      result?: unknown;
+    }) => {
+      if (
+        !continueAfterSave.current ||
+        !conversationId ||
+        payload.status !== 'completed' ||
+        payload.savedConversationId !== conversationId ||
+        payload.approval?.serverName !== 'github_mcp_server'
+      )
+        return;
+      continueAfterSave.current = false;
+      onContinueGithub?.({
+        requestId: approval.requestId,
+        content: formatMcpApprovalResult(
+          payload.approval,
+          parseMcpApprovalResult(payload.result),
+        ),
+      });
+    },
+    [approval.requestId, conversationId, onContinueGithub],
+  );
+
   const readStatus = useCallback(async () => {
     const read = ++statusReadSequence.current;
     try {
@@ -69,14 +103,15 @@ export function McpApprovalCard({
         `/api/mcp-approvals/${encodeURIComponent(approval.requestId)}`,
         { credentials: 'include', cache: 'no-store' },
       );
-      if (read < latestStatusApplied.current) return;
       if (response.status === 404) {
+        if (read < latestStatusApplied.current) return;
         latestStatusApplied.current = read;
         setState('failed');
         setError('This approval request is missing or has expired.');
         return;
       }
       const payload = await response.json();
+      if (response.ok) deliverResult(payload);
       if (read < latestStatusApplied.current) return;
       if (!response.ok) throw new Error(payload.error || 'Status check failed');
       // An unfinished newer poll must not starve responses that take longer
@@ -98,7 +133,7 @@ export function McpApprovalCard({
         throw error;
       }
     }
-  }, [approval.requestId]);
+  }, [approval.requestId, deliverResult]);
 
   useEffect(() => {
     void readStatus().catch(() => {});
@@ -153,6 +188,9 @@ export function McpApprovalCard({
       if (!response.ok) {
         throw new Error(payload.error || 'Approval could not be resolved');
       }
+      continueAfterSave.current = decision === 'approved';
+      deliverResult(payload);
+      setError(typeof payload.error === 'string' ? payload.error : undefined);
       setState(approvalState(payload.status));
       setResult(parseMcpApprovalResult(payload.result));
       setConversationPending(payload.conversationPending === true);
@@ -181,7 +219,15 @@ export function McpApprovalCard({
         />
         <div className="min-w-0 flex-1">
           <div className="font-medium text-dark-text-primary">
-            Approval required
+            {state === 'completed'
+              ? 'Action completed'
+              : state === 'failed'
+              ? 'Action stopped'
+              : state === 'denied'
+              ? 'Action denied'
+              : busy && state !== 'checking'
+              ? 'Action in progress'
+              : 'Approval required'}
           </div>
           <div className="mt-1 text-sm text-dark-text-secondary">
             {approval.summary}
@@ -223,6 +269,9 @@ export function McpApprovalCard({
               <div className="flex items-center gap-1.5 text-nvidia-green">
                 <IconCheck size={16} /> Operation completed
               </div>
+              {conversationPending && (
+                <div role="status">Saving the result to chat…</div>
+              )}
               <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-dark-bg-primary/50 p-2 font-mono text-dark-text-primary">
                 {result
                   ? result.content || 'The operation returned no output.'
@@ -261,6 +310,13 @@ export function McpApprovalCard({
 
           {state === 'pending' && (
             <div className="mt-4">
+              {onContinueGithub &&
+                approval.serverName === 'github_mcp_server' && (
+                  <p className="mb-3 text-sm text-dark-text-secondary">
+                    After this action succeeds, the agent will continue your
+                    request. Each new write needs your approval.
+                  </p>
+                )}
               {confirmingHighImpact && (
                 <div
                   role="alert"

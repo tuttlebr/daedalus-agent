@@ -166,6 +166,53 @@ describe('ChatView OAuth banner', () => {
     store.setStreaming('conv-1', true);
   });
 
+  it('lets a paused chat retry the handoff without resending the user request or repeating the action', async () => {
+    const store = useConversationStore.getState();
+    const requestId = 'approved-fork-123';
+    store.setStreaming('conv-1', false);
+    store.updateLastMessage('conv-1', {
+      content:
+        'Approved operation completed: github_mcp_server.fork_repository on sample/example.\n\nFork result',
+      metadata: { mcpApprovalRequestId: requestId },
+    });
+    const { root, container } = renderChatView();
+    const button = () =>
+      Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Continue task',
+      )!;
+    try {
+      expect(mocks.startAsyncJob).not.toHaveBeenCalled();
+      mocks.startAsyncJob.mockRejectedValueOnce(new Error('Queue unavailable'));
+      await act(async () => button().click());
+      expect(container.textContent).toContain('Task paused');
+      expect(
+        useConversationStore.getState().conversations[0].messages,
+      ).toHaveLength(2);
+      await act(async () => button().click());
+      expect(mocks.startAsyncJob).toHaveBeenLastCalledWith(
+        [],
+        expect.any(Object),
+        'alice',
+        'conv-1',
+        expect.any(String),
+        expect.any(String),
+        expect.any(String),
+        undefined,
+        requestId,
+      );
+      expect(container.textContent).toContain('Continuing your request');
+      expect(button()).toBeUndefined();
+      expect(mocks.saveConversation).not.toHaveBeenCalled();
+      expect(
+        useConversationStore
+          .getState()
+          .conversations[0].messages.map((m) => m.role),
+      ).toEqual(['user', 'assistant', 'assistant']);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it.each([true, false])(
     'focuses an older search result including after another message is inserted (stable ID %s)',
     (stable) => {

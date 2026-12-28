@@ -265,6 +265,7 @@ interface UseAsyncChatReturn {
     assistantMessageId?: string,
     /** Runs once the server has accepted the job, before it is tracked. */
     onAccepted?: (jobId: string) => void,
+    resumeApprovalId?: string,
   ) => Promise<string>;
   jobStatusByConversationId: Record<string, AsyncJobStatus>;
   cancelJob: (conversationId?: string) => Promise<CancelJobOutcome>;
@@ -1431,6 +1432,7 @@ export const useAsyncChat = (
       turnId?: string,
       assistantMessageId?: string,
       onAccepted?: (jobId: string) => void,
+      resumeApprovalId?: string,
     ): Promise<string> => {
       const submission = {
         submissionId: uuidv4(),
@@ -1463,6 +1465,7 @@ export const useAsyncChat = (
                 body: JSON.stringify({
                   submissionId: submission.submissionId,
                   messages,
+                  resumeApprovalId,
                   additionalProps,
                   userId: jobUserId,
                   conversationId,
@@ -1559,7 +1562,8 @@ export const useAsyncChat = (
       } catch (error: any) {
         if (submission.cancelled) return submission.jobId ?? '';
         logger.error('Error starting async job', error);
-        if (isComponentMountedRef.current && onError) {
+        // An unadmitted continuation has no new user message to save.
+        if (!resumeApprovalId && isComponentMountedRef.current && onError) {
           onError(error.message, {
             conversationId,
             turnId,

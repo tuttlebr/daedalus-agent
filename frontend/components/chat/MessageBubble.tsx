@@ -2,6 +2,8 @@
 
 import { memo } from 'react';
 
+import type { GithubContinuation } from '@/utils/app/mcpApproval';
+
 import { Message } from '@/types/chat';
 
 import type { ActivityProgress } from '@/components/agent/IntermediateSteps';
@@ -16,6 +18,7 @@ interface MessageBubbleProps {
   isStreaming?: boolean;
   activityProgress?: ActivityProgress;
   onRetry?: () => void;
+  onContinueGithub?: (result: GithubContinuation) => void;
 }
 
 /**
@@ -29,6 +32,7 @@ export const MessageBubble = memo(
     isStreaming = false,
     activityProgress,
     onRetry,
+    onContinueGithub,
   }: MessageBubbleProps) => {
     // Skip empty messages
     const hasContent =
@@ -86,6 +90,7 @@ export const MessageBubble = memo(
         isStreaming={isStreaming}
         activityProgress={activityProgress}
         onRetry={onRetry}
+        onContinueGithub={onContinueGithub}
       />
     );
   },

@@ -52,6 +52,7 @@ function lastPrompt(body) {
 // that must prove what reached (or never reached) the backend.
 const chatRequests = [];
 const websiteReviews = new Map();
+const githubWrites = ['fork_repository', 'create_branch', 'push_files'];
 
 function recordChatRequest(req, body, res) {
   const entry = {
@@ -170,6 +171,56 @@ async function streamChat(req, res) {
     sendToken(res, 'E2E silent preparation complete');
     res.end('data: [DONE]\n\n');
     return;
+  }
+
+  if (body.messages?.some((m) => m.content === 'E2E_GITHUB_PATCH')) {
+    const results = body.messages.filter(
+      (m) =>
+        m.role === 'assistant' &&
+        m.content.startsWith(
+          'Approved operation completed: github_mcp_server.',
+        ),
+    );
+    if (results.length) {
+      if (
+        !prompt.startsWith('Continue the original user request') ||
+        !results.every((m, i) =>
+          m.content.includes('saved-' + githubWrites[i]),
+        ) ||
+        req.headers['x-daedalus-approval-token']
+      ) {
+        sendToken(res, 'Invalid continuation');
+        return res.end('data: [DONE]\n\n');
+      }
+      await wait(900);
+    }
+    const toolName = githubWrites[results.length];
+    if (!toolName) {
+      sendToken(res, 'Verified the patch on the new branch.');
+    } else {
+      const marker =
+        '<!--daedalus-mcp-approval:' +
+        Buffer.from(
+          JSON.stringify({
+            version: 1,
+            requestId: 'e2e_github_' + toolName,
+            serverName: 'github_mcp_server',
+            toolName,
+            target: 'sample/example',
+            summary: 'Review ' + toolName,
+            argumentsSha256: createHash('sha256')
+              .update('{"repo":"example"}')
+              .digest('hex'),
+          }),
+        ).toString('base64url') +
+        '-->';
+      res.write(
+        'event: mcp_approval_required\ndata: ' +
+          JSON.stringify({ marker }) +
+          '\n\n',
+      );
+    }
+    return res.end('data: [DONE]\n\n');
   }
 
   if (prompt.includes('E2E_APPROVAL_REQUEST')) {
@@ -433,6 +484,27 @@ const server = http.createServer(async (req, res) => {
         return json(res, 500, { error: 'Mock backend request failed' });
       return res.destroy(error instanceof Error ? error : undefined);
     }
+  }
+
+  if (
+    req.method === 'POST' &&
+    url.pathname.startsWith('/v1/mcp-approvals/e2e_github_')
+  ) {
+    if (!hasTrustedContext(req, res)) return;
+    const body = await readJson(req);
+    if (
+      !req.headers['x-daedalus-approval-token'] ||
+      body.server_name !== 'github_mcp_server' ||
+      !githubWrites.includes(body.tool_name) ||
+      url.pathname !==
+        '/v1/mcp-approvals/e2e_github_' + body.tool_name + '/execute'
+    ) {
+      return json(res, 409, { error: 'Missing GitHub approval' });
+    }
+    return json(res, 200, {
+      status: 'completed',
+      result: { content: 'saved-' + body.tool_name },
+    });
   }
 
   if (

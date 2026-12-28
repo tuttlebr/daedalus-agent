@@ -647,6 +647,18 @@ a browser or an earlier job still holds the approval prompt. Reopened approvals
 can recover their conversation after the original chat job expires, using the
 authenticated owner and matching request marker.
 
+For GitHub forks, branches and file commits, the tab that approved the latest
+action starts a new chat job once the result is saved. The server holds the
+conversation lock while it matches that last message against the owner's
+completed approval. The model receives the saved history and a continuation
+instruction. Chat keeps the original user request and appends the assistant's
+answer. Each further write requires its own approval.
+
+Opening a thread never starts a job. If the chat was closed or the next job
+could not start, **Continue task** resumes from the latest saved GitHub result
+while its approval record is available. Other MCP integrations finish after
+returning the approved result.
+
 ## Optional telemetry
 
 Optional Phoenix export records content-free run counters and tool phase spans.

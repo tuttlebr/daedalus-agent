@@ -4,7 +4,6 @@ import { buildBackendUrlFromBase } from '@/utils/app/backendApi';
 import {
   parseMcpApprovalResult,
   parseMcpApprovalMarker,
-  type McpApprovalResult,
 } from '@/utils/app/mcpApproval';
 import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 
@@ -15,6 +14,8 @@ import {
 } from '@/server/chat/backendSelection';
 import { isValidConversationId } from '@/server/chat/conversationId';
 import {
+  type ApprovalExecutionState,
+  mcpApprovalStatusKey,
   buildMcpApprovalPreview,
   getMcpApprovalPreview,
   type McpApprovalPreview,
@@ -33,7 +34,6 @@ import {
 } from '@/server/session/conversationStore';
 import { jsonGet, jsonSetWithExpiry, sessionKey } from '@/server/session/redis';
 import { JOB_ID_PATTERN } from '@/server/session/redisShared';
-import { createHash } from 'node:crypto';
 
 const APPROVAL_STATUS_TTL_SECONDS = 7 * 24 * 60 * 60;
 const EXECUTION_START_TIMEOUT_MS = 135_000;
@@ -41,26 +41,6 @@ const EXECUTION_POLL_TIMEOUT_MS = 15_000;
 // `cancelled`: the backend stopped the approved operation (for example at
 // shutdown) before it confirmed success; its state is unknown like `failed`.
 const TERMINAL_STATUSES = ['completed', 'failed', 'denied', 'cancelled'];
-
-interface ApprovalExecutionState {
-  requestId: string;
-  userId: string;
-  decision: 'approved' | 'denied';
-  status: string;
-  backendBaseUrl?: string;
-  natSessionId?: string;
-  timezone?: string;
-  conversationId?: string;
-  executionId?: string;
-  authUrl?: string;
-  oauthState?: string;
-  error?: string;
-  approval?: McpApprovalPreview;
-  resultLogged?: boolean;
-  result?: McpApprovalResult;
-  resultSaved?: boolean;
-  updatedAt: number;
-}
 
 function logApprovalEvent(
   event: 'decision' | 'result',
@@ -80,17 +60,9 @@ function logApprovalEvent(
   });
 }
 
-function statusKey(userId: string, requestId: string): string {
-  const safeUser = createHash('sha256')
-    .update(userId.trim())
-    .digest('hex')
-    .slice(0, 16);
-  return sessionKey(['mcp-approval-status', safeUser, requestId]);
-}
-
 async function persistState(state: ApprovalExecutionState): Promise<void> {
   await jsonSetWithExpiry(
-    statusKey(state.userId, state.requestId),
+    mcpApprovalStatusKey(state.userId, state.requestId),
     state,
     APPROVAL_STATUS_TTL_SECONDS,
   );
@@ -119,7 +91,7 @@ async function returnState(
         })
       ) {
         await updateJsonAtomically<ApprovalExecutionState>(
-          statusKey(state.userId, state.requestId),
+          mcpApprovalStatusKey(state.userId, state.requestId),
           (current) =>
             current && current.userId === state.userId
               ? { ...current, resultSaved: true }
@@ -139,6 +111,11 @@ async function returnState(
     approval: state.approval,
     result: state.result,
     conversationPending,
+    ...(state.status === 'completed' &&
+    state.conversationId &&
+    !conversationPending
+      ? { savedConversationId: state.conversationId }
+      : {}),
   });
 }
 
@@ -354,7 +331,7 @@ async function handleGet(
   userId: string,
 ) {
   const state = (await jsonGet(
-    statusKey(userId, requestId),
+    mcpApprovalStatusKey(userId, requestId),
   )) as ApprovalExecutionState | null;
   if (!state || state.userId !== userId) {
     try {
@@ -405,7 +382,7 @@ async function handleGet(
 
   let shouldLog = false;
   const updated = await updateJsonAtomically<ApprovalExecutionState>(
-    statusKey(userId, requestId),
+    mcpApprovalStatusKey(userId, requestId),
     (current) => {
       shouldLog = false;
       if (!current || current.userId !== userId) return null;

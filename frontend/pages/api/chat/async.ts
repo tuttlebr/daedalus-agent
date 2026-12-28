@@ -123,6 +123,7 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
   try {
     const {
       messages,
+      resumeApprovalId,
       additionalProps,
       conversationId,
       conversationName,
@@ -152,6 +153,17 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
     if (!messages || !Array.isArray(messages)) {
       return res.status(400).json({ error: 'Invalid messages' });
     }
+    if (
+      resumeApprovalId !== undefined &&
+      (typeof resumeApprovalId !== 'string' ||
+        !/^[A-Za-z0-9_-]{12,128}$/.test(resumeApprovalId) ||
+        !conversationId ||
+        messages.length)
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'Expected a saved approval and no new messages.' });
+    }
     const profileError = validateModelProfile(additionalProps);
     if (profileError) {
       return res.status(400).json({ error: profileError });
@@ -175,6 +187,7 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
       },
       {
         messages,
+        resumeApprovalId,
         additionalProps,
         conversationId,
         conversationName,

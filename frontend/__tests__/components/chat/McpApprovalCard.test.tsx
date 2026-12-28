@@ -170,6 +170,83 @@ describe('McpApprovalCard', () => {
     },
   );
 
+  it.each([
+    'immediate',
+    'polled',
+    'delivery-retry',
+    'reload',
+    'denied',
+    'failed',
+    'cancelled',
+    'other-chat',
+    'non-github',
+  ])(
+    'hands off a saved GitHub action exactly once from the approving tab (%s)',
+    async (mode) => {
+      const fork = {
+        ...approval,
+        serverName:
+          mode === 'non-github' ? approval.serverName : 'github_mcp_server',
+        toolName: 'fork_repository',
+        target: 'sample/example',
+      };
+      const saved = {
+        status: 'completed',
+        approval: fork,
+        savedConversationId: mode === 'other-chat' ? 'other' : 'chat',
+        result: { content: 'fork-result' },
+      };
+      const fetchMock = vi.fn();
+      if (mode !== 'reload')
+        fetchMock.mockResolvedValueOnce(json({ status: 'pending' }));
+      if (mode === 'polled')
+        fetchMock.mockResolvedValueOnce(json({ status: 'running' }));
+      if (mode === 'delivery-retry')
+        fetchMock.mockResolvedValueOnce(
+          json({ status: 'completed', conversationPending: true }),
+        );
+      if (['denied', 'cancelled', 'failed'].includes(mode))
+        fetchMock.mockResolvedValueOnce(json({ status: mode }));
+      fetchMock.mockResolvedValue(json(saved));
+      vi.stubGlobal('fetch', fetchMock);
+      const next = vi.fn();
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      try {
+        await act(async () =>
+          root.render(
+            <McpApprovalCard
+              approval={fork}
+              conversationId="chat"
+              onContinueGithub={next}
+            />,
+          ),
+        );
+        if (mode !== 'reload')
+          await act(async () =>
+            container
+              .querySelectorAll('button')
+              [mode === 'denied' ? 1 : 0].click(),
+          );
+        if (mode === 'delivery-retry' || mode === 'polled')
+          expect(next).not.toHaveBeenCalled();
+        await act(async () => vi.advanceTimersByTimeAsync(4500));
+        if (['immediate', 'polled', 'delivery-retry'].includes(mode)) {
+          expect(next).toHaveBeenCalledTimes(1);
+          expect(next).toHaveBeenCalledWith({
+            requestId: fork.requestId,
+            content: expect.stringContaining('fork-result'),
+          });
+        } else expect(next).not.toHaveBeenCalled();
+        expect(
+          fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST'),
+        ).toHaveLength(mode === 'reload' ? 0 : 1);
+      } finally {
+        act(() => root.unmount());
+      }
+    },
+  );
+
   it.each(['immediate', 'polled', 'reload'])(
     'shows the approved output after %s completion',
     async (mode) => {

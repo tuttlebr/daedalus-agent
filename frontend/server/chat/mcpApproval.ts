@@ -1,4 +1,6 @@
-import { getRedis } from '@/server/session/redis';
+import type { McpApprovalResult } from '@/utils/app/mcpApproval';
+
+import { getRedis, sessionKey } from '@/server/session/redis';
 import type Redis from 'ioredis';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -44,6 +46,33 @@ export class McpApprovalDecisionError extends Error {
 
 function safeUserPrefix(userId: string): string {
   return createHash('sha256').update(userId.trim()).digest('hex').slice(0, 16);
+}
+
+export interface ApprovalExecutionState {
+  requestId: string;
+  userId: string;
+  decision: 'approved' | 'denied';
+  status: string;
+  backendBaseUrl?: string;
+  natSessionId?: string;
+  timezone?: string;
+  conversationId?: string;
+  executionId?: string;
+  authUrl?: string;
+  oauthState?: string;
+  error?: string;
+  approval?: McpApprovalPreview;
+  resultLogged?: boolean;
+  result?: McpApprovalResult;
+  resultSaved?: boolean;
+  updatedAt: number;
+}
+
+export function mcpApprovalStatusKey(
+  userId: string,
+  requestId: string,
+): string {
+  return sessionKey(['mcp-approval-status', safeUserPrefix(userId), requestId]);
 }
 
 function pendingApprovalKey(userId: string, requestId: string): string {

@@ -19,7 +19,11 @@ import {
   Suspense,
 } from 'react';
 
-import { parseMcpApprovalMarker } from '@/utils/app/mcpApproval';
+import {
+  githubApprovalResult,
+  type GithubContinuation,
+  parseMcpApprovalMarker,
+} from '@/utils/app/mcpApproval';
 
 import { EMPTY_ERROR_RESPONSE, type Message } from '@/types/chat';
 
@@ -82,6 +86,7 @@ interface AssistantMessageProps {
   isStreaming?: boolean;
   activityProgress?: ActivityProgress;
   onRetry?: () => void;
+  onContinueGithub?: (result: GithubContinuation) => void;
 }
 
 export const AssistantMessage = memo(
@@ -92,6 +97,7 @@ export const AssistantMessage = memo(
     isStreaming = false,
     activityProgress,
     onRetry,
+    onContinueGithub,
   }: AssistantMessageProps) => {
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
@@ -119,6 +125,7 @@ export const AssistantMessage = memo(
       () => parseMcpApprovalMarker(content),
       [content],
     );
+    const githubResult = githubApprovalResult(message);
     const hasError = Boolean(errorMessage);
     const isRecoverable = errorMessages?.recoverable === true;
     const durationMs = message.generationDurationMs;
@@ -126,6 +133,7 @@ export const AssistantMessage = memo(
       !isStreaming &&
       !hasError &&
       !mcpApproval &&
+      !githubResult &&
       Boolean(content) &&
       typeof durationMs === 'number' &&
       Number.isFinite(durationMs) &&
@@ -250,12 +258,26 @@ export const AssistantMessage = memo(
             <McpApprovalCard
               conversationId={conversationId}
               approval={mcpApproval}
+              onContinueGithub={onContinueGithub}
               jobId={
                 typeof message.metadata?.jobId === 'string'
                   ? message.metadata.jobId
                   : undefined
               }
             />
+          ) : githubResult ? (
+            <details className="rounded-2xl rounded-tl-lg border border-separator bg-chat-assistant px-4 py-3 text-sm">
+              <summary className="cursor-pointer break-words text-dark-text-secondary">
+                <span className="font-medium text-nvidia-green">
+                  {githubResult.label}
+                </span>
+                {' · '}
+                {githubResult.target}
+              </summary>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs text-dark-text-secondary">
+                {content}
+              </pre>
+            </details>
           ) : (
             content && (
               <div className="relative w-full min-w-0">
