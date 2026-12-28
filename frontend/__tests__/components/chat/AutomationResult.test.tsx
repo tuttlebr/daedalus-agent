@@ -46,6 +46,28 @@ it.each([
   },
 );
 
+it('formats only the public answer in a saved result', () => {
+  const discussion = {
+    runId: 'run',
+    note: 'Original note',
+    result: {
+      ...result,
+      summary: 'Updated **schedule**.\n\n- Friday at `10:00`',
+      evidence: ['<em>Friday</em>'],
+      nextStep: '[Review](https://example.org)',
+    },
+  };
+  const container = document.createElement('div');
+  container.innerHTML = renderToStaticMarkup(
+    <AutomationResult discussion={discussion} />,
+  );
+  expect(container.querySelector('strong')?.textContent).toBe('schedule');
+  expect(container.querySelector('li code')?.textContent).toBe('10:00');
+  expect(container.textContent).toContain('<em>Friday</em>');
+  expect(container.textContent).toContain(discussion.result.nextStep);
+  expect(container.querySelector('em, a')).toBeNull();
+});
+
 it('copies the original note and reports a denied clipboard write without losing the result', async () => {
   const discussion = { runId: 'run', note: 'Original note\n<event>', result };
   const writeText = vi

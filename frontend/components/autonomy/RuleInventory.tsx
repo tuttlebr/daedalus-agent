@@ -21,6 +21,7 @@ import type {
 import { buttonClass } from './AutonomyJson';
 import { RuleEditor, describeWindow } from './RuleEditor';
 import { RunHistory, timestamp } from './RunHistory';
+import { RunSummary } from './RunSummary';
 
 type Item = AutonomyView['actions'][string];
 type Rule = AutomationRule | LightingRule;
@@ -262,9 +263,7 @@ function RuleCard({
           <span>{running ? 'No previous result' : 'Last run · Unknown'}</span>
         )}
       </div>
-      <p className="whitespace-pre-wrap break-words leading-relaxed">
-        {summary || 'Effect unavailable'}
-      </p>
+      {summary ? <RunSummary summary={summary} /> : <p>Effect unavailable</p>}
       {(uncertain || hold) && !/reconcile remote state/i.test(summary) && (
         <p className="font-medium">Effect unverified. {reconcile}</p>
       )}

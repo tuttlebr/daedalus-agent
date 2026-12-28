@@ -99,6 +99,38 @@ test('Alaska diagrams and charts follow the selected appearance', async ({
       path: testInfo.outputPath(`alaska-diagrams-${colorScheme}.png`),
     });
   }
+
+  // Mount the same diagram in dark mode after Chat has loaded Mermaid.
+  await page.route('**/api/autonomy/state', (route) =>
+    route.fulfill({
+      json: {
+        version: 2,
+        proposals: {},
+        actions: {
+          check: {
+            id: 'check',
+            responsibility: 'cluster',
+            status: 'completed',
+            updatedAt: 1,
+            outcome: {
+              status: 'completed',
+              reportVersion: 1,
+              summary: conversation.messages[0].content,
+            },
+          },
+        },
+      },
+    }),
+  );
+  await navigate(page, 'Autonomy');
+  const note = page.getByTestId('autonomy-note');
+  await expect(note.locator('.recharts-surface').first()).toBeVisible();
+  await settleTransitions(page);
+  await expect(note.locator('.codeblock svg .node')).toHaveCount(2);
+  await expect(note.locator('.nodeLabel').first()).toHaveCSS(
+    'color',
+    'rgb(245, 247, 248)',
+  );
 });
 
 test('Alaska chat colors keep messages, actions, focus, and errors readable', async ({

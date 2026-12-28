@@ -1035,22 +1035,52 @@ it.each([
   },
 );
 
-it('shows the complete multiline result of a custom automation', async () => {
+it('renders the complete report of a custom automation with paragraphs and line breaks', async () => {
   config.responsibilities.automations.rules = [
     automation('report', 'Weekly report'),
   ];
   const task = automationAction('item', 'report', 'completed', 100);
-  const summary =
-    'First finding.\n\n' + 'More detail. '.repeat(100) + '\nFinal finding.';
+  const detail = 'More detail. '.repeat(100).trimEnd() + '\nFinal finding.';
+  const summary = '**First finding.**\n\n' + detail;
   task.outcome = { summary, reportVersion: 1, status: 'completed' };
   state.actions.item = task;
   await render();
   act(() => button('Custom automations').click());
   const group = container.querySelector('[aria-label="Weekly report"]')!;
-  const result = Array.from(group.querySelectorAll('p')).find(
-    (node) => node.textContent === summary,
+  const paragraphs = group.querySelectorAll('.prose p');
+  expect(paragraphs).toHaveLength(2);
+  expect(paragraphs[0].querySelector('strong')?.textContent).toBe(
+    'First finding.',
   );
-  expect(result?.classList.contains('whitespace-pre-wrap')).toBe(true);
+  expect(paragraphs[1].textContent).toBe(detail);
+});
+
+it('formats area results with Chat tables, links, math and sanitized inline HTML', async () => {
+  const task = automationAction('check', 'cluster', 'completed', 100);
+  task.kind = 'cluster_maintenance';
+  task.responsibility = 'cluster';
+  task.outcome = {
+    status: 'completed',
+    reportVersion: 1,
+    summary: [
+      '## Health',
+      'See [details](https://example.org/status) and <em onclick="ignored()">notes</em>.',
+      '| Check | Result |\n| --- | --- |\n| Jobs | **OK** |',
+      'Formula \\(x^2\\)',
+      '<script>ignored()</script>',
+    ].join('\n\n'),
+  };
+  state.actions.check = task;
+  await render();
+  const report = container.querySelector('[data-testid="autonomy-note"]')!;
+  expect(report.querySelector('h2')?.textContent).toBe('Health');
+  expect(report.querySelector('a')?.getAttribute('rel')).toBe(
+    'noopener noreferrer',
+  );
+  expect(report.querySelector('em')?.textContent).toBe('notes');
+  expect(report.querySelector('td strong')?.textContent).toBe('OK');
+  expect(report.querySelector('.katex')).not.toBeNull();
+  expect(report.querySelector('script, [onclick], iframe')).toBeNull();
 });
 
 it('surfaces a failed job inside a completed health report, even in later evidence', async () => {

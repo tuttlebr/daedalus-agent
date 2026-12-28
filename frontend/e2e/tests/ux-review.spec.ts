@@ -1108,6 +1108,70 @@ test('Autonomy shows the owner handoff without briefing or audit dumps', async (
   await page.screenshot({ path: testInfo.outputPath('autonomy-handoff.png') });
 });
 
+test('Autonomy previews HTML reports and renders only open history entries', async ({
+  page,
+}) => {
+  await openApp(page);
+  const html = '<!doctype html><html><body><h1>Daily checks</h1></body></html>';
+  const outcome = { status: 'completed', reportVersion: 1, summary: html };
+  await page.route('**/api/autonomy/state', (route) =>
+    route.fulfill({
+      json: {
+        version: 2,
+        proposals: {},
+        actions: {
+          check: {
+            id: 'check',
+            responsibility: 'cluster',
+            status: 'completed',
+            updatedAt: 1,
+            outcome,
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/autonomy/state?history=cluster', (route) =>
+    route.fulfill({
+      json: {
+        results: [
+          { ...outcome, runId: 'current', evidence: [] },
+          {
+            ...outcome,
+            runId: 'previous',
+            summary: `\`\`\`html\n${html}\n\`\`\``,
+            evidence: [],
+          },
+        ],
+      },
+    }),
+  );
+  await navigate(page, 'Autonomy');
+  const note = page.getByTestId('autonomy-note');
+  const preview = 'iframe[title="HTML Preview"]';
+  await expect(note.locator(preview)).toHaveAttribute(
+    'sandbox',
+    'allow-scripts',
+  );
+  await expect(note.frameLocator(preview).getByRole('heading')).toHaveText(
+    'Daily checks',
+  );
+  await note.getByRole('button', { name: 'Code', exact: true }).click();
+  await expect(note.locator('pre code')).toHaveText(html);
+  await page.getByText('Run history and evidence', { exact: true }).click();
+  const entries = page
+    .getByRole('article', { name: 'System health' })
+    .locator('ol > li > details');
+  await expect(entries.first().locator(preview)).toHaveAttribute(
+    'srcdoc',
+    html,
+  );
+  await expect(entries.last().locator(preview)).toHaveCount(0);
+  await entries.last().locator('summary').click();
+  await expect(entries.last().locator(preview)).toHaveAttribute('srcdoc', html);
+  await assertFits(page);
+});
+
 test('Custom automations show individual last runs and results', async ({
   page,
 }, testInfo) => {
@@ -1155,9 +1219,10 @@ test('Custom automations show individual last runs and results', async ({
               payload: { ruleId },
               outcome: {
                 status: ruleId === 'cleanup' ? 'completed' : 'failed',
+                reportVersion: 1,
                 summary:
                   ruleId === 'cleanup'
-                    ? 'Removed 12 completed pods.'
+                    ? 'Removed **12** completed pods.\nNo completed pods remain.'
                     : 'The weather service is unavailable.',
               },
             },
@@ -1175,7 +1240,9 @@ test('Custom automations show individual last runs and results', async ({
   await expect(cleanup.getByRole('heading')).toHaveCount(1);
   await expect(cleanup.getByText('Succeeded', { exact: true })).toBeVisible();
   await expect(cleanup.locator('time')).toHaveText('Nov 15, 2:05 AM EST');
-  await expect(cleanup.getByText('Removed 12 completed pods.')).toBeVisible();
+  const summary = cleanup.getByText('Removed 12 completed pods.');
+  await expect(summary.locator('strong')).toHaveText('12');
+  await expect(summary).toHaveCSS('white-space', 'pre-wrap');
   await expect(
     page
       .getByRole('group', { name: 'Morning forecast' })
@@ -1193,9 +1260,9 @@ test('Custom automations show individual last runs and results', async ({
   });
   await edit.press('Enter');
   await expect(cleanup.getByLabel('Name', { exact: true })).toBeFocused();
-  await expect(cleanup.getByLabel('Local times', { exact: false })).toHaveValue(
-    '02:00',
-  );
+  await expect(
+    cleanup.getByRole('textbox', { name: /^Local times/ }),
+  ).toHaveValue('02:00');
   await cleanup.getByRole('button', { name: 'Cancel edit' }).press('Space');
   await expect(edit).toBeFocused();
   await page.route(

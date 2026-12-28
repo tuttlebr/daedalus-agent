@@ -152,8 +152,11 @@ schema. Tool availability and service permissions are checked again at execution
 The saved task determines the detail and format of the result. A routine check
 can use one sentence. A report can include paragraphs, lists, sources and
 qualifications. Put the complete public answer in `outcome.summary`, up to
-16,000 characters. The dashboard, run history and new chat discussions preserve
-the text and line breaks. For a blocker, explain the impact, the next step and
+16,000 characters. The dashboard, run history and new chat discussions use
+Chat's renderer for Markdown, tables, code, math and sanitized inline HTML.
+Standalone HTML opens in a sandboxed preview with a code view. Paragraphs
+retain line breaks. Evidence and next steps remain plain text.
+For a blocker, explain the impact, the next step and
 how to check it worked. Proposal titles allow ten words and 80 characters.
 Benefits allow 35 words and 240 characters.
 

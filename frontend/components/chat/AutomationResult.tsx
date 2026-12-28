@@ -32,7 +32,7 @@ const timestamp = new Intl.DateTimeFormat('en-US', {
   timeZoneName: 'short',
 });
 
-/** Render saved descriptions as text. They can contain links or markup from tools. */
+/** Structured results share Autonomy's summary renderer. Older notes stay plain text. */
 export function AutomationResult({ discussion }: { discussion: Discussion }) {
   const { note } = discussion;
   const result = savedResult(discussion);

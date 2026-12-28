@@ -36,6 +36,7 @@ import { AutonomyJson, buttonClass } from './AutonomyJson';
 import { ResultFeedback } from './ResultFeedback';
 import { RuleInventory } from './RuleInventory';
 import { RunHistory, timestamp } from './RunHistory';
+import { RunSummary } from './RunSummary';
 
 import { useConversationStore, useUISettingsStore } from '@/state';
 
@@ -661,12 +662,11 @@ export function AutonomyDashboard() {
                               Last run ·{' '}
                               {timestamp(latest.lastRunAt ?? latest.updatedAt)}
                             </p>
-                            <p
-                              className="whitespace-pre-wrap break-words text-sm leading-relaxed"
-                              data-testid="autonomy-note"
-                            >
-                              {outcomeNote(latest.outcome)}
-                            </p>
+                            <div data-testid="autonomy-note">
+                              <RunSummary
+                                summary={outcomeNote(latest.outcome)}
+                              />
+                            </div>
                             {uncertainEffect(latest.outcome.status, latest) && (
                               <p className="text-sm font-medium">{reconcile}</p>
                             )}

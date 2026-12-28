@@ -29,6 +29,7 @@ export const MermaidChart: FC<Props> = memo(({ value }) => {
   const [error, setError] = useState<string>('');
   const [isCopied, setIsCopied] = useState(false);
   const uniqueId = useId().replace(/:/g, '_');
+  const renderAttempt = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,8 +97,11 @@ export const MermaidChart: FC<Props> = memo(({ value }) => {
         });
         // Validate first
         await mermaid.parse(value);
+        if (cancelled) return;
+        // Mermaid removes any existing SVG with the requested ID. A theme
+        // update can otherwise erase the diagram React is still displaying.
         const { svg: renderedSvg } = await mermaid.render(
-          `mermaid-${uniqueId}`,
+          `mermaid-${uniqueId}-${++renderAttempt.current}`,
           value,
         );
         if (!cancelled) {

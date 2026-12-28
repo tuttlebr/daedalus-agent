@@ -12,6 +12,7 @@ import {
 import type { Responsibility, RunDetail } from '@/types/autonomy';
 
 import { buttonClass } from './AutonomyJson';
+import { RunSummary } from './RunSummary';
 
 const eastern = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Detroit',
@@ -38,9 +39,11 @@ export function RunInformation({
   const uncertain = uncertainEffect(result.status, result);
   return (
     <div className="space-y-2 text-sm">
-      <p className="whitespace-pre-wrap break-words leading-relaxed">
-        {result.summary || 'Summary unavailable'}
-      </p>
+      {result.summary ? (
+        <RunSummary summary={result.summary} />
+      ) : (
+        <p>Summary unavailable</p>
+      )}
       <dl className="space-y-1">
         <div className="flex flex-wrap gap-x-2">
           <dt className="font-medium">Service</dt>
@@ -97,6 +100,35 @@ export function RunInformation({
   );
 }
 
+function HistoryEntry({
+  area,
+  result,
+  initiallyOpen,
+}: {
+  area: Responsibility;
+  result: RunDetail;
+  initiallyOpen: boolean;
+}) {
+  // Keep hidden runs from loading their HTML previews and rich blocks.
+  const [open, setOpen] = useState(initiallyOpen);
+  return (
+    <li className="py-2">
+      <details
+        open={open}
+        onToggle={(event) => setOpen(event.currentTarget.open)}
+      >
+        <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 focus-visible:ring-2 focus-visible:ring-focus">
+          <strong>{runLabel(area, result, result)}</strong> ·{' '}
+          {result.completedAt == null
+            ? 'Time unavailable'
+            : timestamp(result.completedAt)}
+        </summary>
+        {open && <RunInformation area={area} result={result} />}
+      </details>
+    </li>
+  );
+}
+
 export function RunHistory({
   area,
   ruleId,
@@ -147,7 +179,7 @@ export function RunHistory({
   return (
     <details
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="min-w-0 text-sm"
+      className="min-w-0 text-sm open:w-full"
     >
       <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 font-medium focus-visible:ring-2 focus-visible:ring-focus">
         Run history and evidence
@@ -167,17 +199,12 @@ export function RunHistory({
         ) : (
           <ol className="divide-y divide-separator">
             {results.map((result, index) => (
-              <li key={result.runId ?? 'retained-action'} className="py-2">
-                <details open={index === 0}>
-                  <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 focus-visible:ring-2 focus-visible:ring-focus">
-                    <strong>{runLabel(area, result, result)}</strong> ·{' '}
-                    {result.completedAt == null
-                      ? 'Time unavailable'
-                      : timestamp(result.completedAt)}
-                  </summary>
-                  <RunInformation area={area} result={result} />
-                </details>
-              </li>
+              <HistoryEntry
+                key={result.runId ?? 'retained-action'}
+                area={area}
+                result={result}
+                initiallyOpen={index === 0}
+              />
             ))}
           </ol>
         ))}
