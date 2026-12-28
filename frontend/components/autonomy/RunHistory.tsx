@@ -40,62 +40,72 @@ export function RunInformation({
   return (
     <div className="space-y-2 text-sm">
       {result.summary ? (
-        <RunSummary summary={result.summary} />
+        <RunSummary
+          summary={result.summary}
+          documentRunId={result.documentRunId}
+        />
       ) : (
         <p>Summary unavailable</p>
       )}
-      <dl className="space-y-1">
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-medium">Service</dt>
-          <dd>{area === 'automations' ? 'Unavailable' : areaLabels[area]}</dd>
-        </div>
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-medium">Change attempted</dt>
-          <dd>
-            {result.mutationAttempted === true
-              ? 'Yes'
-              : result.mutationAttempted === false
-              ? 'No'
-              : 'Unavailable'}
-          </dd>
-        </div>
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="font-medium">Effect</dt>
-          <dd>
-            {uncertain
-              ? 'Unverified'
-              : result.mutationAttempted === false
-              ? 'No change attempted'
-              : 'Unavailable'}
-          </dd>
-        </div>
-        {area === 'automations' && (
+      {uncertain && <p className="font-medium">{reconcile}</p>}
+      {!!result.evidence?.length && (
+        <ul
+          aria-label="Recorded evidence"
+          className="list-disc space-y-1 pl-5 text-secondary"
+        >
+          {result.evidence.map((text, index) => (
+            <li key={index}>{text}</li>
+          ))}
+        </ul>
+      )}
+      <details className="space-y-2 text-secondary">
+        <summary className="cursor-pointer py-2 font-medium">
+          Run details
+        </summary>
+        <dl className="space-y-1">
           <div className="flex flex-wrap gap-x-2">
-            <dt className="font-medium">Review</dt>
+            <dt className="font-medium">Service</dt>
+            <dd>{area === 'automations' ? 'Unavailable' : areaLabels[area]}</dd>
+          </div>
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="font-medium">Change attempted</dt>
             <dd>
-              {result.verified === true
-                ? 'Reviewed by you'
-                : 'No review recorded'}
+              {result.mutationAttempted === true
+                ? 'Yes'
+                : result.mutationAttempted === false
+                ? 'No'
+                : 'Unavailable'}
             </dd>
           </div>
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="font-medium">Effect</dt>
+            <dd>
+              {uncertain
+                ? 'Unverified'
+                : result.mutationAttempted === false
+                ? 'No change attempted'
+                : 'Unavailable'}
+            </dd>
+          </div>
+          {area === 'automations' && (
+            <div className="flex flex-wrap gap-x-2">
+              <dt className="font-medium">Review</dt>
+              <dd>
+                {result.verified === true
+                  ? 'Reviewed by you'
+                  : 'No review recorded'}
+              </dd>
+            </div>
+          )}
+        </dl>
+        {!result.evidence?.length && (
+          <div>
+            <p className="font-medium">Recorded evidence</p>
+            <p>Unavailable</p>
+          </div>
         )}
-      </dl>
-      <div>
-        <p className="font-medium">Recorded evidence</p>
-        {result.evidence?.length ? (
-          <ul className="list-disc space-y-1 pl-5">
-            {result.evidence.map((text, index) => (
-              <li key={index}>{text}</li>
-            ))}
-          </ul>
-        ) : (
-          <p>Unavailable</p>
-        )}
-      </div>
-      <p>
-        <span className="font-medium">Next step</span> ·{' '}
-        {uncertain ? reconcile : result.nextStep || 'Unavailable'}
-      </p>
+      </details>
+      {!uncertain && result.nextStep && <p>{result.nextStep}</p>}
     </div>
   );
 }

@@ -19,7 +19,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
-  const relay = await websiteOwner(req, res);
+  const relay = await websiteOwner(req, res, true);
   if (!relay) return;
   const { operation, ciphertext, url } = req.body;
   const opening = operation === 'openPrivateSignIn';

@@ -1,11 +1,16 @@
 # Autonomy
 
-The Autonomy tab shows the latest result for each area, current work and
-paged ideas behind a closed **Ideas** control. **Add automation** also starts
-closed, leaving current results in view. A blocked task explains what is affected, what the human can do,
-and how to verify the fix in two or three sentences. The agent runs inside a
-human-owned environment with partial access; missing repository, deployment or
-service access should produce useful guidance for the owner.
+Autonomy opens on **Custom automations** by default. Choose a saved task to
+read its latest result. On small screens, choose the category and task from
+the two menus. Use **View fullscreen** on a response to read it in Chat’s
+document viewer. **Run history and evidence** opens earlier attempts.
+**Task settings** contains instructions, notifications and the controls to
+edit, pause or remove the task. **Add automation**, **Ideas** and
+**Automation JSON** expand on demand.
+
+A blocked task should explain what is affected, what the owner can do and how
+to verify the fix. Missing repository, deployment or service access should
+produce useful guidance.
 
 The dashboard reads the latest result for each area and saved rule, running
 actions, queued work and up to 30 pending ideas. **Run history and evidence**
@@ -89,6 +94,40 @@ New tools become eligible through the service catalog
 without adding a domain-specific acceptance rule. Existing game-lighting rules
 and built-in responsibility settings retain their behavior.
 
+### Check a website
+
+Include **Browse websites and allow private sign-in** (`browser_tool`) when
+editing a custom task that needs a live page. Check for that tool in a new
+preview before saving. A plain text scrape alone cannot control a tab. A
+personal schedule also needs the tool in the account’s approved list.
+
+For a public website, the task can open the URL, read text and controls,
+ask about a screenshot and follow links or navigation buttons using fresh
+references. The scheduled menu excludes typing, coordinate clicks, downloads
+and form submissions. A site can still run scripts when clicked. Only give
+access to sites and accounts you trust.
+
+For a private lookup such as a mileage balance, open Daedalus over HTTPS.
+
+1. Choose **Website sign-in** on the saved task. If the task already reached
+   the site, this opens its tab. Otherwise enter the site’s HTTPS address.
+2. Confirm the address in the private view. Sign in or complete the site’s
+   human check yourself. Do not put passwords or verification codes in task
+   instructions. The agent cannot observe or operate the private view.
+3. Choose **Return to agent**, then **Run Now**. Returning control alone does
+   not request another run. The task can now read signed-in information.
+   After typing, only the site’s cookies move to a fresh tab at its home page.
+   A click-only check may let you share the current page.
+
+The tab belongs to the signed-in account and the exact saved rule. Chat and
+other tasks cannot reuse it. The browser closes it after five idle minutes,
+30 minutes total or a worker restart. A successful lookup should close it
+sooner. A later run may need another login. Some sites reject this browser
+or rely on more than cookies. In that case the report should describe the
+limitation without claiming the lookup succeeded.
+
+### Manage a saved task
+
 **Custom automations** puts holds and uncertain results first. **Reviewed by
 you** records acknowledgement of the exact attempt. The execution result stays
 visible after review. If a write might have happened, reconcile the affected
@@ -151,14 +190,38 @@ schema. Tool availability and service permissions are checked again at execution
 
 The saved task determines the detail and format of the result. A routine check
 can use one sentence. A report can include paragraphs, lists, sources and
-qualifications. Put the complete public answer in `outcome.summary`, up to
-16,000 characters. The dashboard, run history and new chat discussions use
+qualifications. Put a text answer in `outcome.summary`, up to 16,000
+characters. The dashboard, run history and new chat discussions use
 Chat's renderer for Markdown, tables, code, math and sanitized inline HTML.
 Standalone HTML opens in a sandboxed preview with a code view. Paragraphs
 retain line breaks. For long reports saved as a single line of plain text,
 the viewer separates sentences and displays consecutive findings marked
 `(1)`, `(2)` as a numbered list. The saved result stays unchanged.
 Evidence and next steps remain plain text.
+
+For an HTML daily summary, include **Render the Daily Summary in HTML**
+(`briefing_renderer_tool`) and the necessary source tools. The runtime keeps
+the validated page from this tool or `sandbox_html_response_tool` separate
+from the report. The model gets a short receipt and still submits the result,
+including any gaps. After report validation, the runtime sends the complete
+fenced page in `autonomy_document` on the worker’s stream. The delivery
+limit is 4 MiB including the fence. A renderer error or oversized page should
+yield a sourced explanation instead of a truncated document.
+
+For a custom standalone HTML page, select `llm_sandbox_tool` and
+`sandbox_html_response_tool`. The sandbox writer and HTML collector use
+the same workspace for that account and execution ID. Each attempt starts
+with a different workspace. The browser and Chat use separate scopes.
+Chat file publication stays unavailable to the worker.
+
+The worker commits a completed or partial task’s document with its run.
+The dashboard lists only its run ID. The viewer fetches
+`GET /api/autonomy/state?document=<run_id>` for that account when opened.
+It verifies the retained run and document digest before returning content.
+The text report stays available if loading fails. Removing the run removes
+the document. Earlier reports saved without a document keep their original
+text until a new run produces a page.
+
 For a blocker, explain the impact, the next step and
 how to check it worked. Proposal titles allow ten words and 80 characters.
 Benefits allow 35 words and 240 characters.
@@ -329,8 +392,8 @@ outcome using its verification controls. Turning off notices cannot release a
 hold.
 
 Following a task starts with its current result marked seen. If the task has
-never run, its first result counts as a change. The comparison uses the status
-and the public note. A new timestamp alone stays quiet, but different wording
+never run, its first result counts as a change. The comparison uses the status,
+the public note and the rendered document’s digest when present. A new timestamp alone stays quiet, but different wording
 can trigger a notice. Multiple changes between visits collapse to the current
 result. The worker preserves the latest result for each saved rule beyond
 the detailed history limit, subject to the one-year cutoff. Once the full run
@@ -626,5 +689,5 @@ The former autonomy briefing publisher and schedule are removed. Pending legacy
 `daily_summary` jobs are cancelled without model dispatch or publication. Old
 `summary` and `maxSummariesStored` configuration fields are ignored on read/import
 and omitted from exports. Historical briefing data stays inert in storage for
-compatibility and is never returned to the dashboard. This does not change the
-separate, user-requested news briefing capability in chat.
+compatibility and is never returned to the dashboard. Both Chat and saved
+custom automations can still use the daily-summary skill on request.

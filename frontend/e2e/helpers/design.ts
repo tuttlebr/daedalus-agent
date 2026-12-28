@@ -75,6 +75,16 @@ export async function navigate(page: Page, name: string) {
   }
 }
 
+export async function chooseAutomationArea(page: Page, name: string) {
+  if ((page.viewportSize()?.width || 0) < 768)
+    await page.getByLabel('Automation category').selectOption({ label: name });
+  else
+    await page
+      .getByRole('group', { name: 'Areas' })
+      .getByRole('button', { name })
+      .click();
+}
+
 export async function openSidebar(page: Page) {
   await page
     .getByRole('button', {

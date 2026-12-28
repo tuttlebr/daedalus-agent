@@ -5,6 +5,9 @@ import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 import reviewHandler from '@/pages/api/chat/website-review';
 import handler from '@/pages/api/chat/website-sign-in';
 
+import { defaultConfig } from '@/server/autonomy/config';
+import { automationRevision, getConfig } from '@/server/autonomy/store';
+import { workerStatus } from '@/server/autonomy/worker';
 import { requireAuthenticatedUser } from '@/server/session/_utils';
 import {
   readConversationForUser,
@@ -12,6 +15,14 @@ import {
 } from '@/server/session/conversationStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/server/autonomy/store', async (original) => ({
+  ...(await original<typeof import('@/server/autonomy/store')>()),
+  getConfig: vi.fn(),
+}));
+vi.mock('@/server/autonomy/worker', () => ({
+  workerPolicy: vi.fn(),
+  workerStatus: vi.fn(),
+}));
 vi.mock('@/server/session/_utils', () => ({
   requireAuthenticatedUser: vi.fn(),
 }));
@@ -55,6 +66,76 @@ describe('website sign-in', () => {
       username: 'alice',
     } as Awaited<ReturnType<typeof requireAuthenticatedUser>>);
     vi.mocked(readConversationForUser).mockResolvedValue({ id: 'chat-1' });
+  });
+
+  it('binds private controls to the saved rule and rechecks access on each command', async () => {
+    const config = defaultConfig();
+    const rule = {
+      id: 'balance',
+      title: 'Account balance',
+      instructions: 'Read my balance.',
+      enabled: true,
+      allowedTools: ['browser_tool'],
+      intervalSeconds: 86400,
+      dailyTimes: [],
+      catchUpMinutes: 15,
+      weekdays: [1],
+      months: [1],
+    };
+    config.responsibilities.automations.rules = [rule];
+    vi.mocked(getConfig).mockResolvedValue(config);
+    vi.mocked(workerStatus).mockResolvedValue({
+      scope: 'primary',
+      suspended: false,
+    });
+    const open = { operation: 'preparePrivateSignIn', automationId: rule.id };
+    const control = {
+      operation: 'privateSignIn',
+      automationId: rule.id,
+      ciphertext: submit.ciphertext,
+    };
+    expect((await call(open, 'cross-site')).status).toHaveBeenCalledWith(403);
+    expect(
+      (await call(open, 'same-origin', reviewHandler)).status,
+    ).toHaveBeenCalledWith(400);
+    expect(
+      (await call({ ...open, conversationId: 'chat' })).status,
+    ).toHaveBeenCalledWith(400);
+    expect(
+      (await call({ ...open, revision: 'arbitrary' })).status,
+    ).toHaveBeenCalledWith(400);
+    expect(
+      (await call({ ...open, automationId: 'foreign' })).status,
+    ).toHaveBeenCalledWith(403);
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      Response.json({ reason: 'no-tab' }, { status: 422 }),
+    );
+    expect((await call(open)).json).toHaveBeenCalledWith({ reason: 'no-tab' });
+    expect(getConfig).toHaveBeenCalledWith('alice');
+    const options = vi.mocked(fetchWithTimeout).mock.calls[0][1];
+    expect(options?.headers).toMatchObject({
+      'x-user-id': 'alice',
+      'x-daedalus-execution-scope': 'automation-owner',
+      'x-daedalus-browser-rule': automationRevision(rule),
+    });
+    expect(options?.headers).not.toHaveProperty('x-conversation-id');
+    expect(JSON.parse(String(options?.body))).toEqual({
+      operation: open.operation,
+    });
+    vi.mocked(workerStatus).mockResolvedValueOnce({
+      scope: 'personal',
+      active: false,
+      allowedTools: rule.allowedTools,
+      suspended: false,
+    });
+    expect((await call(control)).status).toHaveBeenCalledWith(403);
+    rule.enabled = false;
+    expect((await call(control)).status).toHaveBeenCalledWith(403);
+    rule.enabled = true;
+    rule.allowedTools = ['webscrape_tool'];
+    expect((await call(control)).status).toHaveBeenCalledWith(403);
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+    expect(readConversationForUser).not.toHaveBeenCalled();
   });
 
   it('only allows an owner to open a plain HTTPS page in the private worker', async () => {

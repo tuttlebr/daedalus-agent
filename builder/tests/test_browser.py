@@ -101,6 +101,86 @@ def test_browser_scope_and_authentication(monkeypatch):
     asyncio.run(run())
 
 
+def test_automation_browsing_shares_only_its_owners_revision(monkeypatch):
+    async def run():
+        manager, post, registry = fixture(monkeypatch)
+
+        def scope(mode="autonomy", user="alice", revision="a" * 32):
+            return authenticated_request_headers_scope(
+                {
+                    "x-user-id": user,
+                    "x-daedalus-internal-token": "test-only",
+                    "x-daedalus-execution-scope": mode,
+                    "x-daedalus-browser-rule": revision,
+                }
+            )
+
+        def signed():
+            return json.loads(post.call_args.kwargs["content"])
+
+        async with manager as tool:
+            with scope(revision=""):
+                assert "authenticated" in await tool.ainvoke({"operation": "read"})
+            with scope():
+                for action in (
+                    {"operation": "click", "x": 1, "y": 1},
+                    {"operation": "submit", "ref": "abcd1234-1"},
+                    {"operation": "type", "ref": "abcd1234-1", "text": "secret"},
+                ):
+                    assert "Error:" in await tool.ainvoke(action)
+                with pytest.raises(ValueError):
+                    await browser.browser_sign_in(
+                        registry, {"operation": "prepareSignIn"}
+                    )
+                post.assert_not_called()
+                post.return_value = Mock(
+                    status_code=200,
+                    json=lambda: {
+                        "controls": [],
+                        "signIn": "key icon in Chat",
+                        "url": "https://example.org/",
+                    },
+                )
+                page = await tool.ainvoke(
+                    {"operation": "navigate", "url": "https://example.org/"}
+                )
+                assert "Website sign-in" in page and "Chat" not in page
+                tab = signed()["scope"]
+            with scope("automation-owner"):
+                post.return_value = Mock(
+                    status_code=200,
+                    json=lambda: {
+                        "origin": "https://example.org",
+                        "publicKey": "public",
+                    },
+                )
+                await browser.browser_sign_in(
+                    registry, {"operation": "preparePrivateSignIn"}
+                )
+                assert signed()["scope"] == tab
+                with pytest.raises(ValueError):
+                    await browser.browser_review(
+                        registry, {"operation": "reviewAction"}
+                    )
+            post.return_value = Mock(
+                status_code=200, json=lambda: {"controls": [], "text": "Miles 123"}
+            )
+            with scope():
+                result = await tool.ainvoke({"operation": "click", "ref": "abcd1234-1"})
+                assert "Miles 123" in result and signed()["scope"] == tab
+                assert signed()["action"]["operation"] == "follow"
+            for other in (
+                scope(user="bob"),
+                scope(revision="b" * 32),
+                headers("automation:" + "a" * 32, "alice"),
+            ):
+                with other:
+                    await tool.ainvoke({"operation": "read"})
+                    assert signed()["scope"] != tab
+
+    asyncio.run(run())
+
+
 def test_browser_contract_and_uncertain_outcome(monkeypatch):
     async def run():
         manager, post, _ = fixture(monkeypatch)

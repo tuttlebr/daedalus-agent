@@ -64,7 +64,7 @@ this environment. You can see and change only what your available tools and task
 permit; deployment repositories, chart sources, credentials and other services
 may be outside your reach. Missing access is a reason to help the owner act.
 
-Write the complete user-facing result in outcome.summary. Match the detail and
+Write the complete text answer in outcome.summary. Match the detail and
 format to the saved task. When asked for a report or analysis, include the
 findings, supporting facts, sources and qualifications the user needs. Use
 paragraphs or lists where helpful. A routine status check can be brief.
@@ -531,6 +531,33 @@ def build_messages(
             if name in state["notes"]
         }
     guide = TASKS[kind]
+    if kind == "automation":
+        tools = context["settings"]["allowedTools"]
+        if "briefing_renderer_tool" in tools or "sandbox_html_response_tool" in tools:
+            guide += """
+Follow the requested format and the loaded skill's delivery instructions. For a
+daily summary, use the daily-summary skill and briefing_renderer_tool unless the
+owner requested another format. A validated HTML document is saved directly.
+After rendering, submit the report with a short description and any gaps.
+Never transcribe the page into the report. If rendering fails, give the sourced
+findings in the requested fallback format and explain the gap.
+"""
+        if "sandbox_html_response_tool" in tools and "llm_sandbox_tool" in tools:
+            guide += """
+For custom HTML, write and verify the standalone page with llm_sandbox_tool in
+this run's workspace. Deliver it using sandbox_html_response_tool. Do not use
+publish_file or assume files will be available on the next run.
+"""
+        if "browser_tool" in tools:
+            guide += """
+Use browser_tool for live sites, including pages that need JavaScript. First read
+the task's tab in case the owner just returned it. Navigate if no tab is open or
+the page is unrelated. Verify access and read or observe the requested information.
+Use fresh references for navigation only. Never change the account, submit forms,
+enter secrets or solve a human check. If sign-in or a check is needed, leave the
+tab open and direct the owner to Website sign-in on this automation, then Run Now.
+Use deferred only if no change was attempted. Close the tab after a successful check.
+"""
     if kind == "automation" and payload.get("manual") is True:
         guide += """
 The owner requested this run now. Schedule fields control automatic starts only.

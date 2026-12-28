@@ -28,7 +28,7 @@ describe('UI settings persistence', () => {
       activeView: 'autonomy',
       reduceTransparency: true,
       searchTerm: '',
-      autonomyArea: 'cluster',
+      autonomyArea: 'automations',
     });
   });
 });

@@ -1,4 +1,4 @@
-"""Interactive, signed browser requests scoped to the authenticated chat."""
+"""Signed browser requests scoped to a chat or an approved automation."""
 
 import base64
 import hmac
@@ -17,7 +17,10 @@ from daedalus_runtime.tools import (
 )
 from nat_helpers.agent_loop_guard import current_agent_run
 from nat_helpers.autonomous_llm import is_authenticated_autonomy_request
-from nat_helpers.identity import trusted_request_header_from_context
+from nat_helpers.identity import (
+    authenticated_user_id_from_context,
+    trusted_request_header_from_context,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from visual_media.visual_media_function import (
     VisualMediaFunctionConfig,
@@ -40,6 +43,25 @@ REVIEW_NOTICE = (
 )
 CHECK_NOTICE = (
     "This site needs your help. Choose Finish website check, then return to the agent."
+)
+
+
+AUTOMATION_CHECK = (
+    "Leave this tab open. Ask the owner to use Website sign-in on this automation, "
+    "return control, then choose Run Now. Do not request credentials or solve checks."
+)
+AUTOMATION_OPERATIONS = frozenset(
+    (
+        "navigate",
+        "read",
+        "observe",
+        "click",
+        "hover",
+        "back",
+        "scroll",
+        "handoff",
+        "close",
+    )
 )
 
 
@@ -220,8 +242,26 @@ def _interactive_workspace() -> str | None:
     return workspace
 
 
+def _rule_workspace() -> str | None:
+    # The worker and the owner relay both supply a revision calculated from
+    # the saved rule. The NUL prefix cannot occur in any chat identifier.
+    revision = trusted_request_header_from_context("x-daedalus-browser-rule")
+    if not re.fullmatch(r"[a-f0-9]{32}", revision):
+        return None
+    return _workspace_id_from_scope(
+        (authenticated_user_id_from_context(), "\0automation:" + revision)
+    )
+
+
 async def _owner_action(builder: ToolRegistry, body: dict) -> httpx.Response:
-    workspace = _interactive_workspace()
+    if (
+        body["operation"].endswith("SignIn")
+        and trusted_request_header_from_context("x-daedalus-execution-scope")
+        == "automation-owner"
+    ):
+        workspace = _rule_workspace()
+    else:
+        workspace = _interactive_workspace()
     if not workspace:
         raise ValueError
     if "browser_tool" not in builder.config["workflow"].get("tools", []):
@@ -370,21 +410,39 @@ def _pause_for_owner(reason: str, notice: str) -> str:
 @register_tool(config_type=BrowserConfig)
 async def browser_function(config: BrowserConfig, builder: ToolRegistry):
     async def browser(action: BrowserInput) -> str:
-        workspace = _interactive_workspace()
+        scheduled = is_authenticated_autonomy_request()
+        workspace = _rule_workspace() if scheduled else _interactive_workspace()
         if not workspace:
-            return "Error: browser actions require an authenticated interactive conversation."
+            return "Error: browser actions require an authenticated interactive conversation or approved automation."
+        if scheduled and (
+            action.operation not in AUTOMATION_OPERATIONS
+            or (action.operation == "click" and not action.ref)
+        ):
+            return "Error: use a current link or navigation control reference. Automation browsing cannot submit forms or enter data."
         try:
             sandbox = _browser_sandbox(config, builder)
         except (KeyError, ValueError):
             return "Error: browser authentication is unavailable."
         capture = action.operation == "observe" or bool(action.question)
         args = action.model_dump(exclude_none=True, exclude={"question"})
+        if scheduled and action.operation == "click":
+            args["operation"] = "follow"
         if action.operation != "handoff":
             args["screenshot"] = capture
         try:
             response = await _signed_action(config, sandbox, workspace, args)
             if response.status_code == 422:
                 error = response.json()
+                if scheduled and isinstance(error, dict):
+                    if error.get("reason") in ("check-active", "private-active"):
+                        return _pause_for_owner("website_check", AUTOMATION_CHECK)
+                    if error.get("reason") == "no-tab":
+                        return json.dumps(
+                            {
+                                "tab": "closed",
+                                "nextStep": "Navigate to the requested site.",
+                            }
+                        )
                 if isinstance(error, dict) and error.get("reason") == "review-pending":
                     return _pause_for_owner("website_review", REVIEW_NOTICE)
                 if isinstance(error, dict) and error.get("reason") == "check-active":
@@ -404,7 +462,9 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
                 and isinstance(result, dict)
                 and result.get("needsUser") is True
             ):
-                return _pause_for_owner("website_check", CHECK_NOTICE)
+                return _pause_for_owner(
+                    "website_check", AUTOMATION_CHECK if scheduled else CHECK_NOTICE
+                )
             if not isinstance(result, dict) or (
                 not result.get("closed")
                 and not isinstance(result.get("controls"), list)
@@ -421,6 +481,12 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
                 )
             except (KeyError, ValueError, TypeError, httpx.HTTPError):
                 return "Error: download could not be verified in the sandbox. Do not replay the click automatically."
+        if (
+            scheduled
+            and result.get("signIn")
+            and str(result.get("url", "")).startswith("https://")
+        ):
+            result["signIn"] = AUTOMATION_CHECK
         if result.get("websiteCheck") in ("pending", "human"):
             # A normal page operation can still succeed. The caller can keep
             # working, find another source, or explicitly offer this tab in Chat.
@@ -435,6 +501,10 @@ async def browser_function(config: BrowserConfig, builder: ToolRegistry):
                 "private view in Chat. For research you can use another public source. "
                 "Do not answer a human check or repeat a submission."
             )
+            if scheduled:
+                result["nextStep"] = (
+                    "Read once more without reloading. " if recheck else ""
+                ) + AUTOMATION_CHECK
         elif capture:
             try:
                 vision = builder.get_function_config(config.vision_tool)

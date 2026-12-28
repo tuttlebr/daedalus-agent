@@ -1,6 +1,7 @@
 import { defaultConfig } from '../../server/autonomy/config';
 import {
   assertFits,
+  chooseAutomationArea,
   chooseConversationAction,
   navigate,
   openApp,
@@ -115,6 +116,7 @@ test('Autonomy shows progress for refresh and queued checks', async ({
     return route.fulfill({ json: { ...defaultConfig(), enabled: true } });
   });
   await navigate(page, 'Autonomy');
+  await chooseAutomationArea(page, 'System health');
   await expect(
     page.getByRole('button', { name: 'Check System health now' }),
   ).toBeEnabled();
@@ -458,7 +460,7 @@ test('a saved automation result has its own draft and opens the right controls',
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.fill('Private draft for the first chat');
   await navigate(page, 'Autonomy');
-  await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await chooseAutomationArea(page, 'Calendar');
   await page.getByRole('button', { name: 'Discuss in chat' }).click();
   await expect(page.getByText(/Calendar access expired/)).toBeVisible();
   await expect(composer).toHaveValue('');
@@ -474,7 +476,7 @@ test('a saved automation result has its own draft and opens the right controls',
   await page.screenshot({ path: testInfo.outputPath('saved-result.png') });
   await composer.fill('What can I check?');
   await navigate(page, 'Autonomy');
-  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await chooseAutomationArea(page, 'Home');
   await navigate(page, 'Chat');
   await page.getByRole('button', { name: 'Open Autonomy' }).click();
   await expect(page.getByRole('article', { name: 'Calendar' })).toBeVisible();
@@ -711,6 +713,7 @@ test('Autonomy reports failed cancellation and retains action evidence after ref
     });
   });
   await navigate(page, 'Autonomy');
+  await chooseAutomationArea(page, 'System health');
   await expect(
     page.getByText('Check in progress', { exact: true }),
   ).toBeVisible();
@@ -1082,6 +1085,7 @@ test('Autonomy shows the owner handoff without briefing or audit dumps', async (
     }),
   );
   await navigate(page, 'Autonomy');
+  await chooseAutomationArea(page, 'System health');
   await expect(page.getByTestId('autonomy-note')).toHaveText(note);
   await expect(page.getByText('Latest briefing', { exact: true })).toHaveCount(
     0,
@@ -1147,6 +1151,7 @@ test('Autonomy previews HTML reports and renders only open history entries', asy
     }),
   );
   await navigate(page, 'Autonomy');
+  await chooseAutomationArea(page, 'System health');
   const note = page.getByTestId('autonomy-note');
   const preview = 'iframe[title="HTML Preview"]';
   await expect(note.locator(preview)).toHaveAttribute(
@@ -1156,6 +1161,10 @@ test('Autonomy previews HTML reports and renders only open history entries', asy
   await expect(note.frameLocator(preview).getByRole('heading')).toHaveText(
     'Daily checks',
   );
+  await note.getByRole('button', { name: 'View fullscreen' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Response document' });
+  await expect(viewer.locator(preview)).toHaveAttribute('srcdoc', html);
+  await viewer.getByRole('button', { name: 'Close fullscreen' }).click();
   await note.getByRole('button', { name: 'Code', exact: true }).click();
   await expect(note.locator('pre code')).toHaveText(html);
   await page.getByText('Run history and evidence', { exact: true }).click();
@@ -1235,7 +1244,20 @@ test('Custom automations show individual last runs and results', async ({
     }),
   );
   await navigate(page, 'Autonomy');
-  await page.getByRole('button', { name: 'Custom automations' }).click();
+  await expect(
+    page
+      .getByRole('group', { name: 'Morning forecast' })
+      .getByText('Failed', { exact: true }),
+  ).toBeVisible();
+  const tasks = page.getByLabel('Choose a task');
+  if (await tasks.isVisible()) await tasks.selectOption('cleanup');
+  else
+    await page
+      .getByRole('button', { name: 'Open Completed pod cleanup' })
+      .click();
+  await expect(
+    page.getByRole('group', { name: 'Morning forecast' }),
+  ).toHaveCount(0);
   const cleanup = page.getByRole('group', { name: 'Completed pod cleanup' });
   await expect(cleanup.getByRole('heading')).toHaveCount(1);
   await expect(cleanup.getByText('Succeeded', { exact: true })).toBeVisible();
@@ -1243,11 +1265,10 @@ test('Custom automations show individual last runs and results', async ({
   const summary = cleanup.getByText('Removed 12 completed pods.');
   await expect(summary.locator('strong')).toHaveText('12');
   await expect(summary).toHaveCSS('white-space', 'pre-wrap');
-  await expect(
-    page
-      .getByRole('group', { name: 'Morning forecast' })
-      .getByText('Failed', { exact: true }),
-  ).toBeVisible();
+  await cleanup.getByRole('button', { name: 'View fullscreen' }).click();
+  const reader = page.getByRole('dialog', { name: 'Response document' });
+  await expect(reader.getByText('Removed 12 completed pods.')).toBeVisible();
+  await reader.getByRole('button', { name: 'Close fullscreen' }).click();
   expect(await page.locator('body').textContent()).not.toMatch(
     /Awaiting first check|private_tool_name/,
   );
@@ -1255,6 +1276,7 @@ test('Custom automations show individual last runs and results', async ({
   await page.screenshot({
     path: testInfo.outputPath('custom-automation-results.png'),
   });
+  await cleanup.getByText('Task settings', { exact: true }).click();
   const edit = cleanup.getByRole('button', {
     name: 'Edit Completed pod cleanup',
   });
@@ -1288,6 +1310,7 @@ test('Custom automations show individual last runs and results', async ({
   await expect(
     cleanup.getByText('Stopped · unverified', { exact: true }),
   ).toBeVisible();
+  await cleanup.getByText('Run details', { exact: true }).click();
   await expect(
     cleanup.getByText('Reviewed by you', { exact: true }),
   ).toBeVisible();

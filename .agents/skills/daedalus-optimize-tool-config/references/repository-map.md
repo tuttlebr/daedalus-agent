@@ -163,9 +163,13 @@ timeout should produce `Timed out: True`. Keep stdout and stderr intact.
 For live public pages, `browser_tool` is a Python tool in
 `builder/llm_sandbox/src/llm_sandbox/browser.py`. Check its operation contracts,
 the `known_url_scrape` source registry and the built catalog fixture together.
-It uses the current authenticated chat for tab scope and the visual media
-comprehension model for screenshots. Keep it out of daily summaries and
-unattended actions. Test navigation, a click with a fresh reference and a
+Chat uses an authenticated conversation scope. A saved custom task needs
+explicit tool access and its own scope based on the account and rule revision.
+Compare the planning and execution menus in `builder/runtime/src/autonomy_policy.rs`.
+Check the signed `follow` operation against the browser worker. Verify that
+a fresh link works, a form is refused and a second task cannot see the page.
+Both paths use the configured visual comprehension model for screenshots.
+Test navigation, a click with a fresh reference and a
 visual observation alongside a plain text scrape. Include a delayed search
 inside a visible iframe. A link that would open another tab can supply
 `navigateUrl` for an explicit `navigate` in the current tab. Check that the
@@ -235,6 +239,13 @@ exercise this path against the built image for both preparation modes.
 Google grants, background authorization failure, task write limits, partial
 lighting results, mutation replay rejection, call budgets, cluster backup/read
 binding before patches, and constrained application health probes.
+
+For a rendered response, trace `autonomy_document` through the worker’s
+`builder/autonomous_agent/src/autonomous_agent/backend_client.py`,
+`builder/autonomous_agent/src/autonomous_agent/store.py` and the frontend’s
+`getRunDocument`. Exercise
+an edition larger than the report limit, rejected reports and run expiry.
+A successful submission alone does not establish HTML delivery.
 
 The Autonomy dashboard (`frontend/components/autonomy/AutonomyDashboard.tsx`)
 shows current work, public results and bounded idea pages. The API projects

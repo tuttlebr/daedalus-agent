@@ -14,6 +14,7 @@ import { Button, IconButton, Input } from '@/components/primitives';
 
 import {
   type Challenge,
+  type SignInTarget,
   SignInRateLimitError,
   decodeBase64,
   encryptCommand,
@@ -161,7 +162,7 @@ export function PrivateBrowserView({
   onDiscard,
   onFinish,
 }: {
-  conversationId: string;
+  conversationId: SignInTarget;
   initialChallenge?: Challenge;
   notice?: string;
   websiteCheck?: boolean;

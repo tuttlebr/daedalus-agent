@@ -10,8 +10,10 @@ export interface Challenge {
 // Leave the next action to the owner, even for a passive frame refresh.
 export class SignInRateLimitError extends Error {}
 
+export type SignInTarget = string | { automationId: string };
+
 export async function signInRequest(
-  conversationId: string,
+  conversationId: SignInTarget,
   operation:
     | 'prepareSignIn'
     | 'submitSignIn'
@@ -27,7 +29,9 @@ export async function signInRequest(
       headers: { 'Content-Type': 'application/json' },
       redirect: 'error',
       body: JSON.stringify({
-        conversationId,
+        ...(typeof conversationId === 'string'
+          ? { conversationId }
+          : conversationId),
         operation,
         ...(operation === 'openPrivateSignIn'
           ? { url: payload }

@@ -581,6 +581,7 @@ impl Agent {
         let mut verification_until = None;
         let mut rejected_reports = 0;
         let mut first_rejection: Option<(String, Value)> = None;
+        let mut document = None;
         let mut summary_repair: Option<crate::autonomy_output::SummaryRepair> = None;
         let charter_report = autonomy_output && charter_task.is_some();
         // Tools the loop guard disabled during execution. Tools disabled for
@@ -2291,6 +2292,29 @@ impl Agent {
                     }
                 }
                 admission.finish(&group);
+                if outcome.terminal
+                    && !outcome.is_error
+                    && outcome.terminal_reason == "validated_artifact"
+                {
+                    if name == BRIEFING_RENDERER {
+                        tracing::info!(
+                            event = "briefing_rendered",
+                            stories = outcome.content.matches(" data-story ").count(),
+                            feed_headlines =
+                                outcome.content.matches(" data-feed-headline ").count(),
+                        );
+                    }
+                    // Keep the page out of the report turn. Only release it
+                    // to the worker alongside this run's accepted report.
+                    if charter_report
+                        && charter_task
+                            .as_ref()
+                            .is_some_and(|t| t.kind == "automation")
+                        && matches!(name.as_str(), BRIEFING_RENDERER | SANDBOX_HTML)
+                    {
+                        document = crate::autonomy_output::take_document(&mut outcome.content);
+                    }
+                }
                 // An approval marker terminates the frontend stream. Defer it until
                 // every already-started call has returned its result.
                 let visible =
@@ -2305,15 +2329,6 @@ impl Agent {
                 let approval_boundary =
                     outcome.terminal && outcome.terminal_reason == "mcp_approval_required";
                 if outcome.terminal && terminal.is_none() {
-                    if name == BRIEFING_RENDERER && outcome.terminal_reason == "validated_artifact"
-                    {
-                        tracing::info!(
-                            event = "briefing_rendered",
-                            stories = outcome.content.matches(" data-story ").count(),
-                            feed_headlines =
-                                outcome.content.matches(" data-feed-headline ").count(),
-                        );
-                    }
                     terminal = Some((outcome.content.clone(), outcome.terminal_reason));
                 }
                 if !task_route.pinned()
@@ -2513,6 +2528,13 @@ impl Agent {
                     tracing::info!(event = "approval_required");
                     self.events
                         .event("mcp_approval_required", json!({"marker":content}))
+                        .await?;
+                }
+                if reason == "autonomy_output"
+                    && let Some(content) = document.take()
+                {
+                    self.events
+                        .event("autonomy_document", json!({"content":content}))
                         .await?;
                 }
                 response_text.begin_block();
@@ -3128,6 +3150,14 @@ mod tests {
                 bad
             ]);
             result["data"]["content"] = json!("Discovered fixture tools.");
+        }
+        if body["arguments"]["edition"]["title"] == "Saved newspaper" {
+            result["data"]["terminal"] = json!(true);
+            result["data"]["terminal_reason"] = json!("validated_artifact");
+            result["data"]["content"] = json!(format!(
+                "```html\n<!doctype html><html><body>Only in the document{}</body></html>\n```",
+                "a".repeat(24_000)
+            ));
         }
         if query == "artifact" {
             // A validated artifact ends the round like the Python service's
@@ -3746,6 +3776,54 @@ mod tests {
         );
         assert!(outcome.stream.contains("Read the clock."));
         assert!(outcome.stream.contains("mutationAttempted"));
+    }
+
+    #[tokio::test]
+    async fn automation_delivers_validated_html_separately_from_the_report() {
+        let outcome = run_scripted(
+            json!({"briefing_renderer_tool":{"_type":"briefing_renderer"}}),
+            json!({"tools":["briefing_renderer_tool"]}),
+            "Prepare the daily summary.",
+            vec![
+                completed(vec![call("edition", BRIEFING_RENDERER, r#"{"edition":{"title":"Saved newspaper"}}"#)]),
+                completed(vec![call("report", crate::autonomy_output::TOOL, r#"{"outcome":{"status":"completed","summary":"Today's edition."}}"#)]),
+            ],
+            json!({}), None,
+            json!({
+                "autonomy_task":{"id":"task:one","kind":"automation","max_tool_calls":5,"allowed_tools":[BRIEFING_RENDERER]},
+                "autonomy_output_schema":{"type":"object","additionalProperties":false,"required":["outcome"],"properties":{
+                    "outcome":{"type":"object","additionalProperties":false,"required":["status","summary"],"properties":{
+                        "status":{"type":"string"},"summary":{"type":"string","maxLength":16000},"mutationAttempted":{"type":"boolean"}
+                    }}
+                }}
+            }),
+        ).await;
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert_eq!(outcome.tool_calls.len(), 1);
+        let continuation = outcome.requests[1].to_string();
+        assert!(!continuation.contains("Only in the document"));
+        assert!(continuation.contains("validated HTML"));
+        assert!(outcome.stream.contains("Today's edition."));
+        assert_eq!(
+            outcome.stream.matches("event: autonomy_document").count(),
+            1
+        );
+        let data = outcome
+            .stream
+            .split_once("event: autonomy_document\ndata: ")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        let document: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(
+            document["content"],
+            format!(
+                "```html\n<!doctype html><html><body>Only in the document{}</body></html>\n```",
+                "a".repeat(24_000)
+            )
+        );
     }
 
     #[tokio::test]

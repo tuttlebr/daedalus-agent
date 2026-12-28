@@ -10,7 +10,7 @@ import type { AutonomyConfig } from '@/types/autonomy';
 import { applyConfigPatch } from '@/server/autonomy/config';
 
 export const buttonClass =
-  'inline-flex min-h-touch-min max-w-full items-center justify-center gap-2 whitespace-normal break-words rounded-xl border border-separator px-3 py-2 text-sm hover:bg-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-touch-min max-w-full items-center justify-center gap-2 whitespace-normal break-words rounded-xl bg-fill/[0.05] px-3 py-2 text-sm hover:bg-fill/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-50';
 
 export function AutonomyJson({
   config,
@@ -78,8 +78,8 @@ export function AutonomyJson({
   }
 
   return (
-    <details className="rounded-2xl border border-separator bg-panel p-4">
-      <summary className="min-h-touch-min cursor-pointer py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+    <details className="border-t border-separator pt-2 text-sm text-primary">
+      <summary className="min-h-touch-min cursor-pointer py-2 font-semibold text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
         Automation JSON
       </summary>
       <p className="mb-4 text-sm text-dark-text-secondary">

@@ -1,5 +1,6 @@
 """Charter persistence and real worker behavior against disposable Redis."""
 
+import hashlib
 import json
 import os
 import threading
@@ -477,6 +478,70 @@ def test_custom_automation_claim_forwards_only_its_saved_tools(
         f"mutation_attempted=False backend_run={state['runs'][0]['id']}\n"
     )
     assert store.prepare(user) is None
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_automation_document_follows_the_valid_report_and_run_retention(
+    store_user, monkeypatch, accepted
+):
+    store, user = store_user
+    config = CharterConfig()
+    for name in ("calendar", "lighting", "cluster", "evolution"):
+        getattr(config.responsibilities, name).enabled = False
+    config.responsibilities.automations.rules = [
+        AutomationRule(
+            id="edition",
+            title="Edition",
+            instructions="Prepare an HTML briefing.",
+            allowedTools=["briefing_renderer_tool", "browser_tool"],
+        )
+    ]
+    store.redis.set(key(user, "config"), config.model_dump_json())
+    task = store.prepare(user)
+    page = "```html\n<html>" + "☀" * 24000 + "</html>\n```"
+    received = []
+
+    def respond(request):
+        received.append(request.headers.get("x-daedalus-browser-rule"))
+        report = completed().model_dump_json() if accepted else "invalid"
+        events = [
+            ("autonomy_document", {"content": page}),
+            (
+                "message",
+                {
+                    "choices": [
+                        {"delta": {"content": report}, "daedalus_terminal": True}
+                    ]
+                },
+            ),
+        ]
+        return httpx.Response(
+            200,
+            text="".join(
+                f"event: {event}\ndata: {json.dumps(data)}\n\n"
+                for event, data in events
+            ),
+        )
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)),
+    )
+    run_once(store=store, user_id=user, task_id=task["id"])
+    assert received == [task["payload"]["ruleRevision"]]
+    state = store.get_state(user)
+    run = state["runs"][0]
+    document_key = key(user, "document:" + run["id"])
+    assert "☀" not in json.dumps(state, ensure_ascii=False)
+    if accepted:
+        assert store.redis.get(document_key) == page
+        assert run["documentDigest"] == hashlib.sha256(page.encode()).hexdigest()
+        assert run["outcome"]["summary"] == completed().outcome.summary
+        store.update(user, lambda state, _: state["runs"].clear())
+    else:
+        assert "documentDigest" not in run
+    assert store.redis.get(document_key) is None
 
 
 def personal_config():

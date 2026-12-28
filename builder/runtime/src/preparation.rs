@@ -480,7 +480,8 @@ impl Preparation {
         let mut tools = self
             .prepare_tools(http, tools_url, headers, &json!({}), &selected, true)
             .await?;
-        tools.retain(|tool| {
+        tools.retain_mut(|tool| {
+            crate::autonomy_policy::scope_browser(tool);
             if let Some((group, name)) = tool.name.split_once("__") {
                 name != "connect" && policies.allowed(group, name, &json!({}), &Value::Null)
             } else {

@@ -71,7 +71,7 @@ const initialState: UISettingsState = {
   lightMode: 'system',
   reduceTransparency: false,
   activeView: 'chat',
-  autonomyArea: 'cluster',
+  autonomyArea: 'automations',
   showChatbar: false,
   chatbarWidth: 280,
   enableIntermediateSteps: true,

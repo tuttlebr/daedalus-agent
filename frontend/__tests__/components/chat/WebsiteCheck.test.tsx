@@ -22,7 +22,10 @@ vi.mock('@/components/chat/PrivateBrowserView', () => ({
     onClose,
   }: ComponentProps<typeof PrivateBrowserView>) => (
     <div>
-      Private tab for {conversationId}
+      Private tab for{' '}
+      {typeof conversationId === 'string'
+        ? conversationId
+        : conversationId.automationId}
       <button onClick={onClose}>Hide</button>
       <button onClick={onDiscard}>Discard tab</button>
       <button onClick={onFinish}>Return to agent</button>

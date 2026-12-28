@@ -17,6 +17,7 @@ vi.mock('@/server/autonomy/store', () => ({
   setResultAlert: vi.fn(),
   setRunFeedback: vi.fn(),
   getState: vi.fn(),
+  getRunDocument: vi.fn(),
   getConfig: vi.fn(),
   saveConfig: vi.fn(),
   requestAutomation: vi.fn(),
@@ -76,6 +77,27 @@ it.each([stateHandler, configHandler])(
     for (const fn of Object.values(store)) expect(fn).not.toHaveBeenCalled();
   },
 );
+
+it('serves a retained document only by run ID in the signed-in account', async () => {
+  const { req, res } = request('GET');
+  req.query.document = '../state';
+  await stateHandler(req, res);
+  expect(res.status).toHaveBeenCalledWith(400);
+  expect(store.getRunDocument).not.toHaveBeenCalled();
+  req.query.document = 'run_' + 'a'.repeat(32);
+  vi.mocked(store.getRunDocument)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce('<html>Report</html>');
+  await stateHandler(req, res);
+  expect(res.status).toHaveBeenCalledWith(404);
+  await stateHandler(req, res);
+  expect(store.getRunDocument).toHaveBeenCalledWith(
+    'alice',
+    req.query.document,
+  );
+  expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  expect(res.json).toHaveBeenLastCalledWith({ content: '<html>Report</html>' });
+});
 
 it('reads only the authenticated account despite a caller-supplied user ID', async () => {
   const { req, res } = request('GET', { userId: 'victim' });

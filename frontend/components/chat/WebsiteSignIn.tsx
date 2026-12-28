@@ -49,13 +49,16 @@ function unavailable(reason: string, origin?: string) {
   }
 }
 
-export function WebsiteSignIn({
-  conversationId,
-  onSend,
-}: {
-  conversationId: string;
-  onSend: (message: Message) => void;
-}) {
+type WebsiteSignInProps =
+  | { conversationId: string; onSend: (message: Message) => void }
+  | { automationId: string; disabled: boolean };
+
+export function WebsiteSignIn(props: WebsiteSignInProps) {
+  const automation = 'automationId' in props;
+  const conversationId = automation
+    ? { automationId: props.automationId }
+    : props.conversationId;
+  const [returned, setReturned] = useState(false);
   const [screen, setScreen] = useState<Screen>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -95,7 +98,11 @@ export function WebsiteSignIn({
   function resume(manual: boolean) {
     close();
     // Never send the page, form fields or private frames into Chat.
-    onSend({
+    if (automation) {
+      setReturned(true);
+      return;
+    }
+    props.onSend({
       role: 'user',
       content: manual
         ? 'I returned control of the browser. Check the open tab and continue my request if signed in.'
@@ -106,17 +113,21 @@ export function WebsiteSignIn({
   async function prepare() {
     const id = ++generation.current;
     setConsent(false);
+    setReturned(false);
     setScreen({ kind: 'checking' });
     setError('');
     if (!window.crypto?.subtle) {
       setScreen({
         kind: 'problem',
-        message: 'Open Chat over HTTPS to use website sign-in.',
+        message: 'Open Daedalus over HTTPS to use website sign-in.',
       });
       return;
     }
     try {
-      const result = await signInRequest(conversationId, 'prepareSignIn');
+      const result = await signInRequest(
+        conversationId,
+        automation ? 'preparePrivateSignIn' : 'prepareSignIn',
+      );
       if (generation.current !== id) return;
       if (result.reason === 'no-tab') setScreen({ kind: 'address' });
       else if (result.reason === 'private-active')
@@ -125,8 +136,12 @@ export function WebsiteSignIn({
         setScreen({
           kind: 'problem',
           origin: result.origin,
-          message: unavailable(result.reason, result.origin),
+          message:
+            automation && result.reason === 'unauthorized'
+              ? 'Refresh Autonomy and check this task’s browser access.'
+              : unavailable(result.reason, result.origin),
         });
+      else if (automation) setScreen({ kind: 'private', start: result });
       else setScreen({ kind: 'form', challenge: result });
     } catch (cause) {
       if (generation.current === id)
@@ -246,15 +261,34 @@ export function WebsiteSignIn({
     (screen?.kind === 'problem' ? screen.origin : undefined);
   return (
     <>
-      <IconButton
-        icon={<IconKey />}
-        aria-label="Website sign-in"
-        title="Website sign-in"
-        variant="ghost"
-        size="sm"
-        className="chat-input-action flex-shrink-0"
-        onClick={prepare}
-      />
+      {automation ? (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={props.disabled}
+            onClick={prepare}
+          >
+            <IconKey size={16} aria-hidden /> Website sign-in
+          </Button>
+          {returned && (
+            <p role="status" className="w-full text-sm text-secondary">
+              Control returned. Choose Run Now to check the site before this
+              temporary session expires.
+            </p>
+          )}
+        </>
+      ) : (
+        <IconButton
+          icon={<IconKey />}
+          aria-label="Website sign-in"
+          title="Website sign-in"
+          variant="ghost"
+          size="sm"
+          className="chat-input-action flex-shrink-0"
+          onClick={prepare}
+        />
+      )}
       <ModalSurface
         open={!!screen}
         onClose={() => {
@@ -269,6 +303,13 @@ export function WebsiteSignIn({
           <IconLock size={19} aria-hidden="true" />
           Website sign-in
         </h2>
+        {automation && (
+          <p className="mt-2 text-sm text-secondary">
+            This tab belongs only to this automation. After you return control,
+            it can read the site and use the signed-in account until the tab
+            closes. Check the address before typing.
+          </p>
+        )}
         {site && (
           <p
             className="mt-3 break-all rounded-xl bg-control px-3 py-2 font-mono text-sm font-semibold"
@@ -281,6 +322,7 @@ export function WebsiteSignIn({
           <PrivateBrowserView
             conversationId={conversationId}
             initialChallenge={screen.start}
+            websiteCheck={automation}
             notice={screen.notice}
             onClose={close}
             onFinish={() => resume(true)}
@@ -321,8 +363,9 @@ export function WebsiteSignIn({
               />
             </label>
             <p>
-              The agent stays paused while you sign in. Check the address first.
-              The site’s scripts and sign-in provider can see what you enter.
+              Private view hides your input from the agent. Check the address
+              first. The site’s scripts and sign-in provider can see what you
+              enter.
             </p>
             {error && <p role="alert">{error}</p>}
             <div className="flex justify-end gap-2">

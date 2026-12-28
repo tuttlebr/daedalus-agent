@@ -53,6 +53,8 @@ export function savedResult(
   if (
     !result ||
     typeof result.title !== 'string' ||
+    (result.documentRunId !== undefined &&
+      result.documentRunId !== discussion.runId) ||
     typeof result.summary !== 'string' ||
     typeof result.completedAt !== 'number' ||
     !Number.isFinite(new Date(result.completedAt).getTime()) ||

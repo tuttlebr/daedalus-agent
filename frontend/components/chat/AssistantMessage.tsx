@@ -6,9 +6,7 @@ import {
   IconRefresh,
   IconChevronDown,
   IconChevronUp,
-  IconFileText,
   IconMaximize,
-  IconMinimize,
   IconAlertCircle,
 } from '@tabler/icons-react';
 import {
@@ -26,9 +24,7 @@ import { parseMcpApprovalMarker } from '@/utils/app/mcpApproval';
 import { EMPTY_ERROR_RESPONSE, type Message } from '@/types/chat';
 
 import type { ActivityProgress } from '@/components/agent/IntermediateSteps';
-import { ToolbarSlotProvider } from '@/components/layout/ToolbarSlot';
 import { Avatar, IconButton, Badge } from '@/components/primitives';
-import { ModalSurface } from '@/components/surfaces';
 
 import { McpApprovalCard } from './McpApprovalCard';
 import {
@@ -36,6 +32,7 @@ import {
   ResponseDocument,
   RESPONSE_PROSE_CLASSES,
 } from './ResponseDocument';
+import { ResponseViewer } from './ResponseViewer';
 
 import { useUISettingsStore } from '@/state';
 import classNames from 'classnames';
@@ -99,9 +96,6 @@ export const AssistantMessage = memo(
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const [viewerToolbar, setViewerToolbar] = useState<HTMLElement | null>(
-      null,
-    );
     const [needsCollapse, setNeedsCollapse] = useState(false);
     const contentRef = useRef<HTMLDivElement>(null);
     const enableIntermediateSteps = useUISettingsStore(
@@ -398,78 +392,15 @@ export const AssistantMessage = memo(
           )}
         </div>
 
-        {/* Fullscreen document viewer. One toolbar names the document and
-            holds every command, as the window toolbar does; an HTML
-            document's own commands join it through the toolbar slot. */}
-        <ModalSurface
+        <ResponseViewer
           open={isFullscreen}
           onClose={() => setIsFullscreen(false)}
-          position="fullscreen"
-          aria-label="Response document"
-          className="flex h-full w-full flex-col bg-dark-bg-primary"
-          backdropClassName="bg-dark-bg-primary/95"
-        >
-          <div
-            data-kind={responseDocument.kind}
-            className="document-viewer-toolbar relative z-10 flex flex-shrink-0 items-center"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 text-sm font-medium text-dark-text-primary">
-              <IconFileText
-                size={16}
-                className="flex-shrink-0 text-nvidia-green"
-              />
-              <span className="truncate">
-                {responseDocument.kind === 'html'
-                  ? 'HTML Document'
-                  : 'Document View'}
-              </span>
-            </div>
-            <div ref={setViewerToolbar} className="contents" />
-            {responseDocument.kind !== 'html' && (
-              <IconButton
-                icon={copied ? <IconCheck /> : <IconCopy />}
-                aria-label="Copy content"
-                variant="ghost"
-                className="app-chrome app-toolbar-button"
-                onClick={handleCopy}
-              />
-            )}
-            <IconButton
-              icon={<IconMinimize />}
-              aria-label="Close fullscreen"
-              variant="ghost"
-              className="app-chrome app-toolbar-button"
-              onClick={() => setIsFullscreen(false)}
-            />
-          </div>
-
-          <ToolbarSlotProvider value={viewerToolbar}>
-            <div
-              className={classNames(
-                'min-h-0 flex-1',
-                responseDocument.kind === 'html'
-                  ? 'document-viewer-body'
-                  : 'safe-bottom overflow-y-auto px-4 py-5 md:px-12 md:py-6 lg:px-24',
-              )}
-            >
-              <div
-                className={classNames(
-                  responseDocument.kind === 'html'
-                    ? 'h-full min-h-0 w-full'
-                    : 'mx-auto max-w-4xl',
-                )}
-              >
-                <ResponseDocument
-                  document={responseDocument}
-                  messageIndex={messageIndex}
-                  messageId={message.id}
-                  className={RESPONSE_PROSE_CLASSES}
-                  fullscreen
-                />
-              </div>
-            </div>
-          </ToolbarSlotProvider>
-        </ModalSurface>
+          document={responseDocument}
+          messageIndex={messageIndex}
+          messageId={message.id}
+          onCopy={handleCopy}
+          copied={copied}
+        />
       </div>
     );
   },

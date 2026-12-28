@@ -18,6 +18,11 @@ import { dashboardState } from '@/server/autonomy/presentation';
 import { useConversationStore, useUISettingsStore } from '@/state';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+// Exercise the real preview without Next's client-only dynamic import.
+vi.mock('@/components/markdown/LazyCodeBlock', async () => ({
+  LazyCodeBlock: (await import('@/components/markdown/CodeBlock')).CodeBlock,
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 let state: AutonomyState;
@@ -210,10 +215,10 @@ it('drafts only the displayed idea text and protects the existing draft and prev
   const field = container.querySelector<HTMLTextAreaElement>(
     '#automation-instructions',
   )!;
-  const panel = field.closest('details')!;
-  expect(panel.open).toBe(false);
+  const panel = field.closest<HTMLElement>('#automation-composer')!;
+  expect(panel.hidden).toBe(true);
   act(() => button('Draft automation').click());
-  expect(panel.open).toBe(true);
+  expect(panel.hidden).toBe(false);
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe('Morning rain\nPack an umbrella.');
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -554,6 +559,60 @@ function automationAction(
     },
   };
 }
+it('opens the visible document on demand, retries a missing page and expands it like Chat', async () => {
+  config.responsibilities.automations.rules = [
+    automation('news', 'Morning edition'),
+  ];
+  const task = automationAction('morning', 'news', 'partial', 10000);
+  const id = 'run_' + 'a'.repeat(32);
+  task.runId = id;
+  state.actions.morning = task;
+  state.runs = [
+    {
+      id,
+      actionId: task.id,
+      kind: task.kind,
+      responsibility: task.responsibility,
+      status: task.status,
+      startedAt: 9000,
+      completedAt: 10000,
+      outcome: task.outcome,
+      documentDigest: 'f'.repeat(64),
+    },
+  ];
+  await render();
+  expect(JSON.stringify(dashboardState(state))).not.toContain('documentDigest');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await act(async () => button('Custom automations').click());
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/autonomy/state?document=' + id,
+    expect.objectContaining({ cache: 'no-store' }),
+  );
+  expect(container.textContent).toContain('Result for morning.');
+  expect(container.textContent).toContain('Document unavailable');
+  vi.mocked(fetch).mockResolvedValueOnce(
+    response({
+      content:
+        '```html\n<html><body><h1>Edition</h1>' +
+        'x'.repeat(24000) +
+        '</body></html>\n```',
+    }),
+  );
+  await act(async () => button('Try again').click());
+  expect(container.textContent).toContain('Result for morning.');
+  expect(container.textContent).not.toContain('Document unavailable');
+  act(() => button('View fullscreen').click());
+  const viewer = document.querySelector('[aria-label="Response document"]')!;
+  expect(viewer.textContent).toContain('HTML Document');
+  act(() =>
+    viewer
+      .querySelector<HTMLButtonElement>('[aria-label="Close fullscreen"]')!
+      .click(),
+  );
+  expect(document.querySelector('[aria-label="Response document"]')).toBeNull();
+});
+
 it('runs just the selected custom task and keeps its regular schedule visible', async () => {
   config.responsibilities.automations.rules = [
     automation('weather', 'Forecast'),
@@ -590,7 +649,9 @@ it('runs just the selected custom task and keeps its regular schedule visible', 
   );
   expect(container.textContent).toContain('At 02:00 Eastern');
   expect(run().disabled).toBe(true);
+  act(() => button('Open Other task').click());
   expect(button('Run Now · Other task').disabled).toBe(false);
+  act(() => button('Open Forecast').click());
   state.actions.manual.status = 'running';
   await act(async () => button('Refresh').click());
   expect(run().disabled).toBe(true);
@@ -620,11 +681,11 @@ it('distinguishes an empty automation list from a saved task awaiting its first 
   await act(async () => button('Refresh').click());
   expect(container.textContent).not.toContain('No custom automations saved.');
   expect(container.textContent).toContain('1 saved');
-  expect(container.textContent).toContain('Last run · Unknown');
+  expect(container.textContent).toContain('No runs yet');
   expect(container.textContent).not.toContain('Succeeded');
 });
 
-it('shows each saved automation once with its latest result and timestamp', async () => {
+it('shows only the selected result, starting with failures and keeping the choice on refresh', async () => {
   config.responsibilities.automations.rules = [
     automation('cleanup', 'Completed pod cleanup'),
     automation('weather', 'Morning forecast'),
@@ -650,11 +711,18 @@ it('shows each saved automation once with its latest result and timestamp', asyn
   );
   await render();
   act(() => button('Custom automations').click());
-  const cleanup = container.querySelector(
-    '[role="group"][aria-label="Completed pod cleanup"]',
-  )!;
   const weather = container.querySelector(
     '[role="group"][aria-label="Morning forecast"]',
+  )!;
+  expect(weather.textContent).toContain('Failed');
+  expect(weather.textContent).not.toContain('Result for latest.');
+  expect(button('Open Morning forecast').getAttribute('aria-pressed')).toBe(
+    'true',
+  );
+  act(() => button('Open Completed pod cleanup').click());
+  await act(async () => button('Refresh').click());
+  const cleanup = container.querySelector(
+    '[role="group"][aria-label="Completed pod cleanup"]',
   )!;
   expect(cleanup.textContent).toContain('Succeeded');
   expect(cleanup.textContent).toContain('Nov 15, 2:05 AM EST');
@@ -663,9 +731,10 @@ it('shows each saved automation once with its latest result and timestamp', asyn
   );
   expect(cleanup.textContent).toContain('Result for latest.');
   expect(cleanup.textContent).not.toContain('Result for old.');
-  expect(weather.textContent).toContain('Failed');
-  expect(weather.textContent).not.toContain('Result for latest.');
-  expect(container.querySelectorAll('h4')).toHaveLength(2);
+  expect(container.querySelectorAll('h4')).toHaveLength(1);
+  expect(
+    button('Open Completed pod cleanup').getAttribute('aria-pressed'),
+  ).toBe('true');
   expect(container.textContent).not.toMatch(
     /DIAGNOSTIC|private_tool_name|Awaiting first check/,
   );
@@ -1124,15 +1193,17 @@ it('distinguishes elapsed days from a fixed time and only gives a next time for 
   };
   await render();
   act(() => button('Custom automations').click());
-  const byName = (name: string) =>
-    container.querySelector('[aria-label="' + name + '"]')!.textContent;
+  const byName = (name: string) => {
+    act(() => button('Open ' + name).click());
+    return container.querySelector('[aria-label="' + name + '"]')!.textContent;
+  };
   expect(byName('Interval')).toContain('Every 1 day');
   expect(byName('Interval')).toContain('Next run · Jun 10, 12:30 PM EDT');
   expect(byName('Third')).toContain('Every 3 days');
-  expect(byName('Third')).toContain('Next run · Unknown');
+  expect(byName('Third')).not.toContain('Next run');
   expect(byName('Clock')).toContain('At 02:00 Eastern');
   expect(byName('Clock')).not.toContain('Every 1 day');
-  expect(byName('Clock')).toContain('Effect unavailable');
+  expect(byName('Clock')).toContain('No runs yet');
 });
 
 it('distinguishes pause scopes, pending changes and a rejected individual pause', async () => {

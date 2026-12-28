@@ -1,5 +1,9 @@
 import { assertAuthenticatedSession } from '../helpers/auth';
-import { chooseConversationAction, navigate } from '../helpers/design';
+import {
+  chooseAutomationArea,
+  chooseConversationAction,
+  navigate,
+} from '../helpers/design';
 
 import { expect, test, type Page, type Response } from '@playwright/test';
 import Redis from 'ioredis';
@@ -1019,6 +1023,108 @@ test('recovers a completion by polling after a live WebSocket disconnect', async
   ).toBeHidden();
 });
 
+test('loads a saved automation edition on demand and expands the original page', async ({
+  page,
+}) => {
+  await login(page);
+  const redis = new Redis(redisUrl);
+  const prefix = 'autonomy:e2e-user:charter:';
+  const id = 'run_' + crypto.randomUUID().replaceAll('-', '');
+  const keys = [prefix + 'state', prefix + 'config', prefix + 'document:' + id];
+  const previous = await redis.mget(...keys);
+  const now = Date.now();
+  const html =
+    '<!doctype html><html><body><h1>Morning edition</h1>' +
+    'Weather. '.repeat(2500) +
+    '<p>End of edition</p></body></html>';
+  const content = '```html\n' + html + '\n```';
+  const task = {
+    id: 'latest',
+    kind: 'automation',
+    responsibility: 'automations',
+    status: 'completed',
+    runId: id,
+    payload: { ruleId: 'news' },
+    dueAt: now,
+    updatedAt: now,
+    createdAt: now,
+    attempts: 1,
+    outcome: {
+      status: 'completed',
+      summary: 'Your newspaper.',
+      reportVersion: 1,
+    },
+  };
+  const state = {
+    version: 2,
+    actions: { latest: task },
+    proposals: {},
+    notes: {},
+    schedules: {},
+    summaries: [],
+    records: {},
+    reported: {},
+    runs: [
+      {
+        ...task,
+        actionId: task.id,
+        id,
+        startedAt: now,
+        completedAt: now,
+        documentDigest: createHash('sha256').update(content).digest('hex'),
+      },
+    ],
+  };
+  const config = {
+    responsibilities: {
+      automations: {
+        rules: [
+          {
+            id: 'news',
+            title: 'Daily summary',
+            instructions: 'Render my newspaper.',
+            allowedTools: ['briefing_renderer_tool'],
+          },
+        ],
+      },
+    },
+  };
+  try {
+    await redis.mset(
+      keys[0],
+      JSON.stringify(state),
+      keys[1],
+      JSON.stringify(config),
+      keys[2],
+      content,
+    );
+    await navigate(page, 'Autonomy');
+    const result = page.getByRole('group', { name: 'Daily summary' });
+    const preview = 'iframe[title="HTML Preview"]';
+    await expect(result.locator(preview)).toHaveAttribute('srcdoc', html);
+    await result.getByRole('button', { name: 'View fullscreen' }).click();
+    const viewer = page.getByRole('dialog', { name: 'Response document' });
+    await expect(
+      viewer.frameLocator(preview).getByText('End of edition'),
+    ).toBeVisible();
+    await viewer.getByRole('button', { name: 'Close fullscreen' }).click();
+    await expect(result.getByText('Your newspaper.')).toBeVisible();
+    await redis.del(keys[2]);
+    await result.getByText('Run history and evidence').click();
+    await expect(
+      result.getByText('Document unavailable.', { exact: false }),
+    ).toBeVisible();
+    await expect(result.getByText('Your newspaper.')).toHaveCount(2);
+  } finally {
+    for (const [i, key] of keys.entries()) {
+      const value = previous[i];
+      if (value === null) await redis.del(key);
+      else await redis.set(key, value);
+    }
+    redis.disconnect();
+  }
+});
+
 test('reopens a saved automation discussion after a streamed follow-up and reload', async ({
   page,
 }) => {
@@ -1072,6 +1178,7 @@ test('reopens a saved automation discussion after a streamed follow-up and reloa
   try {
     await redis.set(key, saved);
     await navigate(page, 'Autonomy');
+    await chooseAutomationArea(page, 'System health');
     const opened = page.waitForResponse((response) =>
       response.url().endsWith('/api/autonomy/discuss'),
     );

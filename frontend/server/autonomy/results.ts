@@ -21,6 +21,11 @@ export function runFacts(
 ): RunFacts {
   const id = run?.id ?? action?.runId;
   return {
+    ...(run?.kind === 'automation' &&
+    run.documentDigest &&
+    run.completedAt != null
+      ? { documentRunId: run.id }
+      : {}),
     ...(id && action?.verifiedRunId === id ? { verified: true } : {}),
     ...(typeof outcome.mutationAttempted === 'boolean'
       ? { mutationAttempted: outcome.mutationAttempted }

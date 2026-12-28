@@ -905,6 +905,21 @@ fn header<'a>(headers: &'a Value, name: &str) -> &'a str {
 }
 fn scope(headers: &Value) -> Option<(String, String)> {
     let user = header(headers, "x-user-id");
+    // A worker has no chat. Share staging files only within this execution,
+    // including with the Python HTML collector. Never reuse the browser scope.
+    if header(headers, "x-daedalus-execution-scope").eq_ignore_ascii_case("autonomy") {
+        let run = header(headers, "x-daedalus-execution-id");
+        let suffix = run.strip_prefix("run_")?;
+        if user.is_empty()
+            || suffix.len() != 32
+            || !suffix
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        return Some((user.into(), format!("\0run:{run}")));
+    }
     let conversation = header(headers, "x-conversation-id");
     if user.is_empty() || conversation.is_empty() {
         None
@@ -1431,13 +1446,23 @@ impl Tool {
         Ok(data)
     }
     pub async fn call(&self, raw: &Value, headers: &http::HeaderMap) -> anyhow::Result<Receipt> {
-        let headers = json!({"x-user-id":crate::preparation::header(headers,"x-user-id"),"x-conversation-id":crate::preparation::header(headers,"x-conversation-id")});
+        let headers = json!({
+            "x-user-id":crate::preparation::header(headers,"x-user-id"),
+            "x-conversation-id":crate::preparation::header(headers,"x-conversation-id"),
+            "x-daedalus-execution-scope":crate::preparation::header(headers,"x-daedalus-execution-scope"),
+            "x-daedalus-execution-id":crate::preparation::header(headers,"x-daedalus-execution-id"),
+        });
         self.invoke(raw, &headers).await
     }
     async fn invoke(&self, raw: &Value, headers: &Value) -> anyhow::Result<Receipt> {
         let input = arguments(raw)?;
         if self.settings.key.is_empty() {
             return Ok("Error: LLM_SANDBOX_API_KEY is not configured.".into());
+        }
+        if input["operation"] == "publish_file"
+            && header(headers, "x-daedalus-execution-scope").eq_ignore_ascii_case("autonomy")
+        {
+            return Ok("Error: publish_file requires a trusted conversation context.".into());
         }
         match self.execute(&input, scope(headers)).await {
             Ok(text) => Ok(text),
@@ -1880,6 +1905,24 @@ async fn actual_service() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automation_staging_is_bound_to_one_run_and_separate_from_chat() {
+        let run = format!("run_{}", "1".repeat(32));
+        let mut headers = json!({"x-user-id":"reader","x-conversation-id":run});
+        let chat = workspace(scope(&headers).as_ref());
+        headers["x-daedalus-execution-scope"] = json!("autonomy");
+        assert!(scope(&headers).is_none());
+        headers["x-daedalus-execution-id"] = json!(run);
+        let first = workspace(scope(&headers).as_ref());
+        assert_eq!(
+            first,
+            workspace(Some(&("reader".into(), format!("\0run:{run}"))))
+        );
+        assert_ne!(first, chat);
+        headers["x-daedalus-execution-id"] = json!(format!("run_{}", "2".repeat(32)));
+        assert_ne!(first, workspace(scope(&headers).as_ref()));
+    }
+
     #[test]
     fn execution_only_reports_actual_timeouts() {
         let mut data = json!({

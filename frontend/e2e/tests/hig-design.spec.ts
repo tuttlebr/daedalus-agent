@@ -5,6 +5,7 @@ import {
   closeSidebarButton,
   settleTransitions,
   assertFits,
+  chooseAutomationArea,
 } from '../helpers/design';
 
 import AxeBuilder from '@axe-core/playwright';
@@ -123,6 +124,7 @@ test('Alaska diagrams and charts follow the selected appearance', async ({
     }),
   );
   await navigate(page, 'Autonomy');
+  await chooseAutomationArea(page, 'System health');
   const note = page.getByTestId('autonomy-note');
   await expect(note.locator('.recharts-surface').first()).toBeVisible();
   await settleTransitions(page);
@@ -1993,7 +1995,7 @@ test('Autonomy handoffs support appearance and text scaling', async ({
     }),
   );
   await navigate(page, 'Autonomy');
-  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await chooseAutomationArea(page, 'Home');
   await expect(page.getByTestId('autonomy-note')).toHaveText(note);
   await expect(
     page.getByText('Partly completed', { exact: true }),

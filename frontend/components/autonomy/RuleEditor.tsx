@@ -59,6 +59,9 @@ export function RuleEditor({
   const [fixed, setFixed] = useState(
     'dailyTimes' in rule && rule.dailyTimes.length > 0,
   );
+  const [tools, setTools] = useState(
+    'allowedTools' in rule ? rule.allowedTools.join(', ') : '',
+  );
   const [error, setError] = useState('');
   const nameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -153,15 +156,45 @@ export function RuleEditor({
           />
         </label>
         {custom ? (
-          <label className="block">
-            Allowed tools (comma separated)
-            <input
-              className={field}
-              name="tools"
-              required
-              defaultValue={rule.allowedTools.join(', ')}
-            />
-          </label>
+          <fieldset className="space-y-2">
+            <legend className="font-medium">Allowed tools</legend>
+            {[
+              ['browser_tool', 'Browse websites and allow private sign-in'],
+              ['briefing_renderer_tool', 'Render the Daily Summary in HTML'],
+            ].map(([name, description]) => {
+              const selected = splitList(tools).filter(Boolean);
+              return (
+                <label
+                  key={name}
+                  className="flex min-h-touch-min items-center gap-2"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(name)}
+                    onChange={(event) =>
+                      setTools(
+                        (event.target.checked
+                          ? [...selected, name]
+                          : selected.filter((tool) => tool !== name)
+                        ).join(', '),
+                      )
+                    }
+                  />
+                  {description}
+                </label>
+              );
+            })}
+            <label className="block text-xs text-secondary">
+              Tool names (comma separated)
+              <input
+                className={field}
+                name="tools"
+                required
+                value={tools}
+                onChange={(event) => setTools(event.target.value)}
+              />
+            </label>
+          </fieldset>
         ) : (
           <>
             <label className="block">

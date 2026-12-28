@@ -120,7 +120,10 @@ pub async fn autonomy_plan(
         Generic automations run at an interval of 300 to 604800 seconds, or at dailyTimes (HH:MM, Eastern time), \
         filtered by weekdays (Monday=0 to Sunday=6) and months (1 to 12). Empty dailyTimes selects interval checks. \
         Conditions are checked by tools at each scheduled run; do not promise continuous monitoring or instant event delivery. \
-        Ask for a schedule if missing. Preserve every requested condition and action in instructions. \
+        Ask for a schedule if missing. Preserve every requested condition, action, output format and named skill in instructions. \
+        For daily summaries include briefing_renderer_tool for the HTML edition unless another format is requested. \
+        For a custom HTML page include llm_sandbox_tool and sandbox_html_response_tool if available. \
+        For interactive website checks select browser_tool if available. The owner can sign in privately on the saved task before running it. Never request credentials. \
         Select only necessary tools, including discovery, reads and verification after writes. Do not invent tool names, \
         arguments, device IDs, credentials or access. Missing required tools or interactive approval are concrete limits; \
         temporary missing access is not evidence that a whole domain is unsupported. \

@@ -206,6 +206,7 @@ export function dashboardState(
       if (!result) return { ruleId, changed: false };
       const revision = createHash('sha256')
         .update(JSON.stringify([result.status, result.summary]))
+        .update(displayedRun(item)?.documentDigest ?? '')
         .digest('hex');
       return { ruleId, changed: seen !== revision, revision };
     });

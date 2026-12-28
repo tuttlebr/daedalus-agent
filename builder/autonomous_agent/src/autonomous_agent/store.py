@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import time
@@ -102,7 +103,13 @@ class RedisStore:
                 raise ValueError("Invalid charter state shape")
         return value
 
-    def update(self, user_id: str, mutate: Callable[[dict, CharterConfig], Any]) -> Any:
+    def update(
+        self,
+        user_id: str,
+        mutate: Callable[[dict, CharterConfig], Any],
+        *,
+        document: tuple[str, str] | None = None,
+    ) -> Any:
         """Commit work and run records together, fenced by lease AND configuration.
 
         The frontend edits config separately. Watching it ensures a concurrent
@@ -124,12 +131,25 @@ class RedisStore:
                         raise WorkerLeaseLost("Worker lease expired or transferred")
                     raw_state = pipe.get(state_key)
                     state = self._decode_state(raw_state)
+                    # Keep large responses out of the state read on every poll.
+                    # Retain their bytes exactly as long as the owning run.
+                    previous = {
+                        r["id"] for r in state["runs"] if r.get("documentDigest")
+                    }
                     config = self._read_config(pipe, user_id)
                     result = mutate(state, config)
                     encoded_state = json.dumps(state, separators=(",", ":"))
                     pipe.multi()
                     if encoded_state != raw_state:
                         pipe.set(state_key, encoded_state)
+                        retained = {
+                            r["id"] for r in state["runs"] if r.get("documentDigest")
+                        }
+                        for expired in previous - retained:
+                            pipe.delete(key(user_id, f"document:{expired}"))
+                        if document and document[0] in retained:
+                            run_id, content = document
+                            pipe.set(key(user_id, f"document:{run_id}"), content)
                     # Even an idle poll must EXEC to check all watches.
                     pipe.execute()
                     return result
@@ -214,6 +234,7 @@ class RedisStore:
         *,
         report_failure: dict | None = None,
         report_correction: str | None = None,
+        document: str | None = None,
     ) -> None:
         timestamp = now_ms()
 
@@ -231,6 +252,14 @@ class RedisStore:
                 task["recheckCalendar"] = True
             for run in state["runs"]:
                 if run["id"] == run_id:
+                    if (
+                        document
+                        and task["kind"] == "automation"
+                        and output.outcome.status in ("completed", "partial")
+                    ):
+                        run["documentDigest"] = hashlib.sha256(
+                            document.encode()
+                        ).hexdigest()
                     if report_correction:
                         run["reportCorrection"] = report_correction
                     if report_failure:
@@ -242,7 +271,7 @@ class RedisStore:
                     )
             state["runs"] = state["runs"][: config.maxRunsStored]
 
-        self.update(user_id, mutate)
+        self.update(user_id, mutate, document=(run_id, document) if document else None)
 
     def acquire_lease(self, user_id: str, ttl_seconds: int = 60) -> bool:
         token = uuid.uuid4().hex

@@ -287,6 +287,44 @@ function privateResponse(key: string, frame: object) {
   return Response.json({ sealed });
 }
 
+it('opens private controls for the saved task and returns without starting a job or chat', async () => {
+  await act(async () =>
+    root.render(
+      <WebsiteSignIn key="task" automationId="miles" disabled={false} />,
+    ),
+  );
+  fetchMock.mockReset();
+  const ops: string[] = [];
+  fetchMock.mockImplementation(async (_, options) => {
+    const body = JSON.parse(String(options?.body));
+    expect(body.automationId).toBe('miles');
+    expect(body).not.toHaveProperty('conversationId');
+    if (body.operation === 'preparePrivateSignIn')
+      return Response.json({ origin, publicKey: site.publicKey });
+    const command = privateCommand(options);
+    ops.push(command.op);
+    if (command.op === 'finish') return Response.json({ submitted: true });
+    return privateResponse(command.key, {
+      editable: false,
+      token: 'a'.repeat(32),
+    });
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('button')!.click();
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(ops).toEqual(['view']));
+  });
+  await act(async () => {
+    button('Return to agent').click();
+    await vi.waitFor(() => expect(ops).toEqual(['view', 'finish']));
+  });
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(document.body.textContent).toContain('Choose Run Now');
+  expect(onSend).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
 it.each(['watch', 'fill'])(
   'keeps the private frame after a throttled %s until the owner refreshes',
   async (operation) => {

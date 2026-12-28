@@ -21,6 +21,7 @@ class RunDiagnostics:
     """Private signals from the runtime, separate from model-authored results."""
 
     report_correction: str | None = None
+    document: str | None = None
 
 
 class RunAbortedError(RuntimeError):
@@ -97,6 +98,7 @@ class BackendClient:
         abort: threading.Event | None = None,
         charter_task: dict,
         diagnostics: RunDiagnostics | None = None,
+        browser_revision: str | None = None,
     ) -> str:
         return self._call_stream(
             messages,
@@ -104,6 +106,7 @@ class BackendClient:
             abort=abort,
             charter_task=charter_task,
             diagnostics=diagnostics,
+            browser_revision=browser_revision,
         )
 
     def _headers(self, *, execution_id: str = "") -> dict[str, str]:
@@ -132,6 +135,7 @@ class BackendClient:
         abort: threading.Event | None = None,
         charter_task: dict,
         diagnostics: RunDiagnostics | None,
+        browser_revision: str | None,
     ) -> str:
         async def run():
             async def check_abort():
@@ -147,6 +151,7 @@ class BackendClient:
                     execution_id=execution_id,
                     charter_task=charter_task,
                     diagnostics=diagnostics,
+                    browser_revision=browser_revision,
                 )
             )
             cancellation = asyncio.create_task(check_abort())
@@ -171,7 +176,15 @@ class BackendClient:
 
         return asyncio.run(run())
 
-    async def _read_stream(self, messages, *, execution_id, charter_task, diagnostics):
+    async def _read_stream(
+        self,
+        messages,
+        *,
+        execution_id,
+        charter_task,
+        diagnostics,
+        browser_revision=None,
+    ):
         url = f"{self.base_url}{self.api_path}"
         payload = {
             "messages": messages,
@@ -185,12 +198,19 @@ class BackendClient:
         response_chars = 0
         completed = False
         current_sse_event: str | None = None
+        headers = self._headers(execution_id=execution_id)
+        if (
+            browser_revision
+            and charter_task.get("kind") == "automation"
+            and "browser_tool" in charter_task.get("allowed_tools", [])
+        ):
+            headers["x-daedalus-browser-rule"] = browser_revision
         async with httpx.AsyncClient(timeout=self.request_timeout) as client:
             async with client.stream(
                 "POST",
                 url,
                 json=payload,
-                headers=self._headers(execution_id=execution_id),
+                headers=headers,
             ) as resp:
                 try:
                     resp.raise_for_status()
@@ -246,6 +266,22 @@ class BackendClient:
                                 submissions=error.get("submissions"),
                             )
                         raise RunAbortedError("backend stream reported an error")
+                    if current_sse_event == "autonomy_document":
+                        # Only the runtime can emit this event. Never promote a
+                        # tool transcript or a field in model-authored JSON.
+                        document = chunk.get("content")
+                        if (
+                            charter_task.get("kind") != "automation"
+                            or not isinstance(document, str)
+                            or not document.startswith("```html\n")
+                            or not document.endswith("\n```")
+                            or len(document.encode()) > MAX_RESPONSE_CHARS
+                            or (diagnostics and diagnostics.document is not None)
+                        ):
+                            raise RunAbortedError("Invalid automation document")
+                        if diagnostics is not None:
+                            diagnostics.document = document
+                        continue
                     if current_sse_event == "autonomy_report_correction":
                         reason = chunk.get("reason")
                         if (

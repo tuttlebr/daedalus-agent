@@ -212,6 +212,25 @@ def test_workspace_id_is_scoped_to_user_and_conversation():
     )
 
 
+def test_scheduled_html_workspace_is_private_to_the_attempt():
+    from llm_sandbox.llm_sandbox_function import (
+        _trusted_scope_from_headers,
+        _workspace_id_from_scope,
+    )
+
+    run_id = "run_" + "1" * 32
+    headers = {"x-user-id": "reader", "x-conversation-id": run_id}
+    chat = _workspace_id_from_scope(_trusted_scope_from_headers(headers))
+    headers["x-daedalus-execution-scope"] = "autonomy"
+    assert _trusted_scope_from_headers(headers) is None
+    headers["x-daedalus-execution-id"] = run_id
+    first = _workspace_id_from_scope(_trusted_scope_from_headers(headers))
+    assert first == hashlib.sha256(f"reader\0\0run:{run_id}".encode()).hexdigest()
+    assert first != chat
+    headers["x-daedalus-execution-id"] = "run_" + "2" * 32
+    assert _workspace_id_from_scope(_trusted_scope_from_headers(headers)) != first
+
+
 def sandbox_config(**overrides):
     from llm_sandbox.llm_sandbox_function import LlmSandboxConfig
 

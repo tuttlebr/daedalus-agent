@@ -14,6 +14,7 @@ import {
   verifyAutomation,
   getConfig,
   getState,
+  getRunDocument,
   requestAutomation,
   requestResponsibility,
 } from '@/server/autonomy/store';
@@ -35,6 +36,15 @@ export default async function handler(
   res.setHeader('Cache-Control', 'no-store');
   const policy = workerPolicy(session.username);
   if (req.method === 'GET') {
+    if (req.query.document !== undefined) {
+      const id = req.query.document;
+      if (typeof id !== 'string' || !/^run_[a-f0-9]{32}$/.test(id))
+        return res.status(400).json({ error: 'Invalid run.' });
+      const content = await getRunDocument(session.username, id);
+      return content
+        ? res.status(200).json({ content })
+        : res.status(404).json({ error: 'Document unavailable.' });
+    }
     if (req.query.history !== undefined) {
       const { history, ruleId } = req.query;
       if (

@@ -354,6 +354,13 @@ def _header_value(headers: Any, name: str) -> str:
 
 def _trusted_scope_from_headers(headers: Any) -> tuple[str, str] | None:
     user_id = _header_value(headers, "x-user-id")
+    # Match the native sandbox client. The HTML collector and writer use
+    # one run's files without sharing Chat or a signed-in browser's scope.
+    if _header_value(headers, "x-daedalus-execution-scope").lower() == "autonomy":
+        run = _header_value(headers, "x-daedalus-execution-id")
+        if not user_id or not re.fullmatch(r"run_[a-f0-9]{32}", run):
+            return None
+        return user_id, "\0run:" + run
     conversation_id = _header_value(headers, "x-conversation-id")
     if not user_id or not conversation_id:
         return None
@@ -1107,6 +1114,14 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                 has_command = bool(normalized_command)
                 has_argv = argv is not None
                 trusted_scope = _trusted_scope_from_context()
+                if (
+                    operation == "publish_file"
+                    and trusted_scope
+                    and trusted_scope[1].startswith("\0run:")
+                ):
+                    return _error(
+                        "publish_file requires a trusted conversation context."
+                    )
                 workspace_id = _workspace_id_from_scope(trusted_scope)
                 file_operation = operation in {
                     "write_file",

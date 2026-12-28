@@ -55,6 +55,13 @@ Redis store and work on installations without a separate memory service.
 The downloaded observation enters the repository’s skill review process when
 a maintainer imports it. [Capture and review a proposal](../tools/skill-capture/README.md).
 
+### Use a website from a saved automation
+
+See [Check a website](../docs/autonomy.md#check-a-website) for private
+sign-in, temporary access and the scheduled browser controls. The owner relay
+looks up the saved task for every command. A user-supplied task ID does not
+select a chat or supply a browser session.
+
 ### Use a website in Chat
 
 Describe the task and include the site address if you know it. For example,

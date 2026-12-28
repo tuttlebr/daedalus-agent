@@ -787,6 +787,7 @@ functions:
     _type: browser
     description: >-
       Use live websites, search forms and interactive pages in one tab per chat.
+      Scheduled tasks have a separate browser menu and private sign-in on the saved task.
       For plain text use webscrape_tool. Navigate to a URL or navigateUrl.
       Never batch browser actions. Each new page snapshot replaces all refs.
       Use the new refs for the next field. Click by ref or x,y, hover, go back,

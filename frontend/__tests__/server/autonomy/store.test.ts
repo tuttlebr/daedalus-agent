@@ -9,12 +9,14 @@ import {
   emptyState,
   getConfig,
   getState,
+  getRunDocument,
   requestAutomation,
   requestResponsibility,
   saveAutomationPlan,
   saveConfig,
   setRunFeedback,
 } from '@/server/autonomy/store';
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mock = vi.hoisted(() => ({
@@ -44,6 +46,36 @@ vi.mock('@/server/atomicJson', () => ({
 beforeEach(() => {
   mock.data.clear();
   vi.clearAllMocks();
+});
+
+it('requires a matching completed attempt and account for saved HTML', async () => {
+  const state = emptyState();
+  const id = 'run_' + 'b'.repeat(32);
+  const page = '<html>' + 'abc'.repeat(10000) + '</html>';
+  state.runs = [
+    {
+      id,
+      actionId: 'one',
+      kind: 'automation',
+      responsibility: 'automations',
+      status: 'completed',
+      startedAt: 5,
+      completedAt: 8,
+      outcome: { status: 'completed', summary: 'Your briefing.' },
+      documentDigest: createHash('sha256').update(page).digest('hex'),
+    },
+  ];
+  const key = autonomyKey('alice', 'document:' + id);
+  mock.data.set(autonomyKey('alice', 'state'), JSON.stringify(state));
+  mock.data.set(key, page);
+  expect(await getRunDocument('alice', id)).toBe(page);
+  expect(await getRunDocument('bob', id)).toBeNull();
+  mock.data.set(key, page + 'altered');
+  expect(await getRunDocument('alice', id)).toBeNull();
+  mock.data.set(key, page);
+  state.runs[0].completedAt = null;
+  mock.data.set(autonomyKey('alice', 'state'), JSON.stringify(state));
+  expect(await getRunDocument('alice', id)).toBeNull();
 });
 
 describe('strict charter config', () => {

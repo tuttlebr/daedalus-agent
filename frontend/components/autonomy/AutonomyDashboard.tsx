@@ -1,7 +1,10 @@
 'use client';
 
 import {
-  IconActivity,
+  IconPlus,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconX,
   IconArrowRight,
   IconLoader2,
   IconRefresh,
@@ -40,7 +43,13 @@ import { RunSummary } from './RunSummary';
 
 import { useConversationStore, useUISettingsStore } from '@/state';
 
-const names = Object.keys(labels) as Responsibility[];
+const names: Responsibility[] = [
+  'automations',
+  'calendar',
+  'lighting',
+  'cluster',
+  'evolution',
+];
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -82,7 +91,11 @@ export function AutonomyDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [ideaPage, setIdeaPage] = useState(0);
-  const composer = useRef<HTMLDetailsElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const [composing, setComposing] = useState(false);
+  useEffect(() => {
+    if (composing) composer.current?.querySelector('textarea')?.focus();
+  }, [composing]);
   const [draftTarget, setDraftTarget] = useState<DraftTarget | null>(null);
   const active = useUISettingsStore((s) => s.activeView === 'autonomy');
   const preferredArea = useUISettingsStore((s) => s.autonomyArea);
@@ -286,14 +299,56 @@ export function AutonomyDashboard() {
 
   return (
     <div className="app-page app-workspace h-full overflow-y-auto pb-8 text-dark-text-primary">
-      <div className="app-content-rail space-y-5 break-words pt-6">
+      <div className="app-content-rail !max-w-6xl space-y-5 break-words pt-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold">Autonomy</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">Autonomy</h1>
+            {config && (
+              <div
+                aria-label="Autonomy status"
+                className="flex flex-wrap items-center gap-2 mt-1 text-xs text-secondary"
+              >
+                <span
+                  aria-hidden
+                  className={`h-2 w-2 rounded-full ${
+                    config.enabled &&
+                    enabledCount &&
+                    !unavailable &&
+                    (!personal || personal.active)
+                      ? 'bg-nvidia-green'
+                      : 'bg-fill/30'
+                  }`}
+                />
+                <span>
+                  {!state
+                    ? 'Activity unavailable'
+                    : worker?.suspended
+                    ? 'Worker paused'
+                    : worker?.scope === 'unassigned'
+                    ? 'No worker assigned'
+                    : personal && !personal.active
+                    ? 'Scheduling off'
+                    : !config.enabled || !enabledCount
+                    ? 'Autonomy paused'
+                    : running.length
+                    ? 'Checking…'
+                    : 'Active'}
+                </span>
+                {!!(state?.queuedCount ?? queued.length) && (
+                  <span>· {state?.queuedCount ?? queued.length} queued</span>
+                )}
+                {updatedAt && (
+                  <span className="hidden sm:inline">
+                    · Updated {timestamp(updatedAt)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex max-w-full flex-wrap gap-2">
             <button
               className={buttonClass}
+              title="Refresh"
               disabled={refreshing || busy}
               aria-busy={refreshing}
               onClick={() => void refresh(true)}
@@ -303,13 +358,20 @@ export function AutonomyDashboard() {
               ) : (
                 <IconRefresh size={16} aria-hidden="true" />
               )}
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              <span className="sr-only">
+                {refreshing ? 'Refreshing…' : 'Refresh'}
+              </span>
             </button>
             {config && (
               <button
                 className={buttonClass}
                 disabled={busy}
                 aria-label={
+                  config.enabled
+                    ? 'Pause all automations'
+                    : 'Resume all automations'
+                }
+                title={
                   config.enabled
                     ? 'Pause all automations'
                     : 'Resume all automations'
@@ -325,12 +387,36 @@ export function AutonomyDashboard() {
                   )
                 }
               >
-                {pending === 'toggle' && <Spinner />}
-                {pending === 'toggle'
-                  ? 'Updating…'
-                  : config.enabled
-                  ? 'Pause all'
-                  : 'Resume all'}
+                {pending === 'toggle' ? (
+                  <Spinner />
+                ) : config.enabled ? (
+                  <IconPlayerPause size={16} aria-hidden />
+                ) : (
+                  <IconPlayerPlay size={16} aria-hidden />
+                )}
+                <span className="hidden sm:inline">
+                  {pending === 'toggle'
+                    ? 'Updating…'
+                    : config.enabled
+                    ? 'Pause all'
+                    : 'Resume all'}
+                </span>
+              </button>
+            )}
+            {config && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 rounded-xl bg-action px-3 py-2 text-sm font-medium text-on-action hover:bg-action-hover focus-visible:ring-2 focus-visible:ring-focus"
+                aria-expanded={composing}
+                aria-controls="automation-composer"
+                onClick={() => setComposing(!composing)}
+              >
+                {composing ? (
+                  <IconX aria-hidden size={17} />
+                ) : (
+                  <IconPlus aria-hidden size={17} />
+                )}
+                {composing ? 'Close draft' : 'Add automation'}
               </button>
             )}
           </div>
@@ -359,35 +445,6 @@ export function AutonomyDashboard() {
         )}
         {config && (
           <>
-            <div
-              aria-label="Autonomy status"
-              className="flex flex-wrap items-center gap-2 text-sm text-dark-text-secondary"
-            >
-              <IconActivity size={18} aria-hidden="true" />
-              <span>
-                {!state
-                  ? 'Activity unavailable'
-                  : worker?.suspended
-                  ? 'Worker paused'
-                  : worker?.scope === 'unassigned'
-                  ? 'No worker assigned'
-                  : personal && !personal.active
-                  ? 'Scheduling off'
-                  : !config.enabled || !enabledCount
-                  ? 'Autonomy paused'
-                  : running.length
-                  ? 'Checking…'
-                  : 'Active'}
-              </span>
-              {!!(state?.queuedCount ?? queued.length) && (
-                <span>· {state?.queuedCount ?? queued.length} queued</span>
-              )}
-              {updatedAt && (
-                <span className="ml-auto text-sm">
-                  Updated {timestamp(updatedAt)}
-                </span>
-              )}
-            </div>
             {unavailable && (
               <p className="text-sm text-dark-text-secondary">
                 {worker?.suspended
@@ -457,13 +514,7 @@ export function AutonomyDashboard() {
                 </button>
               </section>
             )}
-            <details
-              ref={composer}
-              className="rounded-2xl border border-separator bg-panel p-4"
-            >
-              <summary className="min-h-touch-min cursor-pointer py-2 font-medium focus-visible:ring-2 focus-visible:ring-focus">
-                Add automation
-              </summary>
+            <div ref={composer} id="automation-composer" hidden={!composing}>
               <AutomationComposer
                 onDraftTarget={setDraftTarget}
                 lightingPaused={!config.responsibilities.lighting.enabled}
@@ -480,29 +531,38 @@ export function AutonomyDashboard() {
                   )
                 }
               />
-            </details>
+            </div>
             <div className="space-y-4">
-              <section
-                aria-labelledby="areas-heading"
-                className="min-w-0 rounded-2xl border border-separator bg-panel"
-              >
-                <div className="p-4">
-                  <h2 id="areas-heading" className="font-semibold">
-                    Automations
-                  </h2>
+              <section aria-labelledby="areas-heading" className="min-w-0">
+                <div className="sr-only">
+                  <h2 id="areas-heading">Automations</h2>
                 </div>
+                <select
+                  aria-label="Automation category"
+                  className="h-11 w-full rounded-xl border border-separator bg-control px-3 text-sm font-medium md:hidden"
+                  value={selectedArea}
+                  onChange={(event) =>
+                    setSelectedArea(event.target.value as Responsibility)
+                  }
+                >
+                  {areas.map((name) => (
+                    <option key={name} value={name}>
+                      {labels[name]}
+                    </option>
+                  ))}
+                </select>
                 <div
                   role="group"
                   aria-label="Areas"
-                  className="flex flex-wrap gap-2 border-t border-separator px-4 pt-4"
+                  className="hidden flex-wrap gap-x-5 border-b border-separator md:flex lg:gap-x-7"
                 >
                   {areas.map((name) => (
                     <button
                       key={name}
-                      className={`${buttonClass} ${
+                      className={`inline-flex min-h-touch-min shrink-0 items-center gap-2 border-b-2 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${
                         selectedArea === name
-                          ? 'bg-control font-semibold ring-1 ring-focus'
-                          : ''
+                          ? 'border-action text-primary'
+                          : 'border-transparent text-secondary hover:text-primary'
                       }`}
                       aria-pressed={selectedArea === name}
                       onClick={() => setSelectedArea(name)}
@@ -552,10 +612,10 @@ export function AutonomyDashboard() {
                       <article
                         key={name}
                         aria-label={labels[name]}
-                        className="space-y-3 p-4"
+                        className="min-w-0 space-y-3 pt-2"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <span className="flex items-center gap-2 text-sm font-semibold text-primary">
+                        <div className="flex flex-wrap items-center gap-x-3 text-xs text-secondary">
+                          <span className="mr-auto flex items-center gap-2 font-medium">
                             {name === 'automations' ||
                             (name === 'lighting' &&
                               !latest &&
@@ -580,17 +640,17 @@ export function AutonomyDashboard() {
                               'Awaiting first check'
                             )}
                           </span>
-                          <span className="text-sm">
+                          <span>
                             {!config.enabled
                               ? 'Paused globally'
                               : !config.responsibilities[name].enabled
                               ? 'Category paused'
                               : unavailable || (personal && !personal.active)
                               ? 'Scheduling off'
-                              : 'Category enabled'}
+                              : null}
                           </span>
                           <button
-                            className={buttonClass}
+                            className="inline-flex min-h-touch-min items-center gap-1 hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
                             disabled={busy}
                             aria-label={`${
                               config.responsibilities[name].enabled
@@ -619,7 +679,13 @@ export function AutonomyDashboard() {
                               )
                             }
                           >
-                            {pending === toggleKey && <Spinner />}
+                            {pending === toggleKey ? (
+                              <Spinner />
+                            ) : config.responsibilities[name].enabled ? (
+                              <IconPlayerPause size={14} aria-hidden />
+                            ) : (
+                              <IconPlayerPlay size={14} aria-hidden />
+                            )}
                             {pending === toggleKey
                               ? 'Updating…'
                               : config.responsibilities[name].enabled
@@ -652,8 +718,8 @@ export function AutonomyDashboard() {
                             />
                           )}
                         {latest?.outcome && name !== 'automations' && (
-                          <div>
-                            <p className="text-sm text-primary">
+                          <div className="mx-auto max-w-4xl space-y-4">
+                            <p className="text-sm text-secondary">
                               {!!active.length && (
                                 <strong>
                                   {runLabel(name, latest.outcome, latest)} ·{' '}
@@ -760,7 +826,7 @@ export function AutonomyDashboard() {
               {!personal && (
                 <details
                   aria-labelledby="learning-heading"
-                  className="min-w-0 space-y-4 rounded-2xl border border-separator bg-panel p-4"
+                  className="min-w-0 space-y-4 border-t border-separator py-2 text-sm text-secondary"
                 >
                   <summary className="min-h-touch-min cursor-pointer rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                     <h2 id="learning-heading" className="inline font-semibold">
@@ -793,8 +859,8 @@ export function AutonomyDashboard() {
                           className={buttonClass}
                           disabled={busy || !draftTarget}
                           onClick={() => {
-                            if (!draftTarget || !composer.current) return;
-                            composer.current.open = true;
+                            if (!draftTarget) return;
+                            setComposing(true);
                             draftTarget.start(
                               `${proposal.title}\n${proposal.benefit}`,
                             );

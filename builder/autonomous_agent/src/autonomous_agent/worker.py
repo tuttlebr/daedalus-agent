@@ -170,6 +170,12 @@ def run_once(
             )
         ):
             raise DispatchCancelled
+        custom = task["kind"] == "automation"
+        tools = (
+            task_settings(config, task["kind"], task["payload"]).allowedTools
+            if custom
+            else []
+        )
         response = client.call(
             messages,
             execution_id=run["id"],
@@ -179,16 +185,13 @@ def run_once(
                 "id": task_id,
                 "kind": task["kind"],
                 "max_tool_calls": config.maxToolCalls,
-                **(
-                    {
-                        "allowed_tools": task_settings(
-                            config, task["kind"], task["payload"]
-                        ).allowedTools
-                    }
-                    if task["kind"] == "automation"
-                    else {}
-                ),
+                **({"allowed_tools": tools} if custom else {}),
             },
+            **(
+                {"browser_revision": task["payload"]["ruleRevision"]}
+                if "browser_tool" in tools
+                else {}
+            ),
         )
         if abort.is_set() or store.cancel_requested(user_id, run["id"]):
             raise RunAbortedError("Execution stopped before result commit")
@@ -255,6 +258,7 @@ def run_once(
             run["id"],
             output,
             report_failure=failure,
+            **({"document": diagnostics.document} if diagnostics.document else {}),
             report_correction=diagnostics.report_correction,
         )
     except ObservationError as exc:

@@ -87,6 +87,30 @@ export async function getState(userId: string): Promise<AutonomyState> {
     throw new Error('Invalid charter state');
   return state;
 }
+// The run is the authorization and retention boundary. Never resolve a
+// document key supplied by a caller or expose unvalidated tool receipts.
+export async function getRunDocument(userId: string, runId: string) {
+  const state = await getState(userId);
+  const run = state.runs.find((item) => item.id === runId);
+  if (
+    run?.kind !== 'automation' ||
+    run.completedAt == null ||
+    !run.documentDigest ||
+    !run.outcome ||
+    !['completed', 'partial'].includes(run.outcome.status)
+  )
+    return null;
+  const content = await getRedis().get(
+    autonomyKey(userId, 'document:' + run.id),
+  );
+  if (
+    !content ||
+    createHash('sha256').update(content).digest('hex') !== run.documentDigest
+  )
+    return null;
+  return content;
+}
+
 const kinds: Record<Exclude<Responsibility, 'automations'>, TaskKind> = {
   calendar: 'calendar_discovery',
   lighting: 'sports_discovery',
@@ -132,7 +156,7 @@ function queueCheck(
 
 // Match the worker's revision(AutomationRule.model_dump()). Pydantic trims
 // Unicode whitespace. Python's JSON encoder escapes each non-ASCII code unit.
-function automationRevision(rule: AutomationRule): string {
+export function automationRevision(rule: AutomationRule): string {
   const whitespace = /^\p{White_Space}+|\p{White_Space}+$/gu;
   const normalized = {
     ...rule,

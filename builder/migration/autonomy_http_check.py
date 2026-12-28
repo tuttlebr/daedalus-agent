@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import patch as patch_environment
 from urllib.parse import urlencode
 
@@ -31,7 +32,7 @@ from autonomous_agent.prompt import (
     parse_structured_output,
 )
 from autonomous_agent.scheduling import action, empty_state, finish
-from autonomous_agent.store import RedisStore
+from autonomous_agent.store import RedisStore, key
 from autonomous_agent.worker import run_once
 from image_check import environment, require
 from leaf_check import measure
@@ -323,9 +324,7 @@ def completion(status="completed", **fields):
     )
 
 
-def check_next_run(fixture, peers, detailed):
-    """Observe a corrected result through Redis and two fresh worker claims."""
-    owner = "synthetic-learning"
+def worker_clients(fixture, owner):
     conn = fixture["redis"].connection_pool.connection_kwargs
     query = urlencode({"ssl_ca_certs": conn["ssl_ca_certs"]})
     store = RedisStore(
@@ -337,6 +336,73 @@ def check_next_run(fixture, peers, detailed):
         user_id=owner,
         request_timeout=30,
     )
+    return store, client
+
+
+def check_edition(fixture, peers):
+    """A custom daily summary keeps its full rendered edition outside the report."""
+    owner = "synthetic-reader"
+    store, client = worker_clients(fixture, owner)
+    config = CharterConfig()
+    for name in ("calendar", "lighting", "cluster", "evolution"):
+        getattr(config.responsibilities, name).enabled = False
+    config.responsibilities.automations.rules = [
+        AutomationRule(
+            id="edition",
+            title="Morning edition",
+            instructions="Prepare my daily summary in HTML.",
+            allowedTools=["briefing_renderer_tool"],
+        )
+    ]
+    edition = (
+        Path(__file__).resolve().parents[1]
+        / "tests/fixtures/daily_summary_dense_edition.json"
+    )
+    peers.requests, peers.remote = [], []
+    peers.plan = [
+        call("briefing_renderer_tool", edition=json.loads(edition.read_text())),
+        completion(summary="Here is your edition."),
+    ]
+    require(store.acquire_lease(owner), "Expected a fresh worker lease")
+    try:
+        store.redis.set(key(owner, "config"), config.model_dump_json())
+        task = store.prepare(owner)
+        with patch_environment.dict(
+            os.environ,
+            {
+                "DAEDALUS_INTERNAL_API_TOKEN": fixture["headers"][
+                    "x-daedalus-internal-token"
+                ],
+            },
+        ):
+            run_once(store=store, user_id=owner, task_id=task["id"], backend=client)
+        run = store.get_state(owner)["runs"][0]
+        page = store.redis.get(key(owner, "document:" + run["id"]))
+        require(
+            run["outcome"]["summary"] == "Here is your edition."
+            and page
+            and len(page) > RESULT_CHARACTER_LIMIT
+            and page.startswith("```html\n")
+            and "</html>" in page
+            and page.endswith("\n```")
+            and hashlib.sha256(page.encode()).hexdigest() == run["documentDigest"],
+            "The renderer's document did not reach the retained worker result",
+        )
+        require(
+            len(peers.requests) == 2
+            and not peers.remote
+            and "</html>" not in json.dumps(peers.requests[1]["input"]),
+            "The worker replayed a rendered page or performed extra work",
+        )
+    finally:
+        store.release_lease(owner)
+        store.redis.close()
+
+
+def check_next_run(fixture, peers, detailed):
+    """Observe a corrected result through Redis and two fresh worker claims."""
+    owner = "synthetic-learning"
+    store, client = worker_clients(fixture, owner)
     require(store.acquire_lease(owner), "Worker could not claim the test account")
     try:
         for index in range(3):
@@ -456,11 +522,22 @@ def main(image, redis_image, preparation):
             for group, names in GROUPS.items()
         }
         config["functions"].update(
+            briefing_renderer_tool={
+                "_type": "briefing_renderer",
+                "sandbox_tool": "current_datetime_tool",
+                "skill_directory": "/skills/daily-summary",
+            },
             get_memory={"_type": "daedalus_get_memory"},
             add_memory={"_type": "daedalus_add_memory"},
         )
         config["workflow"].update(
-            tools=["current_datetime_tool", "get_memory", "add_memory", *GROUPS],
+            tools=[
+                "current_datetime_tool",
+                "briefing_renderer_tool",
+                "get_memory",
+                "add_memory",
+                *GROUPS,
+            ],
             max_iterations=20,
             max_history=40,
             max_history_tokens=20000,
@@ -798,6 +875,7 @@ def main(image, redis_image, preparation):
             "Verification crossed services or reopened action tools during correction",
         )
 
+        check_edition(fixture, peers)
         check_next_run(fixture, peers, detailed)
 
         # A user-created non-Hue task can write through its saved tools. Other
@@ -1493,6 +1571,7 @@ def main(image, redis_image, preparation):
                     "verification_recovery": True,
                     "detailed_results": True,
                     "next_run_feedback": True,
+                    "rendered_edition": True,
                     "concurrent_chat_completed": True,
                 }
             )

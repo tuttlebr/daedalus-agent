@@ -79,6 +79,20 @@ pub fn valid_except_summary(schema: &Value, draft: &Value) -> Result<bool> {
     Ok(crate::tool_contracts::validator(schema)?.is_valid(&trial))
 }
 
+/// Match the worker's UTF-8 document budget. Never truncate a page or
+/// elevate ordinary tool output to a public response.
+pub fn take_document(content: &mut String) -> Option<String> {
+    if content.len() > 4 * 1024 * 1024
+        || !content.starts_with("```html\n")
+        || !content.ends_with("\n```")
+    {
+        *content = "The page was incomplete or exceeded the 4 MiB delivery limit. Report the gap and give the sourced findings.".into();
+        return None;
+    }
+    Some(std::mem::replace(content,
+        "The validated HTML will accompany the report. Include a short description, evidence and any gaps. Do not reproduce the page.".into()))
+}
+
 pub const GUIDANCE: &str = "Finish this autonomous cycle by calling submit_autonomous_result alone, after other tools finish. Its arguments are the final result. Do not return the result as assistant text. Use completed evidence; do not repeat research or actions to format the result.";
 
 pub fn definition(body: &Value, autonomy: bool) -> Result<Option<ToolDefinition>> {

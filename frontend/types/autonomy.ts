@@ -109,6 +109,7 @@ export interface RunFeedback {
   comment: string;
 }
 export interface AutonomyRun {
+  documentDigest?: string;
   id: string;
   actionId: string;
   kind: TaskKind;
@@ -172,6 +173,7 @@ export type WorkerStatus = { previousOptIn?: boolean } & (
 
 // Public facts about one attempt. Review acknowledges a hold, never an effect.
 export interface RunFacts {
+  documentRunId?: string;
   verified?: boolean;
   validationFailed?: boolean;
   failedJob?: boolean;
