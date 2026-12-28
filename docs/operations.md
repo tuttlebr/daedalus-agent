@@ -454,6 +454,23 @@ session and the same approval policy. Other requests carry only the Docs
 compare input usage, cached input and model rounds on matched mail and calendar
 tasks.
 
+### GitHub write permissions
+
+The home workflow uses the deployment's `GITHUB_PAT`. Tool discovery lists
+the operations the Agent can request. GitHub checks repository access when
+the user approves each write. Pull request creation is excluded.
+
+For a fine-grained token, [creating a fork](https://docs.github.com/en/rest/repos/forks#create-a-fork)
+requires read access to Contents and write access to Repository creation
+or Administration. Check the resource owner and repository selection.
+The token must cover the destination fork with Contents write access for
+[branches](https://docs.github.com/en/rest/git/refs#create-a-reference) and
+[file commits](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents).
+
+If GitHub denies the token with a 403, check those permissions and inspect
+the destination for an existing fork, branch or commit before requesting a
+new approval. An approval covers one call. The Agent never retries it automatically.
+
 ## Compatibility API
 
 The OpenAI/Anthropic compatible API is off by default. Enable it with

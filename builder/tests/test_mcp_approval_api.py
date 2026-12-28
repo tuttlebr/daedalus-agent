@@ -235,6 +235,38 @@ def test_direct_execution_returns_successful_output_to_its_owner(failed):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    "server, tool, message",
+    [
+        ("github_mcp_server", "fork_repository", "GitHub denied the fork (403)"),
+        ("github_mcp_server", "create_branch", "write access"),
+        ("github_mcp_server", "create_or_update_file", "write access"),
+        ("github_mcp_server", "push_files", "write access"),
+        ("other_server", "fork_repository", "did not confirm success"),
+        ("github_mcp_server", "other_tool", "did not confirm success"),
+    ],
+)
+def test_approved_github_token_denial_never_exposes_remote_text(server, tool, message):
+    async def run():
+        class MCP:
+            async def call(self, *_args):
+                text = "POST private/path: 403 Resource not accessible by personal access token []"
+                error = {"isError": True, "content": [{"type": "text", "text": text}]}
+                return {"is_error": True, "content": json.dumps(error)}
+
+        executions = Executions(MCP())
+        body = SimpleNamespace(server_name=server, tool_name=tool)
+        record = executions.start("alice", body, {})
+        await record.task
+        assert record.status == "failed"
+        assert message in record.payload(initial=True)["error"]
+        assert "private/path" not in str(record.payload())
+        assert record.result is None
+        await executions.close()
+
+    asyncio.run(run())
+
+
 def test_direct_execution_oauth_handoff_remains_pending_until_completion():
     async def run():
         proceed = asyncio.Event()

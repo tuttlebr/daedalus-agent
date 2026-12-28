@@ -36,6 +36,40 @@ describe('McpApprovalCard', () => {
     document.body.innerHTML = '';
   });
 
+  it('shows a GitHub token denial without offering to replay the approval', async () => {
+    const error = 'GitHub denied the fork (403). Check the configured token.';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ status: 'pending' }))
+      .mockResolvedValueOnce(json({ status: 'failed', error }, 422));
+    vi.stubGlobal('fetch', fetchMock);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      const fork = {
+        ...approval,
+        serverName: 'github_mcp_server',
+        toolName: 'fork_repository',
+        target: 'sample/example',
+        summary: 'Fork sample/example',
+      };
+      await act(async () => {
+        root.render(<McpApprovalCard approval={fork} jobId="job-1" />);
+      });
+      await act(async () => {
+        container.querySelector('button')!.click();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        error,
+      );
+      expect(container.querySelector('button')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it('recovers when the first status read fails', async () => {
     const fetchMock = vi
       .fn()

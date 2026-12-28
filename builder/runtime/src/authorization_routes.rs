@@ -22,6 +22,38 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const FAILED: &str =
     "The approved MCP operation did not confirm success. Check its current state before retrying.";
+
+// Return fixed guidance only. A remote error can echo credentials or file content.
+fn execution_error(server: &str, tool: &str, content: &str) -> &'static str {
+    if server != "github_mcp_server" {
+        return FAILED;
+    }
+    let Ok(result) = serde_json::from_str::<Value>(content) else {
+        return FAILED;
+    };
+    let denied = result["isError"] == true
+        && result["content"].as_array().is_some_and(|blocks| {
+            blocks.iter().any(|block| {
+                block["type"] == "text"
+                    && block["text"].as_str().is_some_and(|text| {
+                        text.contains("403 Resource not accessible by personal access token")
+                    })
+            })
+        });
+    if !denied {
+        return FAILED;
+    }
+    match tool {
+        "fork_repository" => {
+            "GitHub denied the fork (403). Check that the configured token can read the source and create repositories at the destination. Check for an existing fork before retrying."
+        }
+        "create_branch" | "create_or_update_file" | "push_files" => {
+            "GitHub denied the change (403). Check the configured token's write access to the repository and verify the branch before retrying."
+        }
+        _ => FAILED,
+    }
+}
+
 struct ExecutionGuard(watch::Sender<Value>);
 impl Drop for ExecutionGuard {
     fn drop(&mut self) {
@@ -83,6 +115,11 @@ impl Executions {
                     // This owner-authenticated response is the only handoff back
                     // to chat after the approval boundary ended the agent run.
                     json!({"status":"completed","result":{"status":"completed","serverName":body.server_name,"toolName":body.tool_name,"argumentsSha256":body.arguments_sha256,"content":outcome.content}})
+                }
+                Ok(outcome) if outcome.is_error => {
+                    let error =
+                        execution_error(&body.server_name, &body.tool_name, &outcome.content);
+                    json!({"status":"failed","error":error})
                 }
                 _ => json!({"status":"failed","error":FAILED}),
             };
@@ -335,5 +372,39 @@ pub async fn get_execution(
     match app.executions.get(&id, &user) {
         Some(value) => Json(value).into_response(),
         None => detail(404, "Execution not found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_token_denial_has_safe_guidance_only_for_confirmed_tool_errors() {
+        let github = "github_mcp_server";
+        let mut response = json!({
+            "isError": true,
+            "content": [{"type":"text", "text":"POST private/path: 403 Resource not accessible by personal access token []"}]
+        });
+        let error = response.to_string();
+        let fork = execution_error(github, "fork_repository", &error);
+        assert!(fork.contains("GitHub denied the fork (403)"));
+        assert!(!fork.contains("private/path"));
+        for tool in ["create_branch", "create_or_update_file", "push_files"] {
+            let message = execution_error(github, tool, &error);
+            assert!(message.contains("write access"));
+            assert!(!message.contains("private/path"));
+        }
+        assert_eq!(execution_error("other", "fork_repository", &error), FAILED);
+        assert_eq!(execution_error(github, "unknown", &error), FAILED);
+        assert_eq!(
+            execution_error(github, "fork_repository", crate::mcp::UNCONFIRMED),
+            FAILED
+        );
+        response["isError"] = json!(false);
+        assert_eq!(
+            execution_error(github, "fork_repository", &response.to_string()),
+            FAILED
+        );
     }
 }

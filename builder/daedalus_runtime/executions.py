@@ -1,11 +1,47 @@
 """Bounded, user-scoped status for directly approved MCP operations."""
 
 import asyncio
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
 
 from nat_helpers.approval_context import approval_marker_scope
+
+_FAILED = "The approved MCP operation did not confirm success. Check its current state before retrying."
+
+
+def _execution_error(server: str, tool: str, content: str) -> str:
+    """Match the Rust route's fixed guidance without forwarding remote text."""
+    if server != "github_mcp_server":
+        return _FAILED
+    try:
+        result = json.loads(content)
+    except (ValueError, TypeError):
+        return _FAILED
+    if not isinstance(result, dict) or result.get("isError") is not True:
+        return _FAILED
+    blocks = result.get("content")
+    if not isinstance(blocks, list) or not any(
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+        and "403 Resource not accessible by personal access token" in block["text"]
+        for block in blocks
+    ):
+        return _FAILED
+    if tool == "fork_repository":
+        return (
+            "GitHub denied the fork (403). Check that the configured token can read "
+            "the source and create repositories at the destination. Check for an "
+            "existing fork before retrying."
+        )
+    if tool in {"create_branch", "create_or_update_file", "push_files"}:
+        return (
+            "GitHub denied the change (403). Check the configured token's write "
+            "access to the repository and verify the branch before retrying."
+        )
+    return _FAILED
 
 
 @dataclass
@@ -75,7 +111,11 @@ class Executions:
                     emit,
                 )
             if outcome.get("is_error") or outcome.get("terminal"):
-                raise RuntimeError("Approved MCP call did not confirm success")
+                record.status = "failed"
+                record.error = _execution_error(
+                    body.server_name, body.tool_name, outcome.get("content", "")
+                )
+                return
             record.status = "completed"
             record.result = {
                 "status": "completed",
@@ -92,7 +132,7 @@ class Executions:
             raise
         except Exception:
             record.status = "failed"
-            record.error = "The approved MCP operation did not confirm success. Check its current state before retrying."
+            record.error = _FAILED
         finally:
             record.first_outcome.set()
 
