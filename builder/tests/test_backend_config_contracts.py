@@ -158,6 +158,12 @@ HELM_VALUES = Path(__file__).resolve().parents[2] / "helm" / "daedalus" / "value
 CUSTOM_VALUES = Path(__file__).resolve().parents[2] / "custom-values.yaml"
 DEPLOYED_CONFIGS = (CONFIG,)
 LOCAL_CHAT_CONFIG = CONFIG.with_name("local-chat-config.yaml")
+GITHUB_WRITES = {
+    "create_branch",
+    "create_or_update_file",
+    "fork_repository",
+    "push_files",
+}
 PROMPT_GUIDANCE_CODE_SURFACES = (
     Path("builder/autonomous_agent/src/autonomous_agent/prompt.py"),
     Path("builder/source_verifier/src/source_verifier/critic.py"),
@@ -866,8 +872,8 @@ def test_deployed_tool_surface_is_optimized():
         assert "try browser_tool" in scrape and "navigation is disabled" not in scrape
         assert "browser_tool" in static_tools
         assert "browser_tool" not in config["workflow"]["daily_summary_tools"]
-        # Both geocoding operations count even though they load on demand.
-        assert _effective_operation_count(config, static_tools) <= 139, path
+        # Include the two geocoding reads and four GitHub writes loaded on demand.
+        assert _effective_operation_count(config, static_tools) <= 143, path
 
 
 def test_every_mcp_service_states_the_shipped_read_overlap_bound():
@@ -1042,13 +1048,21 @@ def test_weather_is_available_under_existing_public_source_policy():
     assert not public_web["requires_auth"]
 
 
-def test_github_remote_catalog_matches_read_only_allowlist():
-    group = _config()["function_groups"]["github_mcp_server"]
+def test_github_catalog_allows_branch_commits_without_pull_request_writes():
+    config = _config()
+    assert "github_mcp_server" in config["workflow"]["tools"]
+    group = config["function_groups"]["github_mcp_server"]
+    assert group["defer_discovery"] is True
     headers = group["server"]["custom_headers"]
-    assert headers["X-MCP-Readonly"] == "true"
-    assert set(headers["X-MCP-Tools"].split(",")) == set(group["include"])
-    assert group["tool_overrides"]["actions_list"]["approval_policy"] == "read_only"
-    assert group["tool_overrides"]["get_commit"]["approval_policy"] == "read_only"
+    assert "X-MCP-Readonly" not in headers
+    assert headers["X-MCP-Tools"].split(",") == group["include"]
+    assert "search_pull_requests" in group["include"]
+    assert "create_pull_request" not in group["include"]
+    assert {
+        name
+        for name, override in group["tool_overrides"].items()
+        if override["approval_policy"] == "approval_required"
+    } == GITHUB_WRITES
 
 
 def test_phoenix_telemetry_cannot_gate_workflow_completion():
@@ -1354,6 +1368,7 @@ def test_mcp_approval_policy_follows_explicit_include_lists():
             "get_users_posts",
         },
         "github_mcp_server": {
+            *GITHUB_WRITES,
             "actions_list",
             "get_commit",
             "get_file_contents",
@@ -1412,6 +1427,7 @@ def test_mcp_approval_policy_follows_explicit_include_lists():
         },
     }
     approval_required = {
+        "github_mcp_server": GITHUB_WRITES,
         "calendar_mcp_server": {
             "delete_event",
             "respond_to_event",

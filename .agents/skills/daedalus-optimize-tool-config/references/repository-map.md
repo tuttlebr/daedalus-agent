@@ -19,6 +19,13 @@ when it changes. Start with `docs/architecture.md` and the affected YAML section
 | Human-facing behavior      | `frontend/server/chat/`, `frontend/pages/api/chat/async.ts`, `frontend/server/compat/`, `frontend/types/sourcePolicy.ts`: request controls, source selection, receipts, and final responses. Compatibility agent runs add a subordinate `[CALLER_INSTRUCTIONS]` message and request `response_mode: final_only`; `daedalus-model` instead forwards caller tools/history through `builder/runtime/src/model_endpoint.rs`, without the agent catalog or prompt. Follow the owning path when a prompt assumption depends on UI behavior.                                                |
 | Configuration delivery     | `deploy.sh`, `docker-compose.yaml`, `helm/daedalus/templates/config-backend-default.yaml`, `helm/daedalus/values.yaml`: which file is mounted and how overrides reach the runtime. Editing YAML is not a rollout.                                                                                                                                                                                                                                                                                                                                                                    |
 
+For GitHub, compare the remote `X-MCP-Tools` header with the local `include`
+list and the menu after `github_mcp_server__connect`. Keep pull request search
+read-only and creation unavailable. Test `fork_repository`, `create_branch`,
+`create_or_update_file` and `push_files` with an isolated MCP peer. Each
+write needs its own approval. Verify the fork owner and new branch in the
+approved arguments and check that replay sends no second write.
+
 For geocoding, check that chat starts with `geocoding_mcp_server__connect`
 and discovers only `find_places` and `reverse_geocode`. Both are read-only.
 When testing a round trip, pass GeoJSON coordinates in longitude, latitude

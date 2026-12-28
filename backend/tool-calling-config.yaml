@@ -238,9 +238,14 @@ function_groups:
     defer_discovery: true
     discovery_description: >-
       Read and search GitHub repositories, code, issues, pull requests,
-      commits, branches, releases, and Actions runs.
+      commits, branches, releases, and Actions runs. For requested edits,
+      fork the repository or use the existing fork, create a new branch
+      and commit changes there. Never open a pull request.
     include:
       - actions_list
+      - create_branch
+      - create_or_update_file
+      - fork_repository
       - get_commit
       - get_file_contents
       - get_latest_release
@@ -248,6 +253,7 @@ function_groups:
       - list_branches
       - list_commits
       - list_issues
+      - push_files
       - search_code
       - search_issues
       - search_pull_requests
@@ -255,6 +261,12 @@ function_groups:
     tool_overrides:
       actions_list:
         approval_policy: read_only
+      create_branch:
+        approval_policy: approval_required
+      create_or_update_file:
+        approval_policy: approval_required
+      fork_repository:
+        approval_policy: approval_required
       get_commit:
         approval_policy: read_only
       get_file_contents:
@@ -269,6 +281,8 @@ function_groups:
         approval_policy: read_only
       list_issues:
         approval_policy: read_only
+      push_files:
+        approval_policy: approval_required
       search_code:
         approval_policy: read_only
       search_issues:
@@ -284,8 +298,7 @@ function_groups:
       url: https://api.githubcopilot.com/mcp/
       auth_provider: github_mcp_server
       custom_headers:
-        X-MCP-Readonly: 'true'
-        X-MCP-Tools: actions_list,get_commit,get_file_contents,get_latest_release,issue_read,list_branches,list_commits,list_issues,search_code,search_issues,search_pull_requests,search_repositories
+        X-MCP-Tools: actions_list,create_branch,create_or_update_file,fork_repository,get_commit,get_file_contents,get_latest_release,issue_read,list_branches,list_commits,list_issues,push_files,search_code,search_issues,search_pull_requests,search_repositories
   gmail_mcp_server:
     _type: per_user_mcp_client
     include:
@@ -968,7 +981,7 @@ functions:
         requires_auth: true
       - id: repository_data
         name: GitHub Repository Evidence
-        description: Read-only source, commits, releases, issues, and pull requests.
+        description: Source files, branches, commits, releases, issues, and pull requests.
         tools: [github_mcp_server]
         default_enabled: false
         requires_auth: true
