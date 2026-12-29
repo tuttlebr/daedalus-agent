@@ -13,6 +13,13 @@ Tokio, and Axum, and a Python tool service. Chat history and streaming work with
 the local setup below. Image creation, retrieval, durable memory, integrations,
 and scheduled work depend on the additional services you configure.
 
+Local chat runs the Agent loop in the Rust backend. On Kubernetes, the
+reference configuration runs it in a fresh **OpenShell 0.1.14** sandbox.
+The backend holds credentials, streams provider requests and authorizes tools.
+Generated programs run in separate sandboxes. Offline HTML previews use a
+single-use WebKit pod, while live browsing uses an independent Firefox service.
+See [how to enable the isolated worker](docs/sandbox-exploration.md#isolate-the-agent-loop).
+
 You can steer a running response by sending another direction in the composer.
 The agent keeps results from tools already started and uses your direction for
 the next model round. See the [request path](docs/architecture.md#request-path)
@@ -42,7 +49,7 @@ Daedalus is my personal project. It has no company affiliation.
 | Validate model or research changes                | [Evaluation guide](evaluation/tool-correctness/README.md), [Research workflows](docs/research-workflows.md) |
 | Review long-running workflows and recovery limits | [Workflow guide](docs/long-running-workflows.md)                                                            |
 | Use Daedalus from OpenAI or Anthropic clients     | [Compatibility API](docs/compatibility-api.md)                                                              |
-| Run isolated experiments with durable files       | [Sandbox exploration](docs/sandbox-exploration.md)                                                          |
+| Isolate the Agent, run code or save experiments   | [OpenShell and sandbox exploration](docs/sandbox-exploration.md)                                            |
 | Understand Rust ownership and rollback            | [Runtime compatibility](docs/rust-migration.md)                                                             |
 | Understand skill maintenance or image signing     | [Skill guidelines](skills/AGENTS.md), [Content Credentials](docs/content-credentials.md)                    |
 

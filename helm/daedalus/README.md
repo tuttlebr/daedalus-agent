@@ -31,10 +31,11 @@ Depending on values, the chart can deploy:
 - the autonomous-agent worker Deployment
 - PVCs, PodDisruptionBudget, NetworkPolicy, and optional Cilium policies
 
-The backend runs the Rust agent with a supervised Python tool service on
-loopback. Helm supplies `DAEDALUS_CONFIG_FILE` and `DAEDALUS_PORT`; do not expose
-the Python tool port. The stream worker runs separately from the frontend and
-uses the same image.
+The Rust backend supervises the Python tool service on loopback. Helm supplies
+`DAEDALUS_CONFIG_FILE` and `DAEDALUS_PORT`. Keep the Python port private.
+The frontend stream worker persists responses. The autonomous worker schedules
+tasks. The [OpenShell Agent worker](#openshell-agent-worker) runs the model
+loop for an individual request.
 
 ## Secrets
 
@@ -128,23 +129,43 @@ usable across chats, restarts, and replicas. The Docs flow requests offline,
 incremental authorization so Google can issue a refresh token for durable
 access.
 
+### OpenShell Agent worker
+
+The base chart defaults `agentWorker.enabled` to false. The example
+[`custom-values.yaml`](../../custom-values.yaml) enables it. The Sandbox
+deployment owns the private broker and its worker image. Follow the
+[worker setup](../../docs/sandbox-exploration.md#isolate-the-agent-loop)
+before enabling this mode.
+
+| Setting                     | Effect                                                                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentWorker.enabled: true` | Requires `exploration.enabled: true` and Rust preparation. Sets `DAEDALUS_AGENT_BOUNDARY=openshell` on the backend.                                     |
+| `agentWorker.secret`        | Defaults to `openshell-agent` in the backend namespace. The broker bootstrap supplies `ca.crt` and `key` for the read-only `/worker-credentials` mount. |
+| `exploration.namespace`     | Selects the broker at `https://exploration-workers.<namespace>.svc:8443` and the destination namespace for backend egress.                              |
+
+When backend network policy is enabled, the chart allows TCP 8443 to
+`app: exploration-workers`. Verify matching ingress in the Sandbox release.
+The backend tests the worker and its cleanup before accepting requests.
+Keep the broker available for v1 commands even when the Agent loop runs locally.
+
 ### Exploration grant signer
 
 `exploration.enabled` defaults to true. It injects `EXPLORATION_BASE_URL` from
 `exploration.baseUrl` and `EXPLORATION_GRANT_KEY` from the `key` entry in
 `exploration.grantSecret` (default `exploration-grants`). Provision that Secret
 in the backend namespace using the sandbox bootstrap before starting the backend.
-It is separate from the legacy `LLM_SANDBOX_API_KEY` and is not mounted into
-untrusted exploration workloads.
+Only workflows using `sandbox_exploration_tool` require the grant key.
+The v1 bearer key and the worker broker credential serve different callers.
+Exploration jobs receive none of these credentials.
 
 With `backend.networkPolicy.enabled`, the chart allows backend egress to pods
 labeled `app: exploration-api` in `exploration.namespace` on TCP 8080. The sandbox
 chart must allow the matching ingress. The tool also needs its workflow
 registration and the existing frontend artifact publication configuration.
 
-If exploration is not installed, set `exploration.enabled: false` and remove
-`sandbox_exploration_tool` from the workflow. Otherwise a missing Secret blocks
-backend startup. See [sandbox exploration](../../docs/sandbox-exploration.md).
+If the exploration stack is absent, set both `agentWorker.enabled` and
+`exploration.enabled` to false and remove `sandbox_exploration_tool` from the
+workflow. See [sandbox exploration](../../docs/sandbox-exploration.md).
 
 ### Redis ACL, TLS, And Rotation
 
@@ -241,6 +262,10 @@ RedisInsight is not shipped. Use an authenticated, time-bounded local client
 through `kubectl port-forward` when interactive Redis inspection is required.
 
 ### Release Evidence
+
+For an isolated deployment, verify the `openshell-worker` image separately
+against the backend revision. The Sandbox broker selects that digest.
+The application image workflow below covers the images managed by this chart.
 
 The immutable-image workflow won't publish application images until the exact
 source commit has a completed successful `CI` workflow run. It scans backend,

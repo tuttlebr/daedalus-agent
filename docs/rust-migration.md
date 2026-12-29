@@ -6,7 +6,12 @@ contracts when changing either side of this boundary.
 
 ## Current ownership
 
-The full backend runs the Rust agent with a loopback-only Python tool service.
+The full Rust backend supervises a loopback-only Python tool service.
+The model-directed loop runs locally or in an
+[OpenShell worker](sandbox-exploration.md#isolate-the-agent-loop).
+The worker uses the same Rust binary with `--openshell-worker`. The backend
+owns authenticated model transport, permissions, tool dispatch and publication
+in both modes.
 Deployment defaults to `backend/tool-calling-config.yaml`. Compose reads
 `BACKEND_CONFIG_FILE` and uses that same full workflow when the variable is
 unset. For local development, `.env.example` selects

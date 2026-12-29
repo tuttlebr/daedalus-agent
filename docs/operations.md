@@ -87,6 +87,9 @@ Run commands from the repository root. First adapt your own configuration:
 - Review [custom-values.yaml](../custom-values.yaml) as a home-specific example.
   Supply values for your image repositories, hostnames/TLS, storage class and
   ownership, node placement, enabled services, and network rules.
+- The example enables the [OpenShell Agent worker](#openshell-agent-worker).
+  Set `agentWorker.enabled: false` for a local loop until the separate broker
+  and matching worker image are ready.
 - Select a workflow YAML and provision the services it references. See the
   [Helm Secret contracts](../helm/daedalus/README.md#secrets) for model, MCP,
   Redis, retrieval, and document-storage credentials. The default deployment
@@ -236,6 +239,21 @@ backend environment consumed by the workflow. Supply the matching service
 credentials through scoped Secrets. Private upload object storage belongs to
 the Agent deployment, even if curated retrieval shares Milvus or NV-Ingest.
 
+### OpenShell Agent worker
+
+Build the backend and `openshell-worker` from the same revision. The
+[worker setup](sandbox-exploration.md#isolate-the-agent-loop) covers publishing
+the worker image and giving its digest to the Sandbox broker. Deploying the
+Agent chart alone leaves that image unchanged.
+
+Before enabling `agentWorker.enabled`, check `exploration.enabled`, the
+`openshell-agent` Secret and the [broker network policy](../helm/daedalus/README.md#openshell-agent-worker).
+The backend requires Rust preparation and tests a worker round trip and
+teardown before it binds HTTP. If startup stalls, check broker connectivity,
+image availability and node qualification. If a run stops midway, correlate
+the worker request ID with the broker's deletion event before retrying any
+operation with side effects.
+
 ### Sandbox services and artifact delivery
 
 For v1 command execution, set `LLM_SANDBOX_BASE_URL` and
@@ -255,11 +273,12 @@ collection of the single requested file, then confirm that the authenticated
 download matches those bytes. See [tool results](tool-correctness.md) for
 the separate rules for previews and repeated command failures.
 
-For offline experiments, provision the separate exploration service before
-enabling its workflow tool. The chart defaults `exploration.enabled` to true and
-expects the `exploration-grants` Secret in the backend namespace. Installations
-without that service should disable the chart setting and remove its workflow
-registration. See [sandbox exploration](sandbox-exploration.md) for setup,
+For offline experiments, provision the separate exploration service and
+`exploration-grants` Secret before enabling `sandbox_exploration_tool`.
+The chart defaults `exploration.enabled` to true. A workflow without the
+v2 tool can use the isolated Agent worker without a grant signer. If the
+entire exploration stack is absent, disable both `agentWorker.enabled` and
+`exploration.enabled` and remove the v2 tool. See [sandbox exploration](sandbox-exploration.md) for setup,
 artifact publication, async recovery and built-image checks.
 
 ### Backend process and workflow
@@ -273,7 +292,10 @@ Existing frontend `NAT_*` transport settings remain compatibility settings.
 
 ## Runtime ownership and rollback
 
-Rust preparation and MCP authorization are the default.
+Rust preparation and MCP authorization are the default. To roll back from
+isolated execution, drain active runs and restore the compatible backend
+with `agentWorker.enabled: false` before changing the broker or selecting
+Python preparation. Leave the broker available for v1 commands.
 `DAEDALUS_PREPARATION=python` selects both retained Python implementations;
 `DAEDALUS_AUTHORIZATION=python` retains just Python MCP/OAuth with Rust
 preparation. Select an implementation for an entire deployment; never retry a

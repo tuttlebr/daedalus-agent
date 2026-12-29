@@ -72,13 +72,13 @@ remaining frequently used mail and calendar groups. Use matched task
 replays to assess whether schema savings exceed extra discovery rounds. Usage
 logs alone do not establish a provider cache benefit or an end-to-end improvement.
 
-Durable execution checkpoints are separate from the Redis job queue. Stream
-worker leases and finalization are recoverable, but an already-started backend
-request is never automatically replayed after worker loss. Restarting the
-backend interrupts its in-memory model/tool state. Drain live work before a
-rollout; extending timeouts alone cannot make runs restartable. If resumable
-execution becomes necessary, checkpoint tool receipts and unresolved mutations
-before designing replay or adoption.
+Redis can recover stream worker leases and finalization. It cannot resume
+the model loop after losing the backend or its isolated OpenShell worker.
+An already-started backend request is never automatically replayed. Drain
+live runs before replacing the backend or broker. For a durable
+[exploration job](sandbox-exploration.md), reconnect by run ID and inspect
+its state before submitting more work. Its file checkpoints cover the
+experiment workspace only.
 
 Autonomous charter recovery persists action intent before backend dispatch.
 Interrupted work becomes uncertain. Calendar reconciliation reads remote state

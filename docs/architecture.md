@@ -16,23 +16,27 @@ flowchart LR
     Browser -->|HTTPS / WebSocket| Frontend[Next.js + WebSocket server]
     Frontend --> Redis[(Redis: jobs, leases, streams, history)]
     Redis --> Worker[Stream worker]
-    Worker -->|SSE + authenticated control| Rust[Rust: Axum / Tokio / Rig]
-    Rust <-->|optional private pipe| Loop[OpenShell Agent worker]
+    Worker -->|SSE + authenticated control| Rust[Trusted Rust backend]
+    Rust <-->|optional private broker| Loop[OpenShell Agent worker]
     Rust --> Gateway[Switchyard or configured model endpoint]
     Gateway --> Provider[Answering model provider]
     Rust --> Context[Context: embeddings, Milvus, reranker, ingestion]
     Rust --> MCP[Context infrastructure MCP + other MCP servers]
-    Rust --> Sandbox[Sandbox: commands v1 / exploration v2]
+    Rust --> Sandbox[OpenShell commands and durable experiments]
     Rust --> Services[External Hindsight, weather]
     Rust -->|loopback, authenticated| Python[Python leaf tools + image API]
+    Python -->|standalone render-html via v1| Preview[One-use offline WebKit pod]
+    Python -->|signed actions| Firefox[Independent Firefox service]
     Autonomy[Python autonomous worker] --> Rust
 ```
 
 1. The frontend authenticates a submission and reserves a per-user slot in Redis.
 2. A stream worker claims the queued job and opens an SSE request to the backend.
-3. The Rust loop calls the model and authorized tools. Python executes the leaf
-   tools it still owns; the local clock runs entirely in Rust.
-4. The worker persists output in Redis and publishes live events to the browser
+3. The Rust loop requests model turns and selects tools. In the reference
+   deployment it runs in a fresh OpenShell sandbox. The backend mediates
+   model access and authorizes each call. It invokes native tools or delegates
+   to its Python service. Generated code runs separately from the loop.
+4. The stream worker persists output in Redis and publishes live events to the browser
    through WebSocket, with authenticated HTTP polling for recovery.
 
 The chat activity indicator shows **Queued** until the backend accepts the
@@ -66,8 +70,9 @@ setting at startup. Remove that retired setting from workflow configuration;
 an explicit `enabled: false` remains accepted for existing deployments.
 
 Redis makes chat admission, queue ownership, streamed output and finalization
-recoverable. The model/tool execution itself lives in the backend process.
-A worker that loses its lease aborts its request; reclaim never resubmits a
+recoverable. The backend owns the active request and, in isolated mode, the
+connection to its OpenShell worker. Redis cannot resume either process.
+A stream worker that loses its lease aborts its request. Reclaim never resubmits a
 backend request that may have started (a start marker, streamed output, a
 chat job's status past `pending`, or document-ingestion progress the backend
 reported). It preserves completed output and reports
