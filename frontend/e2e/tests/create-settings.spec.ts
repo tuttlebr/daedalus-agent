@@ -17,7 +17,9 @@ async function openSettings(page: import('@playwright/test').Page) {
   if (width < 768)
     await page.getByRole('button', { name: 'Adjust image' }).click();
   else if (width < 1024)
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Image settings', exact: true })
+      .click();
   return width >= 1024
     ? page.getByRole('complementary', {
         name: 'Create settings and output details',
@@ -402,7 +404,10 @@ test('desktop sidebar collapses without losing settings or access to output acti
     }),
   );
   await navigate(page, 'Create');
-  const toggle = page.getByRole('button', { name: 'Settings', exact: true });
+  const toggle = page.getByRole('button', {
+    name: 'Image settings',
+    exact: true,
+  });
   await page.getByRole('combobox', { name: 'Outputs' }).selectOption('2');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');

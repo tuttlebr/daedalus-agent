@@ -26,13 +26,7 @@ describe('BottomNav', () => {
     const labels = Array.from(container.querySelectorAll('button')).map(
       (button) => button.getAttribute('aria-label'),
     );
-    expect(labels).toEqual([
-      'Chat',
-      'Create',
-      'Autonomy',
-      'Memory',
-      'Connections',
-    ]);
+    expect(labels).toEqual(['Chat', 'Create', 'Autonomy']);
     expect(container.textContent).not.toContain('New');
     expect(container.textContent).not.toContain('Menu');
 

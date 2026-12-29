@@ -85,13 +85,18 @@ sends it afterwards with bounded retries, and neither completion nor the next
 turn waits for the memory service. Retention polling continues while all chat
 execution slots are occupied, with at most one retention poll in progress.
 
-**Import profile JSON** in Memory Center previews the file in the browser.
-Each item in `entries` needs a unique `label` and a `memory` string. The
+**Settings → Clear all memory** sends the typed confirmation through
+`POST /api/memory/memories/clear`. The proxy takes the user from the session.
+The runtime clears that user's memory and caches. Chat history stays intact.
+
+**Settings → Advanced → Memory Center → Import profile JSON** previews the
+file in the browser. Each item in `entries` needs a unique `label` and a
+`memory` string. The
 default `append` mode queues the entries and can update matching labels.
 With `mode` set to `replace`, the user must confirm removal of earlier
 profile imports. The runtime waits for retention before removing those
 imports. The authenticated session determines the account. After an
-unconfirmed response, check Memory before submitting the file again.
+unconfirmed response, check Memory Center before submitting the file again.
 
 The autonomous worker schedules calendar, game lighting, cluster maintenance,
 continual improvement and custom checks for the primary account

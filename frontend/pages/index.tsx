@@ -40,14 +40,16 @@ import { Conversation } from '@/types/chat';
 import { ProtectedRoute } from '@/components/auth';
 import { AutonomyDashboard } from '@/components/autonomy';
 import { ChatView } from '@/components/chat/ChatView';
-import { ConnectionsView } from '@/components/connections';
 import { ImagePanel } from '@/components/images';
 import { AppShell, ViewTabs } from '@/components/layout';
+import {
+  SettingsDialog,
+  type SettingsPage,
+} from '@/components/layout/SettingsDialog';
 import {
   ToolbarSlotProvider,
   ViewProvider,
 } from '@/components/layout/ToolbarSlot';
-import { MemoryCenter } from '@/components/memory';
 import { BottomNav } from '@/components/mobile/BottomNav';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 
@@ -55,6 +57,7 @@ import { branding } from '@/generated/branding';
 import { useConversationStore, useUISettingsStore } from '@/state';
 import { useImageChatDraftStore } from '@/state/imageChatDraftStore';
 import { useImagePanelStore } from '@/state/imagePanelStore';
+import { APP_VIEWS, type AppView } from '@/state/uiSettingsStore';
 
 // The first history read waits this long for the socket that is already
 // connecting, so one read both paints history and follows the subscription.
@@ -79,9 +82,13 @@ const Home = () => {
   // Destinations place their own controls here while the toolbar is shown.
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
 
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
+  const openSettings = useCallback(() => setSettingsPage('general'), []);
+
   // Keyboard shortcuts
   const toggleChatbar = useUISettingsStore((s) => s.toggleChatbar);
   useKeyboardShortcuts({
+    enabled: settingsPage === null,
     shortcuts: [
       commonShortcuts.toggleSidebar(() => toggleChatbar()),
       commonShortcuts.newItem(() => {
@@ -322,10 +329,12 @@ const Home = () => {
     // An approval or connection link from the compatibility API.
     const deepLink = readAppDeepLink(window.location.search);
     clearAppDeepLink();
-    if (deepLink.view || deepLink.conversationId) {
-      useUISettingsStore
-        .getState()
-        .setActiveView(deepLink.conversationId ? 'chat' : deepLink.view!);
+    if (deepLink.conversationId) {
+      useUISettingsStore.getState().setActiveView('chat');
+    } else if (deepLink.view === 'memory' || deepLink.view === 'connections') {
+      setSettingsPage(deepLink.view);
+    } else if (deepLink.view) {
+      useUISettingsStore.getState().setActiveView(deepLink.view);
     }
     const savedWidth = getUserSessionItem('chatbarWidth');
     if (savedWidth) {
@@ -454,7 +463,7 @@ const Home = () => {
           }}
         >
           <AppShell
-            sidebar={<Sidebar />}
+            sidebar={<Sidebar onOpenSettings={openSettings} />}
             bottomNav={<BottomNav keyboardOpen={visualViewport.keyboardOpen} />}
           >
             <div className="app-main-column relative flex h-full w-full min-w-0 flex-col">
@@ -466,6 +475,9 @@ const Home = () => {
               </div>
             </div>
           </AppShell>
+          {settingsPage && (
+            <SettingsDialog page={settingsPage} onChange={setSettingsPage} />
+          )}
         </main>
       </AppVisualViewportContext.Provider>
     </ProtectedRoute>
@@ -474,17 +486,9 @@ const Home = () => {
 
 export default Home;
 
-const APP_VIEWS = [
-  'chat',
-  'create',
-  'autonomy',
-  'memory',
-  'connections',
-] as const;
-
 function ActiveView() {
   const activeView = useUISettingsStore((s) => s.activeView);
-  const [visited, setVisited] = useState<string[]>([activeView]);
+  const [visited, setVisited] = useState<AppView[]>([activeView]);
   useEffect(() => {
     setVisited((views) =>
       views.includes(activeView) ? views : [...views, activeView],
@@ -512,11 +516,7 @@ function ActiveView() {
   );
 }
 
-function ActiveViewContent({
-  view: activeView,
-}: {
-  view: (typeof APP_VIEWS)[number];
-}) {
+function ActiveViewContent({ view: activeView }: { view: AppView }) {
   if (activeView === 'create') {
     return (
       <ImagePanel
@@ -533,12 +533,6 @@ function ActiveViewContent({
   }
   if (activeView === 'autonomy') {
     return <AutonomyDashboard />;
-  }
-  if (activeView === 'connections') {
-    return <ConnectionsView />;
-  }
-  if (activeView === 'memory') {
-    return <MemoryCenter />;
   }
   return <ChatView />;
 }

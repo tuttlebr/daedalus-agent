@@ -1,5 +1,7 @@
 import {
   assertFits,
+  closeAppSettings,
+  openAdvancedSettings,
   navigate,
   openApp,
   settleTransitions,
@@ -105,19 +107,18 @@ for (const { name: phone, screen } of phones) {
           'Chat',
           'Create',
           'Autonomy',
-          'Memory',
+          'Memory Center',
           'Connections',
         ]) {
-          await navigate(page, view);
-          await expect(
-            page.getByRole('tabpanel', { name: view, exact: true }),
-          ).toBeVisible();
+          const advanced = view === 'Memory Center' || view === 'Connections';
+          if (!advanced) await navigate(page, view);
+          const panel = advanced
+            ? await openAdvancedSettings(page, view)
+            : page.getByRole('tabpanel', { name: view, exact: true });
+          await expect(panel).toBeVisible();
           await assertFits(page);
-          if (view === 'Memory' || view === 'Connections') {
-            const panel = page.getByRole('tabpanel', {
-              name: view,
-              exact: true,
-            });
+          if (advanced) {
+            await settleTransitions(page);
             const scrollport = panel.locator('.app-page');
             const title = panel.getByRole('heading', { level: 1 });
             const initial = (await scrollport.boundingBox())!;
@@ -159,7 +160,7 @@ for (const { name: phone, screen } of phones) {
             await page.screenshot({
               path: testInfo.outputPath(`${view}-scrolled-safe-top.png`),
             });
-            if (view === 'Memory' && !landscape) {
+            if (view === 'Memory Center' && !landscape) {
               const search = page.getByPlaceholder('Search Knowledge Pages');
               await search.focus();
               // iOS shrinks the visual viewport while retaining the layout
@@ -193,9 +194,7 @@ for (const { name: phone, screen } of phones) {
                 'false',
               );
             }
-            await scrollport.evaluate((el) => {
-              el.scrollTop = 0;
-            });
+            await closeAppSettings(page);
           }
         }
         await navigate(page, 'Chat');
@@ -308,7 +307,7 @@ test('installed destinations and drawers preserve spacing below the status regio
     await setInset(0);
   }
 
-  for (const view of ['Chat', 'Create', 'Autonomy', 'Memory', 'Connections']) {
+  for (const view of ['Chat', 'Create', 'Autonomy']) {
     await navigate(page, view);
     const panel = page.getByRole('tabpanel', { name: view, exact: true });
     await checkSpacing(

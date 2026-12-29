@@ -13,8 +13,6 @@ import { GlassCard } from '@/components/surfaces';
 
 import { ApiKeysPanel } from './ApiKeysPanel';
 
-import { useUISettingsStore } from '@/state/uiSettingsStore';
-
 type ConnectionsResponse = { connections: GoogleWorkspaceConnection[] };
 type ResetResponse = ConnectionsResponse & {
   reset: {
@@ -23,8 +21,7 @@ type ResetResponse = ConnectionsResponse & {
   };
 };
 
-export function ConnectionsView() {
-  const setActiveView = useUISettingsStore((state) => state.setActiveView);
+export function ConnectionsView({ onChat }: { onChat: () => void }) {
   const [connections, setConnections] = useState<GoogleWorkspaceConnection[]>(
     [],
   );
@@ -174,7 +171,7 @@ export function ConnectionsView() {
                   {connection.label}
                 </h2>
                 <Badge size="md" className="max-w-full" variant="default">
-                  <span className="min-w-0 whitespace-normal break-words">
+                  <span className="min-w-0 whitespace-normal break-words text-primary">
                     {connection.authorizationSaved
                       ? 'Saved, unverified'
                       : 'No saved authorization'}
@@ -195,7 +192,7 @@ export function ConnectionsView() {
                     className="min-w-0 max-w-full"
                     variant="accent"
                     size="sm"
-                    onClick={() => setActiveView('chat')}
+                    onClick={onChat}
                   >
                     <span className="min-w-0 break-words">Connect in Chat</span>
                   </Button>
@@ -235,7 +232,7 @@ export function ConnectionsView() {
             choose Reconnect above, then retry the request in Chat. Temporary
             service failures can be retried without reconnecting.
           </p>
-          <Button variant="accent" onClick={() => setActiveView('chat')}>
+          <Button variant="accent" onClick={onChat}>
             Go to Chat
           </Button>
         </GlassCard>

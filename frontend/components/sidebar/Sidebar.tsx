@@ -3,6 +3,7 @@
 import {
   IconPlus,
   IconSearch,
+  IconSettings,
   IconLogout,
   IconTrash,
   IconX,
@@ -37,7 +38,6 @@ import { downloadFilename } from '@/utils/app/sandboxArtifactDownload';
 import { Conversation } from '@/types/chat';
 
 import { useAuth } from '@/components/auth';
-import { AppearanceSettings } from '@/components/layout/AppearanceSettings';
 import { IconButton, Input } from '@/components/primitives';
 import { GlassPanel } from '@/components/surfaces';
 
@@ -62,7 +62,11 @@ function focusConversationActions(id: string) {
   );
 }
 
-export const Sidebar = memo(() => {
+interface SidebarProps {
+  onOpenSettings: () => void;
+}
+
+export const Sidebar = memo(({ onOpenSettings }: SidebarProps) => {
   const { logout } = useAuth();
   const { saveFile, fileSaveDialog } = useFileSave();
 
@@ -515,7 +519,19 @@ export const Sidebar = memo(() => {
       {/* Footer */}
       <div className="app-sidebar-footer flex min-h-0 flex-shrink flex-col">
         <div className="min-h-0 space-y-1 overflow-y-auto overscroll-contain pt-3">
-          <AppearanceSettings />
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={onOpenSettings}
+            className={sidebarRowButtonClasses}
+          >
+            <IconSettings
+              size={16}
+              aria-hidden="true"
+              className="flex-shrink-0 text-muted"
+            />
+            <span>Settings</span>
+          </button>
           {/* Clear all conversations */}
           {conversations.length > 0 && (
             <div>

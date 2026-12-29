@@ -20,7 +20,7 @@ describe('destination toolbar items', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    useUISettingsStore.setState({ activeView: 'memory' });
+    useUISettingsStore.setState({ activeView: 'autonomy' });
     page = document.body.appendChild(document.createElement('div'));
     toolbar = document.body.appendChild(document.createElement('div'));
     root = createRoot(page);
@@ -39,7 +39,7 @@ describe('destination toolbar items', () => {
 
   function render(
     slot: HTMLElement | null,
-    view: 'memory' | 'chat',
+    view: 'autonomy' | 'chat',
     children: ReactNode = refresh,
   ) {
     act(() =>
@@ -54,7 +54,7 @@ describe('destination toolbar items', () => {
   }
 
   it('keeps controls in the page while the toolbar is hidden', () => {
-    render(null, 'memory');
+    render(null, 'autonomy');
     const button = page.querySelector('[aria-label="Refresh"]');
     expect(button).not.toBeNull();
     expect(button!.className).not.toContain('app-chrome');
@@ -62,7 +62,7 @@ describe('destination toolbar items', () => {
   });
 
   it("moves the shown destination's controls into the toolbar as glass", () => {
-    render(toolbar, 'memory');
+    render(toolbar, 'autonomy');
     expect(page.querySelector('[aria-label="Refresh"]')).toBeNull();
     const button = toolbar.querySelector('[aria-label="Refresh"]');
     expect(button!.className).toContain('app-chrome');
@@ -78,7 +78,7 @@ describe('destination toolbar items', () => {
   it('lets a group supply the glass for its controls', () => {
     render(
       toolbar,
-      'memory',
+      'autonomy',
       <ToolbarGroup label="Commands">{refresh}</ToolbarGroup>,
     );
     const group = toolbar.querySelector('[role="group"]');

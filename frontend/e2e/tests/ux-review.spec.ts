@@ -3,6 +3,8 @@ import {
   assertFits,
   chooseAutomationArea,
   chooseConversationAction,
+  closeAppSettings,
+  openAdvancedSettings,
   navigate,
   openApp,
   openSidebar,
@@ -217,13 +219,13 @@ test('Memory search rejects stale results and offers a clear path back to all fa
     });
     if (query === 'slow') slowFinished = true;
   });
-  await navigate(page, 'Memory');
+  const memory = await openAdvancedSettings(page, 'Memory Center');
   await page.getByRole('tab', { name: 'Advanced facts' }).click();
   const search = page.getByRole('searchbox', { name: 'Search memories' });
   await search.fill('slow');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect.poll(() => slowStarted).toBe(true);
-  await expect(page.getByRole('status')).toContainText(
+  await expect(memory.getByRole('status')).toContainText(
     'Loading remembered facts',
   );
   await search.fill('fast');
@@ -294,7 +296,7 @@ test('Knowledge Pages and sources open readable dialogs and return keyboard focu
       },
     }),
   );
-  await navigate(page, 'Memory');
+  await openAdvancedSettings(page, 'Memory Center');
   const trigger = page.getByRole('button', { name: /Project decisions/ });
   await trigger.focus();
   await page.keyboard.press('Enter');
@@ -354,7 +356,7 @@ test('profile files stay local through review and a lost response never retries'
     attempts++;
     await route.abort();
   });
-  await navigate(page, 'Memory');
+  await openAdvancedSettings(page, 'Memory Center');
   const choose = async (text: string) => {
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Import profile JSON' }).click();
@@ -493,8 +495,7 @@ test('conversation selection reaches Chat and failed deletion preserves history'
   page,
 }) => {
   await openApp(page, conversations);
-  await navigate(page, 'Memory');
-  if (page.viewportSize()!.width < 768) await navigate(page, 'Chat');
+  if (page.viewportSize()!.width >= 768) await navigate(page, 'Autonomy');
   await openSidebar(page);
   await page
     .getByRole('button', { name: 'Review conversation 1', exact: true })
@@ -628,7 +629,7 @@ test('Connections reflows populated services and recovers a failed refresh', asy
   page,
 }, testInfo) => {
   await openApp(page);
-  await navigate(page, 'Connections');
+  await openAdvancedSettings(page, 'Connections');
   await expect(
     page.getByRole('heading', { name: 'Gmail', exact: true }),
   ).toBeVisible();
@@ -642,7 +643,7 @@ test('Connections reflows populated services and recovers a failed refresh', asy
     await assertFits(page);
     expect(
       await page
-        .getByRole('tabpanel', { name: 'Connections', exact: true })
+        .getByRole('dialog', { name: 'Connections', exact: true })
         .locator('.app-page')
         .evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
@@ -840,9 +841,10 @@ test('a delayed Memory detail never interrupts another destination', async ({
     });
     completed = true;
   });
-  await navigate(page, 'Memory');
+  await openAdvancedSettings(page, 'Memory Center');
   await page.getByRole('button', { name: /Slow page/ }).click();
   await expect.poll(() => started).toBe(true);
+  await closeAppSettings(page);
   await navigate(page, 'Create');
   release();
   await expect.poll(() => completed).toBe(true);

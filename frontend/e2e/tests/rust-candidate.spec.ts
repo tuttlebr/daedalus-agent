@@ -1,4 +1,5 @@
 import { assertAuthenticatedSession } from '../helpers/auth';
+import { openAdvancedSettings } from '../helpers/design';
 
 import Anthropic from '@anthropic-ai/sdk';
 import { expect, test } from '@playwright/test';
@@ -127,7 +128,7 @@ test('candidate image preserves chat, memory, and profile workflows through the 
   await expect(
     page.getByText(recovered, { exact: false }).first(),
   ).toBeVisible();
-  await page.getByRole('tab', { name: 'Memory', exact: true }).click();
+  await openAdvancedSettings(page, 'Memory Center');
   await expect(
     page.getByRole('heading', { name: 'Memory Center', exact: true }),
   ).toBeVisible();
@@ -152,6 +153,7 @@ test('candidate image preserves chat, memory, and profile workflows through the 
   await expect(
     page.getByText('Browser corrected preference 雪🌲', { exact: true }),
   ).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
   await page
     .getByRole('button', { name: 'Clear all memory', exact: true })
     .click();
@@ -162,6 +164,11 @@ test('candidate image preserves chat, memory, and profile workflows through the 
   await expect(
     page.getByText('All memories were cleared.', { exact: true }),
   ).toBeVisible();
+  await page.getByText('Advanced', { exact: true }).click();
+  await page.getByRole('button', { name: 'Memory Center' }).click();
+  const reloaded = page.waitForResponse('**/api/memory/memories?*');
+  await page.getByRole('tab', { name: 'Advanced facts' }).click();
+  expect((await (await reloaded).json()).items).toEqual([]);
   await expect(
     page.getByText('Browser corrected preference 雪🌲', { exact: true }),
   ).toBeHidden();

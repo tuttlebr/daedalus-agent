@@ -40,7 +40,7 @@ export async function authenticateCompatRequest(
   if (!presented) {
     throw new CompatError(
       'authentication',
-      'Missing API key. Create one in Daedalus under Connections, then send it as a Bearer token or x-api-key.',
+      'Missing API key. Create one in Daedalus under Settings → Advanced → Connections → API access, then send it as a Bearer token or x-api-key.',
     );
   }
   let principal: ApiKeyPrincipal | null;

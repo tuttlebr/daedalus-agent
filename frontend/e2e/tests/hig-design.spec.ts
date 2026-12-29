@@ -1,5 +1,8 @@
 import {
   openApp,
+  openAdvancedSettings,
+  openAppSettings,
+  closeAppSettings,
   navigate,
   openSidebar,
   closeSidebarButton,
@@ -315,6 +318,113 @@ test('Alaska chat colors keep messages, actions, focus, and errors readable', as
   }
 });
 
+test('Settings opens without reading account data and clears only confirmed memory', async ({
+  page,
+}, testInfo) => {
+  await openApp(page);
+  const navigation =
+    page.viewportSize()!.width < 768
+      ? page
+          .getByRole('navigation', { name: 'Primary navigation' })
+          .getByRole('button')
+      : page.getByRole('tablist', { name: 'Views' }).getByRole('tab');
+  await expect(navigation).toHaveText(['Chat', 'Create', 'Autonomy']);
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/(memory|google-workspace|api-keys|conversations)\b/.test(path))
+      requests.push(`${request.method()} ${path}`);
+  });
+  let fail = true;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/memory/memories/clear', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      confirmation: 'DELETE ALL MY MEMORIES',
+    });
+    await pending;
+    return route.fulfill(
+      fail
+        ? { status: 503, json: { detail: 'Incomplete cleanup' } }
+        : { json: { status: 'cleared' } },
+    );
+  });
+  const settings = await openAppSettings(page);
+  await expect(settings.getByRole('radio', { name: 'System' })).toBeChecked();
+  await expect(
+    settings.getByRole('button', { name: 'Connections' }),
+  ).toBeHidden();
+  await expect(
+    settings.getByRole('button', { name: 'Memory Center' }),
+  ).toBeHidden();
+  await expect(settings.getByText(/chat history stays intact/)).toBeVisible();
+  await settleTransitions(page);
+  await page.screenshot({ path: testInfo.outputPath('settings.png') });
+
+  const clear = settings.getByRole('button', { name: 'Clear all memory' });
+  const confirm = settings.getByRole('button', { name: 'Confirm clear' });
+  const field = settings.getByRole('textbox', {
+    name: /DELETE ALL MY MEMORIES/,
+  });
+  await clear.click();
+  await expect(field).toBeFocused();
+  await field.fill('DELETE ALL');
+  await expect(confirm).toBeDisabled();
+  await field.fill('DELETE ALL MY MEMORIES');
+  await settings.getByRole('button', { name: 'Cancel' }).click();
+  await clear.click();
+  await expect(field).toHaveValue('');
+  await expect(confirm).toBeDisabled();
+  expect(requests).toEqual([]);
+
+  await field.fill('DELETE ALL MY MEMORIES');
+  await confirm.click();
+  await expect(
+    settings.getByRole('button', { name: 'Clearing…' }),
+  ).toBeDisabled();
+  await expect(
+    settings.getByRole('button', { name: 'Close settings' }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeVisible();
+  release();
+  await expect(settings.getByRole('alert')).toContainText('Please try again');
+  await expect(settings.getByRole('status')).toHaveCount(0);
+  expect(requests).toEqual(['POST /api/memory/memories/clear']);
+  fail = false;
+  await confirm.click();
+  await expect(settings.getByRole('status')).toHaveText(
+    'All memories were cleared.',
+  );
+  await expect(field).toBeHidden();
+  expect(requests).toEqual(Array(2).fill('POST /api/memory/memories/clear'));
+  await closeAppSettings(page);
+  await expect(page.getByRole('tabpanel', { name: 'Chat' })).toBeVisible();
+});
+
+test('old Memory and Connections links open Settings over the selected view', async ({
+  page,
+}) => {
+  await openApp(page);
+  await navigate(page, 'Autonomy');
+  for (const [view, name] of [
+    ['memory', 'Memory Center'],
+    ['connections', 'Connections'],
+  ]) {
+    await page.goto(`/?view=${view}`);
+    const dialog = page.getByRole('dialog', { name, exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await expect(
+      page.getByRole('tabpanel', { name: 'Autonomy' }),
+    ).toBeVisible();
+    await expect(page.getByRole('dialog', { name })).toHaveCount(0);
+  }
+});
+
 test('appearance follows the system, respects an override, and persists', async ({
   page,
 }) => {
@@ -347,7 +457,7 @@ test('appearance follows the system, respects an override, and persists', async 
     'rgb(22, 29, 39)',
   );
   await expect.poll(themeColors).toEqual(['rgb(22 29 39)', 'rgb(22 29 39)']);
-  await openSidebar(page);
+  await openAppSettings(page);
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
   await expect(page.locator('html')).not.toHaveClass(/dark/);
   await page.reload();
@@ -449,7 +559,9 @@ test.describe('4K canvas', () => {
       }),
       true,
     );
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Image settings', exact: true })
+      .click();
 
     for (const [width, height, colorScheme] of [
       [1920, 1080, 'dark'],
@@ -465,13 +577,7 @@ test.describe('4K canvas', () => {
       await expectDevicePixels(wash);
       await expectDevicePixels(sidebar);
       let reference: Buffer | undefined;
-      for (const view of [
-        'Chat',
-        'Create',
-        'Autonomy',
-        'Memory',
-        'Connections',
-      ]) {
+      for (const view of ['Chat', 'Create', 'Autonomy']) {
         await navigate(page, view);
         await settleTransitions(page);
         // The empty bottom corner used to change with each composer height.
@@ -542,6 +648,7 @@ test('reduced transparency makes materials opaque and persists before hydration'
       return channels.length === 3 || channels[3] === 1;
     });
   await expect.poll(opaque).toBe(false);
+  await openAppSettings(page);
   await page
     .getByRole('switch', { name: 'Reduce transparency', exact: true })
     .check();
@@ -559,6 +666,7 @@ test('reduced transparency makes materials opaque and persists before hydration'
     'data-transparency',
     'reduced',
   );
+  await openAppSettings(page);
   const toggle = page.getByRole('switch', {
     name: 'Reduce transparency',
     exact: true,
@@ -582,11 +690,14 @@ test('destinations reflow in both appearances and at twice the text size', async
       'Chat',
       'Create',
       'Autonomy',
-      'Memory',
+      'Memory Center',
       'Connections',
     ]) {
-      await navigate(page, view);
-      const panel = page.getByRole('tabpanel', { name: view, exact: true });
+      const advanced = view === 'Memory Center' || view === 'Connections';
+      if (!advanced) await navigate(page, view);
+      const panel = advanced
+        ? await openAdvancedSettings(page, view)
+        : page.getByRole('tabpanel', { name: view, exact: true });
       await expect(panel).toBeVisible();
       await expect(panel.getByRole('heading', { level: 1 })).toBeVisible();
       await settleTransitions(page);
@@ -594,7 +705,7 @@ test('destinations reflow in both appearances and at twice the text size', async
       if (page.viewportSize()!.width < 768) {
         await expectSingleLine(page.locator('.app-bottom-nav .app-nav-label'));
       }
-      if (view === 'Memory') {
+      if (view === 'Memory Center') {
         const rows = await panel
           .getByRole('tablist', { name: 'Memory categories' })
           .getByRole('tab')
@@ -618,12 +729,23 @@ test('destinations reflow in both appearances and at twice the text size', async
       await page.screenshot({
         path: testInfo.outputPath(`${view}-${colorScheme}.png`),
       });
+      if (advanced) await closeAppSettings(page);
     }
   }
   await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
   await page.emulateMedia({ reducedMotion: 'reduce', contrast: 'more' });
-  for (const view of ['Chat', 'Create', 'Autonomy', 'Memory', 'Connections']) {
-    await navigate(page, view);
+  for (const view of [
+    'Chat',
+    'Create',
+    'Autonomy',
+    'Memory Center',
+    'Connections',
+    'Settings',
+  ]) {
+    const advanced = view === 'Memory Center' || view === 'Connections';
+    if (advanced) await openAdvancedSettings(page, view);
+    else if (view === 'Settings') await openAppSettings(page);
+    else await navigate(page, view);
     await assertFits(page);
     if (page.viewportSize()!.width < 768) {
       await expectSingleLine(page.locator('.app-bottom-nav .app-nav-label'));
@@ -669,7 +791,7 @@ test('destinations reflow in both appearances and at twice the text size', async
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(navigation!.y);
       await modes.getByRole('radio', { name: 'Generate' }).check();
     }
-    if (view === 'Memory') {
+    if (view === 'Memory Center') {
       const content = page.locator('.memory-content').locator('..');
       expect(
         await content.evaluate((el) => el.scrollWidth - el.clientWidth),
@@ -691,6 +813,8 @@ test('destinations reflow in both appearances and at twice the text size', async
       await expect(tabs.nth(1)).toBeFocused();
       await tabs.nth(1).press(stacked ? 'ArrowUp' : 'ArrowLeft');
       await expect(tabs.first()).toBeFocused();
+    }
+    if (view === 'Settings') {
       await page
         .getByRole('button', { name: 'Clear all memory', exact: true })
         .click();
@@ -710,6 +834,7 @@ test('destinations reflow in both appearances and at twice the text size', async
     await page.screenshot({
       path: testInfo.outputPath(`${view}-large-text.png`),
     });
+    if (advanced || view === 'Settings') await closeAppSettings(page);
   }
 });
 
@@ -751,7 +876,7 @@ test('glass navigation adapts to contrast and transparency preferences', async (
     await expect(page.locator('.app-shell')).toHaveCSS('content', 'none', {
       pseudo: 'before',
     });
-    await navigate(page, 'Memory');
+    await openAppSettings(page);
     await assertFits(page);
     expect(
       (
@@ -760,6 +885,7 @@ test('glass navigation adapts to contrast and transparency preferences', async (
           .analyze()
       ).violations,
     ).toEqual([]);
+    await closeAppSettings(page);
     await navigate(page, 'Chat');
   }
 
@@ -804,7 +930,7 @@ test('Create settings have a solid backing over the floating composer', async ({
   await navigate(page, 'Create');
   const width = page.viewportSize()!.width;
   const name =
-    width < 768 ? 'Adjust image' : width < 1024 ? 'Settings' : 'Presets';
+    width < 768 ? 'Adjust image' : width < 1024 ? 'Image settings' : 'Presets';
   await page.getByRole('button', { name, exact: true }).click();
   const surface = page.locator(
     '.app-popover:visible, .app-popover-sheet:visible',
@@ -1369,8 +1495,6 @@ test('navigation fits the screen and the drawer uses a single safe inset', async
     name: 'Primary navigation',
   });
   if (mobile) {
-    // Between the compact and wide layouts, Connections still needs more
-    // than a fifth of the available space.
     const viewport = page.viewportSize()!;
     for (const width of [375, viewport.width]) {
       await page.setViewportSize({ ...viewport, width });
@@ -1415,7 +1539,8 @@ test('navigation fits the screen and the drawer uses a single safe inset', async
       name: 'Conversation history',
     });
     const panel = history.locator('..');
-    const labelLines = await panel
+    const settings = await openAppSettings(page);
+    const labelLines = await settings
       .locator('.app-appearance .app-segment')
       .evaluateAll((labels) =>
         labels.map((label) => {
@@ -1425,6 +1550,7 @@ test('navigation fits the screen and the drawer uses a single safe inset', async
         }),
       );
     expect(labelLines).toEqual([1, 1, 1]);
+    await settings.getByRole('button', { name: 'Close settings' }).click();
     const panelBox = (await panel.boundingBox())!;
     const panelBottom = panelBox.y + panelBox.height;
     expect(panelBottom).toBeLessThanOrEqual(page.viewportSize()!.height);
@@ -1554,21 +1680,16 @@ test('sheets contain keyboard focus, isolate the page, and return focus', async 
   await expect(trigger).toBeFocused();
 });
 
-test('tab changes preserve drafts and memory state; memory editing is a modal', async ({
+test('Settings and memory editing preserve the Chat draft', async ({
   page,
 }) => {
   await openApp(page);
   const draft = page.getByPlaceholder('Send a message...');
   await draft.fill('A draft to return to');
   await draft.blur();
-  await navigate(page, 'Memory');
+  await openAdvancedSettings(page, 'Memory Center');
   await page.getByRole('tab', { name: 'Advanced facts' }).click();
   await expect(page.getByText('I prefer concise answers.')).toBeVisible();
-  await navigate(page, 'Connections');
-  await navigate(page, 'Memory');
-  await expect(
-    page.getByRole('tab', { name: 'Advanced facts' }),
-  ).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Edit memory' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit memory' });
   await expectSolid(editor.locator('.app-dialog-panel'));
@@ -1577,7 +1698,7 @@ test('tab changes preserve drafts and memory state; memory editing is a modal', 
   ).toHaveValue('I prefer concise answers.');
   await page.keyboard.press('Escape');
   await expect(editor).toBeHidden();
-  await navigate(page, 'Chat');
+  await closeAppSettings(page);
   await expect(draft).toHaveValue('A draft to return to');
   await page.setViewportSize({ width: 834, height: 1194 });
   await expect(draft).toHaveValue('A draft to return to');
@@ -2024,7 +2145,7 @@ test('memory save errors remain in the editor with the draft available to retry'
   page,
 }) => {
   await openApp(page);
-  await navigate(page, 'Memory');
+  await openAdvancedSettings(page, 'Memory Center');
   await page.getByRole('tab', { name: 'Advanced facts' }).click();
   await page.getByRole('button', { name: 'Edit memory' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit memory' });
@@ -2068,7 +2189,9 @@ test('custom image dimensions have persistent labels and recoverable validation'
   if (width < 768)
     await page.getByRole('button', { name: 'Adjust image' }).click();
   else if (width < 1024)
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Image settings', exact: true })
+      .click();
   await page
     .getByRole('combobox', { name: 'Size', exact: true })
     .selectOption('custom');

@@ -814,12 +814,12 @@ def test_user_document_and_workspace_tools_are_direct_workflow_tools():
         assert tool_name in workflow_tools
 
 
-def test_durable_memory_deletion_is_left_to_the_memory_center():
+def test_durable_memory_deletion_is_left_to_the_user_in_settings():
     config = _config()
     workflow_tools = config["workflow"]["tools"]
     assert "delete_memory" not in workflow_tools
     assert (
-        "Users delete durable memory in the Memory Center."
+        "Only users can clear all memory in Settings."
         in config["workflow"]["instructions"]
     )
 
@@ -2519,7 +2519,8 @@ def test_identity_control_messages_match_backend_memory_contract():
     for surface in surfaces:
         text = surface.read_text(encoding="utf-8")
         assert "[IDENTITY]" in text, surface
-        assert "Memory Center" in text, surface
+        assert "clear all memory in Settings" in text, surface
+        assert "Settings → Advanced → Memory Center" in text, surface
         assert 'explicit "remember" requests' in text, surface
         assert "delete_memory" not in text, surface
         assert "Do not echo this identity message" in text, surface

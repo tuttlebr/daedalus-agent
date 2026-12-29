@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  IconAlertTriangle,
   IconCheck,
   IconDatabase,
   IconEdit,
@@ -21,8 +20,6 @@ import { GlassCard, ModalSurface } from '@/components/surfaces';
 
 import { PersonalProcedures } from './PersonalProcedures';
 import { ProfileImport } from './ProfileImport';
-
-import { useUISettingsStore } from '@/state/uiSettingsStore';
 
 type MemoryFact = {
   id: string;
@@ -85,7 +82,6 @@ type RetentionStatus = {
 type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 
 const PAGE_SIZE = 25;
-const CLEAR_CONFIRMATION = 'DELETE ALL MY MEMORIES';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -212,8 +208,6 @@ export function MemoryCenter() {
     useState<MemorySourceDetail | null>(null);
   const [editing, setEditing] = useState<MemoryFact | null>(null);
   const [editText, setEditText] = useState('');
-  const [clearText, setClearText] = useState('');
-  const [showClear, setShowClear] = useState(false);
   const [loading, setLoading] = useState(true);
   const [workingItem, setWorkingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -407,11 +401,7 @@ export function MemoryCenter() {
       const detail = await requestJson<MemorySourceDetail>(
         `/api/memory/sources/${encodeURIComponent(source.id)}`,
       );
-      if (
-        sequence === detailSequence.current &&
-        useUISettingsStore.getState().activeView === 'memory'
-      )
-        setSelectedSource(detail);
+      if (sequence === detailSequence.current) setSelectedSource(detail);
     } catch {
       if (sequence === detailSequence.current)
         setError('Could not open this source. Try again.');
@@ -428,11 +418,7 @@ export function MemoryCenter() {
       const detail = await requestJson<KnowledgePage>(
         `/api/memory/pages/${encodeURIComponent(page.id)}`,
       );
-      if (
-        sequence === detailSequence.current &&
-        useUISettingsStore.getState().activeView === 'memory'
-      )
-        setSelectedPage(detail);
+      if (sequence === detailSequence.current) setSelectedPage(detail);
     } catch {
       if (sequence === detailSequence.current)
         setError('Could not open this Knowledge Page. Try again.');
@@ -458,31 +444,6 @@ export function MemoryCenter() {
     } catch (requestError) {
       setError(
         requestError instanceof Error ? requestError.message : 'Delete failed.',
-      );
-    } finally {
-      setWorkingId(null);
-    }
-  };
-
-  const clearAll = async () => {
-    if (clearText !== CLEAR_CONFIRMATION) return;
-    setWorkingId('clear-all');
-    setError(null);
-    try {
-      await requestJson('/api/memory/memories/clear', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmation: clearText }),
-      });
-      setShowClear(false);
-      setClearText('');
-      setSelectedPage(null);
-      setSelectedSource(null);
-      setNotice('All memories were cleared.');
-      await refreshCurrent.current();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Clear failed.',
       );
     } finally {
       setWorkingId(null);
@@ -902,83 +863,11 @@ export function MemoryCenter() {
         )}
 
         <ProfileImport
-          disabled={loading || !!workingId || showClear}
+          disabled={loading || !!workingId}
           importing={importing}
           onBusy={setImporting}
           onImported={() => void refreshCurrent.current()}
         />
-
-        <GlassCard
-          variant="subtle"
-          className="space-y-3 border border-destructive/40"
-        >
-          <div className="flex items-start gap-3">
-            <IconAlertTriangle
-              size={19}
-              aria-hidden="true"
-              className="mt-0.5 flex-shrink-0 text-destructive"
-            />
-            <div className="space-y-1">
-              <p className="font-medium text-dark-text-primary">
-                Clear all memory
-              </p>
-              <p className="text-sm text-dark-text-secondary">
-                This removes every retained source and fact for your account. It
-                does not delete chat history.
-              </p>
-            </div>
-          </div>
-          {!showClear ? (
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={importing}
-              onClick={() => setShowClear(true)}
-            >
-              Clear all memory
-            </Button>
-          ) : (
-            <div className="space-y-2">
-              <label
-                htmlFor="clear-memory-confirmation"
-                className="block text-sm text-dark-text-secondary"
-              >
-                Type{' '}
-                <span className="font-mono text-dark-text-primary">
-                  {CLEAR_CONFIRMATION}
-                </span>{' '}
-                to continue.
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  id="clear-memory-confirmation"
-                  value={clearText}
-                  onChange={(event) => setClearText(event.target.value)}
-                  className="min-h-touch-min min-w-0 w-full flex-auto rounded-lg border border-error bg-fill/5 px-3 text-sm text-dark-text-primary focus-visible:ring-2 focus-visible:ring-focus"
-                />
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={clearText !== CLEAR_CONFIRMATION}
-                  isLoading={workingId === 'clear-all'}
-                  onClick={() => void clearAll()}
-                >
-                  Confirm clear
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setShowClear(false);
-                    setClearText('');
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
-        </GlassCard>
       </div>
 
       {selectedPage && (

@@ -26,7 +26,7 @@ export const ParamsPopover = memo(function ParamsPopover({
       trigger={
         <DockIconTrigger
           disabled={disabled}
-          aria-label="Settings"
+          aria-label="Image settings"
           className={triggerClassName}
         >
           <IconAdjustmentsHorizontal size={16} />

@@ -7,6 +7,25 @@ describe('UI settings persistence', () => {
     useUISettingsStore.persist.clearStorage();
   });
 
+  it.each(['memory', 'connections'])(
+    'opens Chat for a saved %s tab and retains other preferences',
+    async (activeView) => {
+      localStorage.setItem(
+        'ui-settings',
+        JSON.stringify({
+          version: 0,
+          state: { activeView, lightMode: 'dark', chatbarWidth: 320 },
+        }),
+      );
+      await useUISettingsStore.persist.rehydrate();
+      expect(useUISettingsStore.getState()).toMatchObject({
+        activeView: 'chat',
+        lightMode: 'dark',
+        chatbarWidth: 320,
+      });
+    },
+  );
+
   it('restores the view and appearance without saving searches or the selected responsibility', async () => {
     const store = useUISettingsStore.getState();
     store.setReduceTransparency(true);

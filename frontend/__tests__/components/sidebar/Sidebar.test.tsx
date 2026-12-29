@@ -10,14 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   apiPut: vi.fn(),
   apiPost: vi.fn(),
+  openSettings: vi.fn(),
   apiDelete: vi.fn(),
 }));
 
 vi.mock('@/components/auth', () => ({
   useAuth: () => ({ logout: vi.fn() }),
-}));
-vi.mock('@/components/layout/AppearanceSettings', () => ({
-  AppearanceSettings: () => null,
 }));
 vi.mock('@/utils/app/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/app/api')>()),
@@ -74,7 +72,7 @@ describe('Sidebar conversation selection and rename', () => {
       streamingConversationIds: new Set(),
     });
     root = createRoot(document.body.appendChild(document.createElement('div')));
-    act(() => root.render(<Sidebar />));
+    act(() => root.render(<Sidebar onOpenSettings={mocks.openSettings} />));
   });
 
   afterEach(() => {
@@ -287,7 +285,13 @@ describe('Sidebar conversation selection and rename', () => {
         item.textContent?.trim(),
       ),
     ).toEqual(['Rename', 'Download Activity', 'Delete…']);
-    // Navigation destinations are tabs, not repeated in the history footer.
+  });
+
+  it('opens settings from a single footer command', () => {
+    expect(button('Settings').getAttribute('aria-haspopup')).toBe('dialog');
+    act(() => button('Settings').click());
+    expect(mocks.openSettings).toHaveBeenCalledOnce();
+    expect(document.querySelector('input[name="appearance"]')).toBeNull();
     expect(
       Array.from(document.querySelectorAll('button')).map((b) =>
         b.textContent?.trim(),

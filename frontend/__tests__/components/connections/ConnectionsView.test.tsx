@@ -9,17 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
   apiDelete: vi.fn(),
-  setActiveView: vi.fn(),
+  onChat: vi.fn(),
 }));
 
 vi.mock('@/utils/app/api', () => ({
   apiGet: mocks.apiGet,
   apiDelete: mocks.apiDelete,
-}));
-
-vi.mock('@/state/uiSettingsStore', () => ({
-  useUISettingsStore: (selector: (state: any) => unknown) =>
-    selector({ setActiveView: mocks.setActiveView }),
 }));
 
 vi.mock('@/components/primitives', () => ({
@@ -61,7 +56,7 @@ async function renderView(): Promise<{
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(<ConnectionsView />);
+    root.render(<ConnectionsView onChat={mocks.onChat} />);
     await Promise.resolve();
     await Promise.resolve();
   });

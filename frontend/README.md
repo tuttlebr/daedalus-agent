@@ -42,14 +42,29 @@ The sidebar searches titles and message text in the signed-in user’s loaded hi
 A message match shows an excerpt. Selecting it opens the newest matching message,
 including older imported messages that have only a position in the conversation.
 
+### Settings and memory
+
+Open **Settings** at the bottom of the sidebar. On a phone, open conversation
+history from Chat first. Appearance and Reduce transparency apply immediately.
+
+To delete all saved facts and sources for your account, choose **Clear all memory**,
+type `DELETE ALL MY MEMORIES` and select **Confirm clear**. Chat history remains
+available. Future chats can save new memories. **Clear Conversations** in the
+sidebar manages chat history separately.
+
+Expand **Advanced** to open **Memory Center** for individual facts, sources,
+profile imports and procedures. **Connections** contains Google Workspace
+authorizations and API keys.
+
 ### Personal procedures
 
 Choose **Save as procedure** on one of your messages. Edit the instruction and
 enter a phrase that should trigger it, such as “morning briefing”. Future saved
 chats for your account use the instruction when your request includes that
-phrase. In **Memory Center → Personal procedures**, you can edit the instruction
-or its trigger, undo a change, or remove it. Procedures live in the frontend’s
-Redis store and work on installations without a separate memory service.
+phrase. In **Settings → Advanced → Memory Center → Personal procedures**, you
+can edit the instruction or its trigger, undo a change, or remove it.
+Procedures live in the frontend’s Redis store and work on installations
+without a separate memory service.
 
 **Prepare shared proposal** previews the instruction and its source reference.
 The downloaded observation enters the repository’s skill review process when
@@ -250,7 +265,7 @@ denser tint for history labels. Keep reflections in the background so they
 leave hit targets and focus rings clear. Change foreground and fill together
 when switching appearance.
 
-The sidebar and sign-in page offer System, Light, Dark and a separate Reduce
+Settings and the sign-in page offer System, Light, Dark and a separate Reduce
 transparency switch. Glass stays opaque without filter support and when
 reduced transparency, increased contrast or forced colors are active.
 Reduced motion disables decorative animation. Keep keyboard focus,

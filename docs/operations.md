@@ -476,8 +476,9 @@ new approval. An approval covers one call. The Agent never retries it automatica
 The OpenAI/Anthropic compatible API is off by default. Enable it with
 `compatibilityApi.enabled` in the chart, which requires restricted mode, and
 roll it back by disabling the same value. Users create keys under
-**Connections → API access**. Each finished API run logs a content-free
-`compat_run_finished` event with its run ID, outcome and timings. See the
+**Settings → Advanced → Connections → API access**. Each finished API run
+logs a content-free `compat_run_finished` event with its run ID, outcome
+and timings. See the
 [compatibility API guide](compatibility-api.md) for the contract, LAN
 verification and limits.
 

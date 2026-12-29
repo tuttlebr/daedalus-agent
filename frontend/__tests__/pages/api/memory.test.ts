@@ -77,6 +77,27 @@ describe('Memory Center proxy handler', () => {
     expect(res.json).toHaveBeenCalledWith({ items: [] });
   });
 
+  it('clears memory for the session owner using the typed confirmation', async () => {
+    const body = { confirmation: 'DELETE ALL MY MEMORIES' };
+    const { req, res } = call('POST', ['memories', 'clear'], {}, body);
+    vi.mocked(fetchWithTimeout).mockResolvedValueOnce(
+      Response.json({ status: 'cleared' }),
+    );
+
+    await handler(req, res);
+
+    expect(fetchWithTimeout).toHaveBeenCalledWith(
+      'http://backend:8000/v1/memories/clear',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-user-id': 'alice' }),
+        body: JSON.stringify(body),
+      }),
+      expect.any(Number),
+    );
+    expect(res.json).toHaveBeenCalledWith({ status: 'cleared' });
+  });
+
   it('forwards an edit body to the encoded resource route', async () => {
     const { req, res } = call(
       'PATCH',

@@ -75,6 +75,35 @@ export async function navigate(page: Page, name: string) {
   }
 }
 
+export async function openAppSettings(page: Page) {
+  const trigger = page.getByRole('button', { name: 'Settings', exact: true });
+  if (!(await trigger.isVisible())) {
+    if ((page.viewportSize()?.width || 0) < 768) await navigate(page, 'Chat');
+    await openSidebar(page);
+  }
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+export async function openAdvancedSettings(
+  page: Page,
+  name: 'Memory Center' | 'Connections',
+) {
+  const settings = await openAppSettings(page);
+  await settings.getByText('Advanced', { exact: true }).click();
+  await settings.getByRole('button', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+export async function closeAppSettings(page: Page) {
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await closeSidebarButton(page).click();
+}
+
 export async function chooseAutomationArea(page: Page, name: string) {
   if ((page.viewportSize()?.width || 0) < 768)
     await page.getByLabel('Automation category').selectOption({ label: name });

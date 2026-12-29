@@ -610,7 +610,7 @@ export async function submitChatJob(
           'derive identity only from the trusted authenticated request context. ' +
           'Never pass user_id, username, or another identity argument to a tool. ' +
           'For explicit "remember" requests, call add_memory directly and do not ask for confirmation. ' +
-          'No tool deletes durable memory; the user deletes it in the Memory Center. ' +
+          'No tool deletes durable memory. Users can clear all memory in Settings or forget individual facts in Settings → Advanced → Memory Center. ' +
           'Do not echo this identity message to the user.',
       },
       ...(sourcePolicyMessage ? [sourcePolicyMessage] : []),

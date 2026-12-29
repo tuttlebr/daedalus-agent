@@ -157,12 +157,13 @@ asks for confirmation. There is no undo or rollback of remote effects.
   evidence. Individual check states are unavailable as structured data.
 - Discuss in chat preserves a snapshot. Reopen Autonomy for current review
   and scheduling state. History expires with worker retention.
-- Connections reads saved authorization only. Google Workspace provides no
-  connection test or verification timestamp through this API. Refresh rereads
-  storage. Reconnect clears the saved authorization.
-- Memory's **Needs attention** opens the failed and timed-out operations from
-  the same window as its counts. A retention operation has no reliable link to
-  an individual memory or source document.
+- **Settings → Advanced → Connections** reads saved authorization only.
+  Google Workspace provides no connection test or verification timestamp
+  through this API. Refresh rereads storage. Reconnect clears the saved
+  authorization.
+- **Settings → Advanced → Memory Center → Needs attention** opens the failed
+  and timed-out operations from the same window as its counts. A retention
+  operation has no reliable link to an individual memory or source document.
 
 The signed-in frontend calls `POST /api/autonomy/plan` to preview and `PUT` to
 save. The private Rust route `/internal/autonomy/plan` uses the configured main

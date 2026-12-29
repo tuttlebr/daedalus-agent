@@ -1,48 +1,15 @@
 'use client';
 
-import {
-  IconBrain,
-  IconLayoutSidebar,
-  IconMessageCircle,
-  IconRobot,
-  IconSparkles,
-  IconPlugConnected,
-} from '@tabler/icons-react';
+import { IconLayoutSidebar } from '@tabler/icons-react';
 import React, { useLayoutEffect, useRef } from 'react';
 
 import { ChatTitle, NewChatButton } from '@/components/chat/ChatTitle';
 import { IconButton } from '@/components/primitives';
 
-import { useUISettingsStore, type AppView } from '@/state/uiSettingsStore';
-import classNames from 'classnames';
+import { viewOptions } from './viewOptions';
 
-const TABS: { id: AppView; label: string; icon: React.ReactNode }[] = [
-  {
-    id: 'chat',
-    label: 'Chat',
-    icon: <IconMessageCircle size={17} aria-hidden="true" />,
-  },
-  {
-    id: 'create',
-    label: 'Create',
-    icon: <IconSparkles size={17} aria-hidden="true" />,
-  },
-  {
-    id: 'autonomy',
-    label: 'Autonomy',
-    icon: <IconRobot size={17} aria-hidden="true" />,
-  },
-  {
-    id: 'memory',
-    label: 'Memory',
-    icon: <IconBrain size={17} aria-hidden="true" />,
-  },
-  {
-    id: 'connections',
-    label: 'Connections',
-    icon: <IconPlugConnected size={17} aria-hidden="true" />,
-  },
-];
+import { APP_VIEWS, useUISettingsStore } from '@/state/uiSettingsStore';
+import classNames from 'classnames';
 
 /**
  * The single toolbar for wider windows: sidebar, destinations and the shown
@@ -89,14 +56,14 @@ export function ViewTabs({
 
   const handleKeyDown = (e: React.KeyboardEvent, index: number) => {
     let next: number | null = null;
-    if (e.key === 'ArrowRight') next = (index + 1) % TABS.length;
+    if (e.key === 'ArrowRight') next = (index + 1) % APP_VIEWS.length;
     else if (e.key === 'ArrowLeft')
-      next = (index - 1 + TABS.length) % TABS.length;
+      next = (index - 1 + APP_VIEWS.length) % APP_VIEWS.length;
     else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = TABS.length - 1;
+    else if (e.key === 'End') next = APP_VIEWS.length - 1;
     if (next !== null) {
       e.preventDefault();
-      setActiveView(TABS[next].id);
+      setActiveView(APP_VIEWS[next]);
       tabRefs.current[next]?.focus();
     }
   };
@@ -104,7 +71,6 @@ export function ViewTabs({
   return (
     <div
       ref={barRef}
-      data-view={activeView}
       className="app-view-tabs hidden min-w-0 items-center md:flex"
     >
       <IconButton
@@ -120,23 +86,24 @@ export function ViewTabs({
         aria-label="Views"
         className="app-navigation-cluster app-chrome flex min-w-0 flex-wrap items-center gap-1"
       >
-        {TABS.map((tab, index) => {
-          const active = activeView === tab.id;
+        {APP_VIEWS.map((view, index) => {
+          const { Icon, label } = viewOptions[view];
+          const active = activeView === view;
           return (
             <button
-              key={tab.id}
+              key={view}
               ref={(el) => {
                 tabRefs.current[index] = el;
               }}
               type="button"
               role="tab"
-              aria-label={tab.label}
-              title={tab.label}
-              id={`view-tab-${tab.id}`}
-              aria-controls={`view-panel-${tab.id}`}
+              aria-label={label}
+              title={label}
+              id={`view-tab-${view}`}
+              aria-controls={`view-panel-${view}`}
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              onClick={() => setActiveView(tab.id)}
+              onClick={() => setActiveView(view)}
               onKeyDown={(e) => handleKeyDown(e, index)}
               className={classNames(
                 'app-nav-item relative inline-flex items-center justify-center gap-2 rounded-full px-3 text-sm font-medium transition-colors',
@@ -144,8 +111,8 @@ export function ViewTabs({
                 !active && 'text-muted hover:text-primary',
               )}
             >
-              {tab.icon}
-              <span className="app-nav-label">{tab.label}</span>
+              <Icon size={17} aria-hidden="true" />
+              <span className="app-nav-label">{label}</span>
             </button>
           );
         })}

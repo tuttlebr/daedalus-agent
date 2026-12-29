@@ -43,8 +43,9 @@ and `E2E_MILVUS_PEER_IMAGE` (the retained SDK image for a scripted gRPC peer), v
 that readiness identifies Rust, and never starts the mock backend in this mode.
 The candidate spec exercises real login, stream worker chat, native tool output,
 exact cached Unicode output recovery, native memory save/recall, completed-turn
-retention/polling, Memory Center editing/clearing, local profile JSON preview,
-addition and confirmed replacement from Memory Center, conversation persistence,
+retention/polling, Memory Center editing, confirmed deletion in Settings,
+local profile JSON preview, addition and confirmed replacement from Memory
+Center, conversation persistence,
 steering and Stop. It also uploads a UTF-8 document to S3, verifies inline
 truncation, and downloads the complete Markdown attachment through the UI. It checks
 the native collection metadata API and the "My documents" selector, including the

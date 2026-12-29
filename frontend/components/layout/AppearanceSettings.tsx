@@ -10,7 +10,7 @@ const choices = [
 
 /**
  * Appearance and material choices. The container sets the horizontal edges,
- * so the control lines up with the sidebar rows or the sign-in card.
+ * so the control lines up with the Settings dialog or the sign-in card.
  */
 export function AppearanceSettings() {
   const mode = useUISettingsStore((s) => s.lightMode);

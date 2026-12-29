@@ -871,14 +871,10 @@ svg.tabler-icon {
   padding-inline: var(--sidebar-fill-inset);
   padding-bottom: 0.25rem;
 }
-.app-sidebar-footer button,
-.app-sidebar-footer legend,
-.app-sidebar-footer .app-setting-row {
+.app-sidebar-footer button {
   padding-inline: calc(
     var(--sidebar-content-inset) - var(--sidebar-fill-inset)
   );
-}
-.app-sidebar-footer button {
   text-align: left;
 }
 .app-safe-x {
@@ -1041,30 +1037,6 @@ body:has(dialog[open]) .app-install-prompt {
     padding-inline: 0;
   }
 }
-@container app-toolbar (max-width: 46rem) {
-  .app-view-tabs[data-view='autonomy'] .app-navigation-cluster .app-nav-label {
-    display: none;
-  }
-  .app-view-tabs[data-view='autonomy'] .app-navigation-cluster .app-nav-item {
-    width: var(--toolbar-item);
-    min-width: var(--toolbar-item);
-    padding-inline: 0;
-  }
-}
-@container app-toolbar (max-width: 56rem) {
-  .app-view-tabs:is([data-view='chat'], [data-view='create'])
-    .app-navigation-cluster
-    .app-nav-label {
-    display: none;
-  }
-  .app-view-tabs:is([data-view='chat'], [data-view='create'])
-    .app-navigation-cluster
-    .app-nav-item {
-    width: var(--toolbar-item);
-    min-width: var(--toolbar-item);
-    padding-inline: 0;
-  }
-}
 @container app-toolbar (max-width: 25rem) {
   .app-navigation-cluster {
     order: -1;
@@ -1128,8 +1100,7 @@ body:has(dialog[open]) .app-install-prompt {
     min-height: 44px;
   }
 }
-/* Let the labels determine when a group needs more room. The sidebar can
-   change width independently of the window and of the user's text size. */
+/* Fit the labels to the dialog or sign-in card at the current text size. */
 .app-appearance,
 .memory-content {
   container-type: inline-size;
@@ -1259,7 +1230,7 @@ body:has(dialog[open]) .app-install-prompt {
   --tab-padding: 0.25rem;
   display: grid;
   /* Let longer labels use more width before wrapping at larger text sizes. */
-  grid-template-columns: repeat(5, auto);
+  grid-template-columns: repeat(3, auto);
   gap: 2px;
   padding: var(--tab-padding);
   border-radius: calc(var(--tab-radius) + var(--tab-padding) + 1px);
@@ -1278,7 +1249,7 @@ body:has(dialog[open]) .app-install-prompt {
 /* Give each tab room for its label before dividing the remaining width. */
 @container (min-width: 19rem) {
   .app-bottom-nav {
-    grid-template-columns: repeat(5, minmax(max-content, 1fr));
+    grid-template-columns: repeat(3, minmax(max-content, 1fr));
   }
 }
 /* With enlarged text, wrap whole destinations. The labels identify each

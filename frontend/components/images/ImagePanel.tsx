@@ -699,8 +699,8 @@ export function ImagePanel({ onSendToChat }: ImagePanelProps) {
             <ToolbarGroup label="Create panels">
               <button
                 type="button"
-                aria-label="Settings"
-                title="Settings"
+                aria-label="Image settings"
+                title="Image settings"
                 aria-expanded={settingsOpen}
                 aria-controls="create-settings-sidebar"
                 onClick={() => setSettingsOpen((open) => !open)}
@@ -714,7 +714,7 @@ export function ImagePanel({ onSendToChat }: ImagePanelProps) {
                 ) : (
                   <IconLayoutSidebarRightExpand size={18} aria-hidden="true" />
                 )}
-                <span className="image-toolbar-label">Settings</span>
+                <span className="image-toolbar-label">Image settings</span>
               </button>
               <HistoryToggleButton />
             </ToolbarGroup>

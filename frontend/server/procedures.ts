@@ -132,7 +132,7 @@ export async function changeProcedure(username: string, input: Change) {
         if (previous)
           throw new ProcedureError(
             409,
-            'This correction already has a procedure. Edit it in Memory Center.',
+            'This correction already has a procedure. Edit it in Settings → Advanced → Memory Center.',
           );
         if (rows.length >= 64)
           throw new ProcedureError(

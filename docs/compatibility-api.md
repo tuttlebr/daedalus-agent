@@ -91,17 +91,17 @@ curl -sS https://daedalus.example/v1/chat/completions \
   -d '{"model":"daedalus","messages":[{"role":"user","content":"What time is it?"}]}'
 ```
 
-Then confirm that a chat, an approval and the Connections page still work in
-the browser.
+Then confirm that a chat, an approval and **Settings → Advanced → Connections**
+still work in the browser.
 
 ## API keys
 
 Signed-in users create, list, rotate and revoke their own keys under
-**Connections → API access**. A key is shown once. Only a SHA-256 verifier of
-its 256-bit secret is stored. Each user can hold ten keys. A key acts only for
-its owner and stops working when it is revoked or rotated, or when that account
-is removed from the configured users. Rotation replaces the secret and keeps
-the name in one atomic step.
+**Settings → Advanced → Connections → API access**. A key is shown once.
+Only a SHA-256 verifier of its 256-bit secret is stored. Each user can hold
+ten keys. A key acts only for its owner and stops working when it is revoked
+or rotated, or when that account is removed from the configured users.
+Rotation replaces the secret and keeps the name in one atomic step.
 
 The session API behind the page is `GET`/`POST /api/api-keys` and
 `DELETE /api/api-keys/{id}` or `POST /api/api-keys/{id}` with
@@ -442,8 +442,8 @@ Streaming responses carry the same error as their in-stream error event.
   `X-Daedalus-Conversation-ID` set to `conversation_id`.
 - **OAuth** (`requirement: oauth`): Google sign-in completes only inside the
   run that requested it, which an API caller cannot attend. The run is stopped
-  and `action_url` opens Connections. Connect the service from a chat in the
-  web app, then retry; saved authorization is reused by later API runs.
+  and `action_url` opens Connections in Settings. Connect the service from
+  a chat in the web app, then retry. Later API runs reuse the saved authorization.
 
 Neither case is reported as a completion or with an invented finish reason.
 
@@ -498,7 +498,7 @@ also limits request starts per IP (`compatibilityApi.rate`).
 | Authorization handoff        | 403 with a Daedalus link and run ID; approvals end the run and save a conversation, OAuth stops the run                     |
 | Idempotency retention        | 24 hours                                                                                                                    |
 | API conversation visibility  | Isolated calls are hidden and not retained to memory; `X-Daedalus-Conversation-ID` turns are normal conversations           |
-| Key management               | Session-authenticated Connections page and API                                                                              |
+| Key management               | Session-authenticated Connections panel and API                                                                             |
 
 ## Operations
 

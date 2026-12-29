@@ -12,10 +12,9 @@ interface uses Tabler icons.
   accent color for interactive emphasis. Messages and the composer share one
   column capped at 52rem, so prose stays near 70-90 characters per line;
   tables and code scroll inside it rather than breaking words. The welcome
-  suggestions, Autonomy, Memory and Connections use the same rail, so their
-  edges stay in place when switching tabs. Phones omit message avatars, as in
-  a one-to-one thread. Responses collapse only when they would hide a
-  substantial part of a long answer.
+  suggestions, Autonomy and the advanced settings panels share that column.
+  Phones omit message avatars, as in a one-to-one thread. Responses collapse
+  only when they would hide a substantial part of a long answer.
 - On wider windows, content scrolls under the floating toolbar and composer.
   The scroll container reserves their measured heights so the first and last
   items rest clear of the controls. Growing the composer keeps the latest
@@ -54,7 +53,7 @@ interface uses Tabler icons.
   text scaling.
 - Semantic color roles in `styles/appearance.css` cover text, backgrounds,
   controls, separators, and filled actions. Light, Dark, and System appearance
-  are available in the sidebar and sign-in screen. The System choice follows
+  are available in Settings and on the sign-in screen. The System choice follows
   changes while the app is open. Existing explicit saved choices are retained.
 - Each floating group of controls shares one backdrop. Navigation, toolbars
   and composers use a tint that keeps labels legible if the browser leaves
@@ -70,7 +69,7 @@ interface uses Tabler icons.
   smooth scrolling. Forced colors retain a selection outline and a native
   checkbox for the transparency setting. Scroll indicators follow the
   platform's settings and appearance.
-- The mobile tab bar keeps all five destinations visible. Tabs share the
+- The mobile tab bar shows Chat, Create and Autonomy. Tabs share the
   width equally when every label fits. At large text sizes, labels replace
   icons and whole buttons wrap to another row. Visited tabs retain drafts,
   selections and scroll position.
@@ -90,11 +89,15 @@ interface uses Tabler icons.
 - The sidebar lists conversations and has an adjustable divider. Its New
   Chat command takes the place of the one in the toolbar. The toolbar toggle
   closes it on wider windows. The phone drawer has a Close button.
-- Destinations other than Chat share one page header: a title with an
-  optional status, a description, and commands that move into the toolbar on
-  wide windows. View switches and filters share one segmented control: a
-  raised thumb on a tinted track, or a glass group inside the toolbar.
-  Narrow sidebars hide decorative icons before splitting an appearance label.
+- The sidebar's Settings button opens a dialog over the current view.
+  Appearance and Clear all memory are immediately available. Only the
+  confirmed clear sends a request. Memory Center and Connections load
+  separately when opened under Advanced. They use the full screen on phones.
+  Existing `?view=memory` and `?view=connections` links open the corresponding
+  panel. A previously saved tab that has been retired falls back to Chat.
+- View switches and filters share a segmented control with a raised thumb on
+  a tinted track or a glass group inside the toolbar.
+  Narrow containers hide decorative icons before splitting an appearance label.
   Memory categories share a row and stack when enlarged text needs more room.
   The stacked tabs support the Up and Down arrow keys.
 - An HTML response names itself and holds all its commands, including View
@@ -113,7 +116,7 @@ interface uses Tabler icons.
   remain part of the PWA shell. Zoom remains enabled.
 - Sheets, drawers, and the memory editor share native HTML dialog semantics for
   modal stacking, inert background, focus containment, Escape, and focus return.
-  Mobile settings include an explicit Done action. Desktop popovers move focus
+  Mobile image settings include an explicit Done action. Desktop popovers move focus
   into their content and support Escape.
 - Permission and destructive-action confirmation remain explicit. Sign-in has
   persistent labels and associated validation. Connection and memory copy
@@ -227,8 +230,8 @@ HIG informs this web implementation.
 
 ## Verification
 
-`e2e/tests/hig-design.spec.ts` uses deterministic API fixtures to inspect all
-five destinations in light/dark appearance, enlarged text, reduced motion,
+`e2e/tests/hig-design.spec.ts` uses deterministic API fixtures to inspect the
+three tabs and Settings in light/dark appearance, enlarged text, reduced motion,
 increased contrast, navigation state, solid popovers and modal keyboard
 behavior. It also checks toolbar clearance during network changes. Axe checks
 WCAG A/AA rules in each destination. Screenshots are saved with test results.
@@ -305,8 +308,8 @@ corrections and capitalization without disabling password-manager autofill.
 
 `e2e/tests/iphone-webapp.spec.ts` covers six representative screen sizes from
 390 to 440 CSS pixels wide, browser and standalone modes, and both orientations.
-It checks all five destinations, safe-area geometry, landscape Return behavior,
-installation guidance, and file saving. The share API and standalone flags are
+It checks the three tabs, advanced settings, safe-area geometry, landscape
+Return behavior, installation guidance, and file saving. The share API and standalone flags are
 simulated; browser tests cannot exercise the native iOS share sheet, installation,
 or a physical software keyboard. Before a device release, check those flows on
 an installed iPhone app, along with VoiceOver and returning after device lock.

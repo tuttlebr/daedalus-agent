@@ -16,7 +16,12 @@ import { subscribeWithSelector } from 'zustand/middleware';
 // Types
 // ============================================================================
 
-export type AppView = 'chat' | 'autonomy' | 'create' | 'memory' | 'connections';
+export const APP_VIEWS = ['chat', 'create', 'autonomy'] as const;
+export type AppView = (typeof APP_VIEWS)[number];
+
+export function isAppView(value: unknown): value is AppView {
+  return APP_VIEWS.some((view) => view === value);
+}
 
 export interface UISettingsState {
   // Theme
@@ -131,6 +136,17 @@ export const useUISettingsStore = create<UISettingsStore>()(
       {
         name: 'ui-settings',
         storage: createJSONStorage(() => localStorage),
+        // Older sessions can point at the retired Memory or Connections tab.
+        merge: (persisted, current) => {
+          const saved = persisted as Partial<UISettingsState> | undefined;
+          return {
+            ...current,
+            ...saved,
+            activeView: isAppView(saved?.activeView)
+              ? saved.activeView
+              : current.activeView,
+          };
+        },
         // Only persist certain fields
         partialize: (state) => ({
           lightMode: state.lightMode,

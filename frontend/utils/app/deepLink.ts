@@ -1,17 +1,9 @@
 import { isValidConversationId } from '@/server/chat/conversationId';
-import type { AppView } from '@/state/uiSettingsStore';
-
-const LINKABLE_VIEWS: ReadonlySet<AppView> = new Set([
-  'chat',
-  'create',
-  'autonomy',
-  'memory',
-  'connections',
-]);
+import { isAppView, type AppView } from '@/state/uiSettingsStore';
 
 export interface AppDeepLink {
   conversationId?: string;
-  view?: AppView;
+  view?: AppView | 'memory' | 'connections';
 }
 
 /**
@@ -26,8 +18,8 @@ export function readAppDeepLink(search: string): AppDeepLink {
   const view = params.get('view');
   return {
     ...(isValidConversationId(conversationId) ? { conversationId } : {}),
-    ...(view && LINKABLE_VIEWS.has(view as AppView)
-      ? { view: view as AppView }
+    ...(isAppView(view) || view === 'memory' || view === 'connections'
+      ? { view }
       : {}),
   };
 }
