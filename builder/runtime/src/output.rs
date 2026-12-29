@@ -236,6 +236,9 @@ impl OutputStore {
     }
 
     pub(crate) async fn persist(&self, user: &str, content: &str, reference: &str) -> bool {
+        if let Some(worker) = crate::worker::current() {
+            return worker.archive(content).await;
+        }
         if user.is_empty()
             || self
                 .disabled_until

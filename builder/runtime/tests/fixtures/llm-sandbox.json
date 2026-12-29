@@ -1,5 +1,5 @@
 {
-  "source_sha256": "4f874b7940c1b5999b0c4b11970b42ac173f0fa77ebef903f58173eadaa7562e",
+  "source_sha256": "fde61e0f01b485324a3fc2f939d6de13d410fada3395ae9eff0431c08ea2c03e",
   "environment": [
     {
       "environment": {
@@ -4334,7 +4334,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4358,7 +4358,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4382,7 +4382,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4406,7 +4406,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4430,7 +4430,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4454,7 +4454,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4478,7 +4478,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4502,7 +4502,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4526,7 +4526,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4550,7 +4550,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4574,7 +4574,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4598,7 +4598,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4621,7 +4621,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4645,7 +4645,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4669,7 +4669,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4693,7 +4693,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4717,7 +4717,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4741,7 +4741,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4765,7 +4765,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4789,7 +4789,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4863,7 +4863,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4887,7 +4887,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4911,7 +4911,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4935,7 +4935,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {
@@ -4958,7 +4958,7 @@
       },
       "expected": {
         "error": "ValueError",
-        "message": "command discovery response is not a stateless Bubblewrap service"
+        "message": "command discovery response has an unsupported isolation mode"
       }
     },
     {

@@ -591,9 +591,11 @@ fn capabilities(data: &Value) -> Checked<Value> {
     if !data.is_object() {
         return Err(invalid("command discovery response must be a JSON object"));
     }
-    if data["isolation"] != "bubblewrap" || data["stateless"] != true {
+    if !matches!(data["isolation"].as_str(), Some("bubblewrap" | "openshell"))
+        || data["stateless"] != true
+    {
         return Err(invalid(
-            "command discovery response is not a stateless Bubblewrap service",
+            "command discovery response has an unsupported isolation mode",
         ));
     }
     if !data["shellEnabled"].is_boolean() {
@@ -1656,8 +1658,17 @@ impl Tool {
         if let Some(workspace) = workspace {
             payload["workspaceId"] = json!(workspace);
         }
-        let execution_client =
-            client(self.number("request_timeout").max(timeout as f64 + 5.), jar)?;
+        // Provisioning and confirmed teardown are outside the user command's budget.
+        let overhead = if caps["isolation"] == "openshell" {
+            310.
+        } else {
+            5.
+        };
+        let execution_client = client(
+            self.number("request_timeout")
+                .max(timeout as f64 + overhead),
+            jar,
+        )?;
         let mut headers = self.authorization();
         headers.push(("content-type".into(), "application/json".into()));
         let reply = request(
@@ -1677,6 +1688,12 @@ impl Tool {
         }
         let (data, markers) = reply.json()?;
         let data = execution(&data)?;
+        if let Some(id) = data["requestId"]
+            .as_str()
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        {
+            tracing::info!(event="sandbox_execution_finished",request_id=%id);
+        }
         let collected = match data["files"].as_array().map(Vec::as_slice) {
             Some([file]) if !crate::config::truthy(&data["missingFiles"]) => Some(file),
             _ => None,
@@ -1905,6 +1922,23 @@ async fn actual_service() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_only_supported_stateless_command_services() {
+        let mut caps = json!({
+            "stateless":true, "shellEnabled":true, "networkMode":"isolated",
+            "path":"/sandbox-bin", "commands":["true"], "limits":{"maxTimeoutSeconds":60}
+        });
+        for mode in ["openshell", "bubblewrap"] {
+            caps["isolation"] = json!(mode);
+            assert!(capabilities(&caps).is_ok());
+        }
+        caps["isolation"] = json!("unknown");
+        assert!(capabilities(&caps).is_err());
+        caps["isolation"] = json!("openshell");
+        caps["stateless"] = json!(false);
+        assert!(capabilities(&caps).is_err());
+    }
+
     #[test]
     fn automation_staging_is_bound_to_one_run_and_separate_from_chat() {
         let run = format!("run_{}", "1".repeat(32));

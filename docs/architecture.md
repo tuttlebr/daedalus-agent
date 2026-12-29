@@ -17,11 +17,12 @@ flowchart LR
     Frontend --> Redis[(Redis: jobs, leases, streams, history)]
     Redis --> Worker[Stream worker]
     Worker -->|SSE + authenticated control| Rust[Rust: Axum / Tokio / Rig]
+    Rust <-->|optional private pipe| Loop[OpenShell Agent worker]
     Rust --> Gateway[Switchyard or configured model endpoint]
     Gateway --> Provider[Answering model provider]
     Rust --> Context[Context: embeddings, Milvus, reranker, ingestion]
     Rust --> MCP[Context infrastructure MCP + other MCP servers]
-    Rust --> Sandbox[Sandbox: Bubblewrap v1 / exploration v2]
+    Rust --> Sandbox[Sandbox: commands v1 / exploration v2]
     Rust --> Services[External Hindsight, weather]
     Rust -->|loopback, authenticated| Python[Python leaf tools + image API]
     Autonomy[Python autonomous worker] --> Rust
@@ -174,14 +175,14 @@ indicator or clear it when another run completes.
 The minimal chat setup calls a provider directly. A full installation can
 connect the Agent to the other five Daedalus repositories.
 
-| Owner               | Responsibilities                                                                        | Agent boundary                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Daedalus Agent      | Authentication, queue, agent loop, tool authorization, user scope, result publication   | Calls the configured model endpoint and service APIs                            |
-| Daedalus Switchyard | Automatic routing, explicit aliases, provider transport and model streaming             | Model requests and continuations only                                           |
-| Daedalus Sandbox    | Bubblewrap execution/offline checks; separate exploration v2 jobs and durable artifacts | Direct authenticated execution calls; agent publishes collected artifacts       |
-| Daedalus Context    | Curated ingestion, Milvus, embedding/reranking and infrastructure MCP services          | Direct retrieval, ingestion and MCP calls                                       |
-| Daedalus Hindsight  | Durable memory API, database and adapted upstream images                                | The Agent derives a bank from the authenticated user and calls the API directly |
-| Daedalus Dynamo     | Local inference gateway, model recipes and serving workers                              | A Switchyard target can use the shared gateway or a model's frontend Service    |
+| Owner               | Responsibilities                                                                          | Agent boundary                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Daedalus Agent      | Authentication, queue, agent loop, tool authorization, user scope, result publication     | Calls the configured model endpoint and service APIs                            |
+| Daedalus Switchyard | Automatic routing, explicit aliases, provider transport and model streaming               | Model requests and continuations only                                           |
+| Daedalus Sandbox    | OpenShell commands and offline checks, separate exploration v2 jobs and durable artifacts | Direct authenticated execution calls; agent publishes collected artifacts       |
+| Daedalus Context    | Curated ingestion, Milvus, embedding/reranking and infrastructure MCP services            | Direct retrieval, ingestion and MCP calls                                       |
+| Daedalus Hindsight  | Durable memory API, database and adapted upstream images                                  | The Agent derives a bank from the authenticated user and calls the API directly |
+| Daedalus Dynamo     | Local inference gateway, model recipes and serving workers                                | A Switchyard target can use the shared gateway or a model's frontend Service    |
 
 Context can deploy the sibling Hindsight checkout. It also supplies ingestion,
 embedding and storage services for private uploads. The Agent controls which
@@ -544,9 +545,17 @@ for HTML already in the conversation workspace.
 adapter sharing the same JSON schema. It sends short-lived owner/conversation
 grants to the separate OpenShell exploration service. Sessions, asynchronous
 runs, file checkpoints and evidence live there; publication reuses the frontend
-artifact path after integrity checks. The legacy `llm_sandbox_tool` retains its
-Bubblewrap contract. See [sandbox exploration](sandbox-exploration.md) for
-configuration, limits and recovery semantics.
+artifact path after integrity checks. The synchronous `llm_sandbox_tool` retains the v1
+HTTP contract. Both native and Python discovery support OpenShell and Bubblewrap.
+
+With `agentWorker.enabled`, Rust prepares the run in the backend and sends the
+model loop to a separate offline OpenShell sandbox. The worker handles decoding,
+tool selection, steering and continuation. The backend owns credentials,
+identity, provider transport, tool admission and artifact publication. A command
+creates a separate execution sandbox. A standalone `render-html` request uses
+a one-use WebKit Pod with no egress. Interactive Firefox keeps its existing
+service, network policy and signed action path. See [sandbox exploration](sandbox-exploration.md)
+for deployment order, observability and recovery.
 
 For Rust-prepared runs, Python supplies a catalogue and executes leaf calls with
 an explicit versioned context; it does not own a second agent run. The full

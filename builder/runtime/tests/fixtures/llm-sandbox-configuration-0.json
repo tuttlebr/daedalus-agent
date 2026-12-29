@@ -1,5 +1,5 @@
 {
-  "source_sha256": "4f874b7940c1b5999b0c4b11970b42ac173f0fa77ebef903f58173eadaa7562e",
+  "source_sha256": "fde61e0f01b485324a3fc2f939d6de13d410fada3395ae9eff0431c08ea2c03e",
   "configuration": [
     {
       "input": {
@@ -26,8 +26,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -346,8 +346,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -2662,8 +2662,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -2990,8 +2990,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -3350,8 +3350,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -3670,8 +3670,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -4030,8 +4030,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -4550,8 +4550,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -4870,8 +4870,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -5190,8 +5190,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -5606,8 +5606,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -5926,8 +5926,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -6246,8 +6246,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -6566,8 +6566,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -6886,8 +6886,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -7262,8 +7262,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -7582,8 +7582,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -7902,8 +7902,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -8222,8 +8222,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -8542,8 +8542,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -8870,8 +8870,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -9214,8 +9214,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -9558,8 +9558,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -9934,8 +9934,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -10254,8 +10254,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -10574,8 +10574,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -10894,8 +10894,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -11230,8 +11230,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -11574,8 +11574,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -11918,8 +11918,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -12294,8 +12294,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -12614,8 +12614,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -12934,8 +12934,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -13254,8 +13254,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -13590,8 +13590,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -13934,8 +13934,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -14278,8 +14278,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -14654,8 +14654,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -14982,8 +14982,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -15302,8 +15302,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",
@@ -15622,8 +15622,8 @@
           "name": "configured_sandbox",
           "description": {
             "$string_parts": [
-              "Execute one bounded step or manage a file through the isolated Bubblewra",
-              "p sandbox. The tool checks readiness and discovers capabilities before e",
+              "Execute one bounded step or manage a file through an isolated Daedalus v",
+              "1 sandbox. The tool checks readiness and discovers capabilities before e",
               "xecution, fails closed if discovery fails, and only exposes command name",
               "s returned by discovery. Use write_file for user-requested HTML, code, r",
               "eports, or other text artifacts; use append for bounded chunks, read_fil",

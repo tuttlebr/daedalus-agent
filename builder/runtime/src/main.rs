@@ -80,6 +80,7 @@ mod search_progress;
 mod storage;
 mod telemetry;
 mod tool_contracts;
+mod worker;
 mod yaml;
 
 use std::{
@@ -306,7 +307,15 @@ async fn chat(State(app): State<App>, mut headers: HeaderMap, Json(body): Json<V
     tokio::spawn(
         async move {
             tracing::info!(event = "run_started", streaming, message_count);
-            supervise(runs, run_id, supervisor, events, agent.run(body), cleanup).await;
+            supervise(
+                runs,
+                run_id,
+                supervisor,
+                events,
+                worker::dispatch(agent, body),
+                cleanup,
+            )
+            .await;
         }
         .instrument(span),
     );
@@ -871,6 +880,11 @@ async fn mcp_readiness(preparation: &preparation::Preparation, response: Respons
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--openshell-worker") {
+        // Tokio's stdin may still be parked in a blocking read. The protocol
+        // writer has flushed the terminal frame before returning.
+        std::process::exit(if worker::entry().await.is_ok() { 0 } else { 1 });
+    }
     logging::init();
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -922,6 +936,7 @@ async fn main() -> anyhow::Result<()> {
         preparation,
         executions: Arc::default(),
     };
+    worker::preflight(app.preparation.is_some()).await?;
     let host = std::env::var("DAEDALUS_HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = std::env::var("DAEDALUS_PORT").unwrap_or_else(|_| "8000".into());
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;

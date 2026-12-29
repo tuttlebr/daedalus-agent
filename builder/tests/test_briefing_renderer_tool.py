@@ -51,7 +51,7 @@ class Sandbox:
             return httpx.Response(
                 200,
                 json={
-                    "isolation": "bubblewrap",
+                    "isolation": "openshell",
                     "networkMode": "isolated",
                     "shellEnabled": False,
                     "stateless": True,

@@ -103,7 +103,7 @@ def _sandbox_capabilities(text: str) -> dict:
     fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
     try:
         if (
-            json.loads(fields["Isolation"]) != "bubblewrap"
+            json.loads(fields["Isolation"]) not in ("bubblewrap", "openshell")
             or json.loads(fields["Stateless"]) is not True
         ):
             raise SandboxUnavailable("sandbox_isolation_unavailable")

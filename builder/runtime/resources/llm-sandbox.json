@@ -128,7 +128,7 @@
   },
   "schema": {
     "name": "llm_sandbox",
-    "description": "Execute one bounded step or manage a file through the isolated Bubblewrap sandbox. The tool checks readiness and discovers capabilities before execution, fails closed if discovery fails, and only exposes command names returned by discovery. Use write_file for user-requested HTML, code, reports, or other text artifacts; use append for bounded chunks, read_file to verify the result, and publish_file to create a durable UI download. Do not claim that a sandbox file is downloadable until publish_file succeeds. Prefer structured argv for execution and use command only for necessary shell syntax. Never include secrets or host paths. Conversation workspaces expire automatically. Do not blindly retry timed-out or truncated work.",
+    "description": "Execute one bounded step or manage a file through an isolated Daedalus v1 sandbox. The tool checks readiness and discovers capabilities before execution, fails closed if discovery fails, and only exposes command names returned by discovery. Use write_file for user-requested HTML, code, reports, or other text artifacts; use append for bounded chunks, read_file to verify the result, and publish_file to create a durable UI download. Do not claim that a sandbox file is downloadable until publish_file succeeds. Prefer structured argv for execution and use command only for necessary shell syntax. Never include secrets or host paths. Conversation workspaces expire automatically. Do not blindly retry timed-out or truncated work.",
     "parameters": {
       "additionalProperties": false,
       "description": "Explicit LLM-facing schema for the sandbox tool.",

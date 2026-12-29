@@ -612,6 +612,11 @@ ingress:
       hosts:
         - your-domain.example.com
 
+# Enable after the broker is provisioned with the matching worker image.
+agentWorker:
+  enabled: false
+  secret: openshell-agent
+
 # Secure exploration service; provision with daedalus-sandbox/deploy/exploration.py.
 exploration:
   enabled: true

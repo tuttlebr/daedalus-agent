@@ -3,12 +3,59 @@
 `sandbox_exploration_tool` connects Daedalus to the separately deployed v2
 exploration service in `daedalus-exploration`. It supports offline Python/data runs,
 durable files, cancellation, checkpoints/forks, experiment comparison, proposed
-lessons and artifact publication. OpenShell isolates each run; Daedalus owns
+lessons and artifact publication. OpenShell isolates each run. Daedalus owns
 identity, model access, planning and publication.
 
-The existing `llm_sandbox_tool` continues to use the v1 Bubblewrap API. Its shared
+The synchronous `llm_sandbox_tool` continues to use the v1 HTTP API. Its shared
 API key and pod-local workspace IDs do not authorize v2 sessions. There is no
 fallback between the services.
+
+## Isolate the Agent loop
+
+Upgrade clients first. Rust, the Python adapter and the briefing renderer accept
+both `openshell` and `bubblewrap` on v1 discovery. Retain the existing v1 URL,
+key and workspace scope. Keep the `bubblewrap-agent-workflow` skill ID stable
+for existing installations. Interactive Firefox has its own deployment and
+session state. Send offline `render-html` as a standalone v1 command. The broker
+selects a single-use WebKit Pod with egress denied and confirms its deletion
+before accepting files. Scripts and pipelines stay in OpenShell. Preview events
+carry a Pod UID in place of an OpenShell sandbox ID.
+
+Build the worker and backend from the same checkout. From the Agent root,
+publish the worker under a versioned tag and record its registry digest.
+
+```bash
+docker buildx build --platform linux/amd64 --target openshell-worker \
+  --build-context skills=./skills -f builder/Dockerfile \
+  -t "$WORKER_IMAGE" --push builder
+```
+
+Use the digest as `OPENSHELL_AGENT_IMAGE` in the Sandbox repository's
+[worker rollout](https://github.com/tuttlebr/daedalus-sandbox/blob/main/docs/exploration-operations.md#worker-rollout-and-rollback).
+Verify the broker, v1 and v2 before setting `agentWorker.enabled: true` with
+`exploration.enabled: true` in the Agent chart. The chart defaults to a local
+model loop. The repository's site override enables the isolated worker.
+For initial provisioning, set `agentWorker.enabled: false` until the broker
+and its client credentials are ready. The isolated mode requires Rust preparation,
+`DAEDALUS_AGENT_BOUNDARY=openshell`, the chart's `DAEDALUS_WORKER_ENDPOINT`
+and `openshell-agent` mounted under `/worker-credentials`. The backend checks a
+model-free worker round trip and teardown before binding HTTP. Failure during
+a run ends the stream without replaying the run locally.
+
+The offline process receives instructions, messages, approved tools, run limits
+and model-visible results. It requests model streaming and tool operations over
+a private pipe. Only the backend selects service endpoints and applies provider
+keys and authenticated scope. The broker owns launch and deletion. Each run
+gets one worker for up to 30 minutes. Keep generated programs in separate
+command or exploration sandboxes.
+
+Correlate backend `worker_starting` and `worker_finished` events with the
+broker's `boundary_ready` and `boundary_finished` by request ID. A failed or
+cancelled stream may have only a broker completion. With OTLP enabled, match
+`daedalus.worker.request_id` on the host and worker spans. OpenShell's optional
+supervisor relay adds `openshell.sandbox.id`. The worker exports only to the
+reserved relay address and receives no collector key. Inspect application
+outcomes, command exit codes and deletion separately.
 
 ## Enable the integration
 

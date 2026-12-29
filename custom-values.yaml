@@ -107,6 +107,12 @@ retrieval:
       - semianalysis
       - mentalhealth
 
+# The private broker runs the Rust loop in OpenShell. Keep its worker image
+# aligned with the backend release and provision this Secret before rollout.
+agentWorker:
+  enabled: true
+  secret: openshell-agent
+
 backend:
   # Default backend configuration
   default:

@@ -93,6 +93,18 @@ def capability_response(
     )
 
 
+@pytest.mark.parametrize("isolation", ["bubblewrap", "openshell"])
+def test_supported_execution_boundaries(isolation):
+    from llm_sandbox.llm_sandbox_function import _validate_capabilities
+
+    data = capability_response().json()
+    data["isolation"] = isolation
+    assert _validate_capabilities(data)["isolation"] == isolation
+    data["isolation"] = "unknown"
+    with pytest.raises(ValueError):
+        _validate_capabilities(data)
+
+
 def execute_response(
     *,
     status_code=200,

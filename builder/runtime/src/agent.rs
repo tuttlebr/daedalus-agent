@@ -20,7 +20,7 @@ use crate::events::{Events, ResponseText};
 use crate::logging::{Phase, label};
 use crate::tool_contracts::{BRIEFING_RENDERER, SANDBOX_HTML};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ModelConfig {
     pub base_url: String,
     pub api_key: String,
@@ -234,6 +234,16 @@ fn legacy_tool_event_size(value: &Value) -> usize {
 }
 
 impl Agent {
+    async fn finish_if_idle(&self) -> Result<bool> {
+        if let Some(worker) = crate::worker::current() {
+            if !self.inbox.is_empty() {
+                return Ok(false);
+            }
+            return worker.finish(self.revision).await;
+        }
+        Ok(self.handle.finish_if_idle(&self.inbox).await)
+    }
+
     async fn accept(&mut self, steering: Steering) -> Result<()> {
         let Steering {
             command_id,
@@ -305,6 +315,13 @@ impl Agent {
         let legacy;
         let (config, outputs) = if let Some(p) = &self.preparation {
             (&p.config, &p.outputs)
+        } else if let Some(worker) = crate::worker::current() {
+            let config = worker.config.clone();
+            let Ok(outputs) = crate::output::OutputStore::new(&config) else {
+                return 0;
+            };
+            legacy = (config, outputs);
+            (&legacy.0, &legacy.1)
         } else {
             let path = std::env::var("DAEDALUS_CONFIG_FILE")
                 .unwrap_or_else(|_| "/workspace/config.yaml".into());
@@ -384,8 +401,15 @@ impl Agent {
         let prepare_http = self.http.clone();
         let prepare_headers = self.headers.clone();
         let prepare_url = self.tools_url.clone();
+        let worker = crate::worker::current();
+        let config = preparation
+            .as_ref()
+            .map(|p| &p.config)
+            .or_else(|| worker.map(|w| &w.config));
         let prepare = async {
-            if let Some(preparation) = &preparation {
+            if let Some(worker) = worker {
+                worker.prepared()
+            } else if let Some(preparation) = &preparation {
                 preparation
                     .prepare(&prepare_http, &prepare_url, &prepare_headers, &body)
                     .await
@@ -442,9 +466,7 @@ impl Agent {
             harness_version = crate::harness::VERSION,
             harness_digest = crate::harness::identity(
                 &prepared,
-                &preparation
-                    .as_ref()
-                    .map_or(json!({}), |p| p.config.workflow().clone())
+                &config.map_or(json!({}), |c| c.workflow().clone())
             ),
             elapsed_ms = preparing.elapsed().as_millis() as u64,
             model = label(&prepared.model.model_name),
@@ -454,13 +476,12 @@ impl Agent {
             max_iterations = prepared.max_iterations,
             parallel_tool_calls = prepared.parallel_tool_calls
         );
-        let mut selection = preparation.as_ref().map(|p| {
+        let mut selection = config.map(|cfg| {
             crate::preparation::ModelSelection::new(
-                &p.config,
+                cfg,
                 &body,
                 prepared.daily_summary,
-                crate::preparation::header(&self.headers, "x-daedalus-execution-scope")
-                    .eq_ignore_ascii_case("autonomy"),
+                self.handle.autonomy,
             )
         });
         if let Some(preparation) = &preparation
@@ -493,11 +514,15 @@ impl Agent {
         );
         let automatic_provider = provider
             .clone()
-            .with_http(rig_reqwest::shared().with_middleware(task_route.clone()));
+            .with_http(crate::worker::transport().with_middleware(task_route.clone()));
         let provider =
-            provider.with_http(rig_reqwest::shared().with_middleware(task_route.explicit()));
+            provider.with_http(crate::worker::transport().with_middleware(task_route.explicit()));
         // Python preparation uses the same configured tools and user-scoped archive.
-        let legacy_context = if preparation.is_none() {
+        let legacy_context = if let Some(worker) = worker {
+            let cfg = worker.config.clone();
+            let outputs = crate::output::OutputStore::new(&cfg)?;
+            Some((cfg, outputs))
+        } else if preparation.is_none() {
             let path = std::env::var("DAEDALUS_CONFIG_FILE")
                 .unwrap_or_else(|_| "/workspace/config.yaml".into());
             crate::config::Config::from_path(std::path::Path::new(&path))
@@ -1277,7 +1302,7 @@ impl Agent {
                     if briefing_text_fallback
                         && weather_backup.is_some()
                         && self.revision == 0
-                        && self.handle.finish_if_idle(&self.inbox).await =>
+                        && self.finish_if_idle().await? =>
                 {
                     tracing::warn!(event = "briefing_forecast_fallback", model_call);
                     response_text
@@ -1333,6 +1358,15 @@ impl Agent {
             // The interrupted attempt's text is already visible; an empty
             // continuation completes that answer rather than replacing it.
             let resumed = std::mem::take(&mut resume_text);
+            if let Some(worker) = worker {
+                worker
+                    .usage(
+                        completed.usage.input_tokens,
+                        completed.usage.output_tokens,
+                        completed.usage.cached_input_tokens,
+                    )
+                    .await?;
+            }
             self.handle.metrics.record_usage(
                 completed.usage.input_tokens,
                 completed.usage.output_tokens,
@@ -1374,7 +1408,7 @@ impl Agent {
             self.drain().await?;
             if handback && !calls.is_empty() {
                 // Discard even the text from a reply that ignored tool_choice.
-                if !self.pending.is_empty() || !self.handle.finish_if_idle(&self.inbox).await {
+                if !self.pending.is_empty() || !self.finish_if_idle().await? {
                     continue;
                 }
                 bail!("Model response did not complete");
@@ -1510,7 +1544,7 @@ impl Agent {
                         continue;
                     }
                 }
-                if !self.handle.finish_if_idle(&self.inbox).await {
+                if !self.finish_if_idle().await? {
                     continue;
                 }
                 if progress {
@@ -1535,9 +1569,9 @@ impl Agent {
                 bail!("Briefing text fallback proposed tools despite disabled tool access");
             }
             let batch_revision = self.revision;
-            if let Some(preparation) = &preparation {
+            if let Some(cfg) = config {
                 for call in &mut calls {
-                    let config = &preparation.config.raw["functions"][call.function.name.as_str()];
+                    let config = &cfg.raw["functions"][call.function.name.as_str()];
                     if catalog.decode_briefing_edition(call, config) {
                         tracing::info!(event = "briefing_edition_decoded");
                     }
@@ -1631,20 +1665,24 @@ impl Agent {
                             &call.function.arguments,
                         )?)
                 {
-                    let check = self
-                        .http
-                        .post(format!("{}/runtime/v1/autonomy/validate", self.tools_url))
-                        .query(&[("task_kind", task.kind.as_str())])
-                        .headers(self.headers.clone())
-                        .json(&call.function.arguments)
-                        .timeout(Duration::from_secs(10))
-                        .send();
-                    let response = tokio::select! {
-                        response = check => response?,
-                        _ = self.events.sender.closed() => bail!("Client disconnected"),
-                    };
                     let validation: crate::autonomy_output::Validation =
-                        response.error_for_status()?.json().await?;
+                        if let Some(worker) = worker {
+                            worker.validate(&call.function.arguments).await?
+                        } else {
+                            let check = self
+                                .http
+                                .post(format!("{}/runtime/v1/autonomy/validate", self.tools_url))
+                                .query(&[("task_kind", task.kind.as_str())])
+                                .headers(self.headers.clone())
+                                .json(&call.function.arguments)
+                                .timeout(Duration::from_secs(10))
+                                .send();
+                            let response = tokio::select! {
+                                response = check => response?,
+                                _ = self.events.sender.closed() => bail!("Client disconnected"),
+                            };
+                            response.error_for_status()?.json().await?
+                        };
                     // A stricter caller schema still wins over the worker.
                     if !validation.problem.is_empty() {
                         problems[0] = validation.problem;
@@ -2265,7 +2303,7 @@ impl Agent {
                     }
                 }
                 let group = self.execution_group(&name);
-                if preparation.is_some() {
+                if config.is_some() {
                     // Scraping and verification have no run-scoped executor state.
                     // Never replace shared state with a concurrent call's snapshot.
                     // A call that failed before the tool service answered returns
@@ -2280,12 +2318,11 @@ impl Agent {
                         executor_states.insert(group.clone(), outcome.executor_state.clone());
                     }
                     if !task_route.pinned()
-                        && let Some(preparation) = &preparation
+                        && let Some(cfg) = config
                     {
                         // A leaf reports successful skill loading; only Rust resolves routing policy.
                         let selection = selection.as_mut().unwrap();
-                        outcome.model_profile =
-                            selection.skill_loaded(&preparation.config, &outcome.loaded_skills);
+                        outcome.model_profile = selection.skill_loaded(cfg, &outcome.loaded_skills);
                         if let Some(span) = self.handle.telemetry.lock().await.as_mut() {
                             crate::telemetry::routing(span, selection);
                         }
@@ -2420,8 +2457,8 @@ impl Agent {
                         && edition_day.is_some()
                         && name == crate::briefing::FEED
                         && call.function.arguments["mode"] == "discover"
-                        && preparation.as_ref().is_some_and(|p| {
-                            p.config.raw["functions"][name.as_str()]["_type"] == "rss_feed"
+                        && config.is_some_and(|cfg| {
+                            cfg.raw["functions"][name.as_str()]["_type"] == "rss_feed"
                         })
                     {
                         discovery.record_feeds(&outcome.content, chrono::Utc::now(), |url| {
@@ -2468,6 +2505,7 @@ impl Agent {
                     search_revision = self.revision;
                 }
                 let is_source_search = group == "native:perplexity_search"
+                    || worker.is_some_and(|w| w.searches.contains(&name))
                     || preparation
                         .as_ref()
                         .and_then(|p| p.mcp.as_ref())
@@ -2510,7 +2548,7 @@ impl Agent {
                     continue;
                 }
                 self.drain().await?;
-                if !self.pending.is_empty() || !self.handle.finish_if_idle(&self.inbox).await {
+                if !self.pending.is_empty() || !self.finish_if_idle().await? {
                     // The user's direction wins over the approval boundary. The
                     // gated call never ran and its approval is never requested, so
                     // its marker must not stay in the transcript as a result the
@@ -2577,15 +2615,22 @@ impl Agent {
     }
 
     fn execution_group(&self, name: &str) -> String {
-        if let Some(preparation) = &self.preparation
-            && let Some(kind) = preparation.config.raw["functions"][name]["_type"].as_str()
+        if let Some(config) = self
+            .preparation
+            .as_ref()
+            .map(|p| &p.config)
+            .or_else(|| crate::worker::current().map(|w| &w.config))
+            && let Some(kind) = config.raw["functions"][name]["_type"].as_str()
         {
             return format!("native:{kind}");
         }
         name.split("__").next().unwrap_or_default().to_owned()
     }
 
-    fn execution_concurrency(&self, name: &str) -> usize {
+    pub(crate) fn execution_concurrency(&self, name: &str) -> usize {
+        if let Some(worker) = crate::worker::current() {
+            return worker.limits.get(name).copied().unwrap_or(1);
+        }
         self.preparation.as_ref().map_or(1, |preparation| {
             match &preparation.mcp {
                 // Only the native MCP client holds a session per overlapping
@@ -2596,7 +2641,7 @@ impl Agent {
         })
     }
 
-    async fn tool_response(
+    pub(crate) async fn tool_response(
         http: reqwest::Client,
         headers: HeaderMap,
         url: String,
@@ -2613,6 +2658,9 @@ impl Agent {
                 terminal_reason: "autonomy_output".into(),
                 ..Default::default()
             });
+        }
+        if let Some(worker) = crate::worker::current() {
+            return worker.tool(name, arguments, context).await;
         }
         if let Some(preparation) = &preparation
             && (preparation.document_tools.contains_key(name)

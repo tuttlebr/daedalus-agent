@@ -20,4 +20,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    {{- if and .Values.agentWorker .Values.agentWorker.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.exploration.namespace }}
+          podSelector:
+            matchLabels: {app: exploration-workers}
+      ports: [{protocol: TCP, port: 8443}]
+    {{- end }}
 {{- end }}

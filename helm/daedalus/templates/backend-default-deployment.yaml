@@ -121,6 +121,15 @@ spec:
             - secretRef:
                 name: {{ .Values.backend.default.env.fromSecret | default (printf "%s-backend-env" (include "daedalus.fullname" .)) }}
           env:
+            {{- if and .Values.agentWorker .Values.agentWorker.enabled }}
+            {{- if not .Values.exploration.enabled }}
+            {{- fail "agentWorker requires the exploration worker broker" }}
+            {{- end }}
+            - name: DAEDALUS_AGENT_BOUNDARY
+              value: openshell
+            - name: DAEDALUS_WORKER_ENDPOINT
+              value: {{ printf "https://exploration-workers.%s.svc:8443" .Values.exploration.namespace | quote }}
+            {{- end }}
             - name: DAEDALUS_COMPAT_MODEL_ENABLED
               value: {{ ternary "true" "false" (and .Values.compatibilityApi.enabled .Values.compatibilityApi.modelEndpoint.enabled) | quote }}
             - name: DAEDALUS_COMPAT_MODEL_NAME
@@ -262,6 +271,11 @@ spec:
             {{- end }}
             {{- end }}
           volumeMounts:
+            {{- if and .Values.agentWorker .Values.agentWorker.enabled }}
+            - name: worker-credentials
+              mountPath: /worker-credentials
+              readOnly: true
+            {{- end }}
             - name: backend-tmp
               mountPath: /tmp
             {{- include "daedalus.contentCredentialsMount" . | nindent 12 }}
@@ -285,6 +299,12 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if and .Values.agentWorker .Values.agentWorker.enabled }}
+        - name: worker-credentials
+          secret:
+            secretName: {{ .Values.agentWorker.secret | default "openshell-agent" | quote }}
+            defaultMode: 0440
+        {{- end }}
         - name: backend-tmp
           emptyDir: {}
         {{- include "daedalus.contentCredentialsVolume" . | nindent 8 }}

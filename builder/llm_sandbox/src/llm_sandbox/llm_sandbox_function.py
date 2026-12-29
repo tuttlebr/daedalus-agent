@@ -1,4 +1,4 @@
-"""Policy-aware HTTP client for the Daedalus Bubblewrap sandbox service."""
+"""Policy-aware HTTP client for the Daedalus sandbox service."""
 
 import asyncio
 import base64
@@ -383,10 +383,11 @@ def _workspace_id_from_scope(scope: tuple[str, str] | None) -> str | None:
 def _validate_capabilities(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("command discovery response must be a JSON object")
-    if data.get("isolation") != "bubblewrap" or data.get("stateless") is not True:
-        raise ValueError(
-            "command discovery response is not a stateless Bubblewrap service"
-        )
+    if (
+        data.get("isolation") not in ("bubblewrap", "openshell")
+        or data.get("stateless") is not True
+    ):
+        raise ValueError("command discovery response has an unsupported isolation mode")
     if not isinstance(data.get("shellEnabled"), bool):
         raise ValueError("command discovery response has an invalid shellEnabled field")
     if data.get("networkMode") not in {"isolated", "shared"}:
@@ -884,7 +885,10 @@ async def _html_workspace_request(
                     "workspaceId": workspace,
                     **({} if viewport else {"collect": [path]}),
                 },
-                timeout=max(config.request_timeout, timeout + 5),
+                timeout=max(
+                    config.request_timeout,
+                    timeout + (310 if caps["isolation"] == "openshell" else 5),
+                ),
                 backoff_seconds=config.retry_backoff_seconds,
             )
         except _UncertainPost as exc:
@@ -1256,7 +1260,11 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                     "/v1/execute",
                     headers=headers,
                     payload=payload,
-                    timeout=max(config.request_timeout, selected_timeout + 5.0),
+                    timeout=max(
+                        config.request_timeout,
+                        selected_timeout
+                        + (310 if capabilities["isolation"] == "openshell" else 5),
+                    ),
                     backoff_seconds=config.retry_backoff_seconds,
                 )
                 if response.status_code >= 400:
@@ -1365,8 +1373,8 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
             input_schema=LlmSandboxInput,
             description=config.description
             or (
-                "Execute one bounded step or manage a file through the isolated "
-                "Bubblewrap sandbox. "
+                "Execute one bounded step or manage a file through an isolated "
+                "Daedalus v1 sandbox. "
                 "The tool checks readiness and discovers capabilities before execution, "
                 "fails closed if discovery fails, and only exposes command names returned "
                 "by discovery. Use write_file for user-requested HTML, code, reports, or "

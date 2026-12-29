@@ -1,0 +1,725 @@
+//! The only side of the pipe with authority. Requests carry no target URL,
+//! user ID, credentials, policy, environment or executable.
+use super::{
+    Agent, Arc, CHUNK, Context, HashMap, MAX_FRAME, Mutex, Ordering, Reply, Request, Result, Start,
+    Value, bail, ensure, json, mpsc,
+};
+use crate::{
+    agent::{ModelConfig, ToolOutcome},
+    autonomy_policy::Task,
+    preparation::{ModelSelection, Preparation},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures::StreamExt;
+use rig_core::completion::ToolDefinition;
+use std::{collections::HashSet, path::Path, time::Duration};
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use tracing::Instrument;
+
+#[derive(Clone, prost::Message)]
+struct Chunk {
+    #[prost(bytes = "vec", tag = "1")]
+    value: Vec<u8>,
+}
+
+type Sender = mpsc::Sender<(u64, Reply)>;
+
+// Select by field. A serialized Preparation or expanded YAML would include
+// provider keys, connector endpoints and the credentials of other tools.
+fn project(source: &Value, fields: &[&str]) -> Value {
+    Value::Object(
+        fields
+            .iter()
+            .filter_map(|k| source.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+            .collect(),
+    )
+}
+fn worker_config(raw: &Value) -> Value {
+    let mut config = json!({"workflow":project(&raw["workflow"],&[
+        "context_management_enabled","context_model_edits_enabled","tool_output_compaction_enabled",
+        "tool_output_compaction_min_chars","tool_output_compaction_max_items","tool_output_compaction_min_savings_chars",
+        "tool_output_compaction_max_ratio","tool_output_compaction_max_original_chars","tool_output_cache_ttl_seconds",
+        "daily_summary_feed_queries","daily_summary_discovery_queries","request_model_profiles","skill_model_profiles"
+    ]),"functions":{},"function_groups":{}});
+    for (name, f) in raw["functions"].as_object().into_iter().flatten() {
+        config["functions"][name] = project(f, &["_type", "max_edition_bytes"]);
+    }
+    for (name, g) in raw["function_groups"].as_object().into_iter().flatten() {
+        let mut group = project(g, &["_type", "include", "exclude", "approval_policy"]);
+        for (tool, value) in g["tool_overrides"].as_object().into_iter().flatten() {
+            group["tool_overrides"][tool] = project(value, &["approval_policy"]);
+        }
+        config["function_groups"][name] = group;
+    }
+    config
+}
+
+#[derive(Default)]
+struct Authority {
+    tools: HashMap<String, Arc<jsonschema::Validator>>,
+    task: Option<Task>,
+    calls: usize,
+    mutations: HashSet<String>,
+    backups: HashSet<String>,
+    pending: HashMap<String, String>,
+}
+impl Authority {
+    fn add(&mut self, tools: &[ToolDefinition]) -> Result<()> {
+        for tool in tools {
+            self.tools
+                .entry(tool.name.clone())
+                .or_insert(crate::tool_contracts::validator(&tool.parameters)?);
+        }
+        Ok(())
+    }
+    fn admit(&mut self, name: &str, arguments: &Value) -> Result<()> {
+        ensure!(
+            arguments.is_object()
+                && self
+                    .tools
+                    .get(name)
+                    .is_some_and(|schema| schema.is_valid(arguments)),
+            "unavailable tool"
+        );
+        if let Some(task) = &self.task {
+            ensure!(task.allows(name, arguments) && self.calls < task.max_tool_calls);
+            if let Some(target) = Task::patch_target(name, arguments) {
+                ensure!(self.backups.contains(&target));
+            }
+            if Task::mutation(name, arguments) {
+                ensure!(self.mutations.insert(format!(
+                    "{name}:{}",
+                    crate::authorization::canonical(arguments)?.1
+                )));
+            }
+        }
+        self.calls += 1;
+        Ok(())
+    }
+    fn complete(&mut self, name: &str, args: &Value, outcome: &ToolOutcome) -> Result<()> {
+        if outcome.is_error || outcome.terminal {
+            return Ok(());
+        }
+        if self.task.is_some() {
+            if let Some((target, location)) = Task::backup_target(name, args) {
+                self.pending.insert(location, target);
+            }
+            if let Some(location) = Task::backup_read(name, args)
+                && let Some(target) = self.pending.remove(&location)
+            {
+                self.backups.insert(target);
+            }
+        }
+        self.add(&outcome.tools)
+    }
+}
+
+struct Host {
+    http: reqwest::Client,
+    tools_url: String,
+    headers: http::HeaderMap,
+    events: crate::events::Events,
+    handle: Arc<crate::control::RunHandle>,
+    preparation: Arc<Preparation>,
+    model: ModelConfig,
+    routes: HashMap<String, String>,
+    authority: Mutex<Authority>,
+    selection: Mutex<ModelSelection>,
+    replies: Sender,
+}
+
+impl Host {
+    async fn send(&self, id: u64, reply: Reply) -> Result<()> {
+        self.replies
+            .send((id, reply))
+            .await
+            .map_err(|_| anyhow::anyhow!("worker disconnected"))
+    }
+    async fn invoke(&self, id: u64, request: Request) -> Result<()> {
+        let reply = match request {
+            Request::Model { body, previous } => return self.model(id, body, previous).await,
+            Request::Archive(content) => {
+                ensure!(
+                    content.len()
+                        <= self
+                            .preparation
+                            .outputs
+                            .settings
+                            .max_original
+                            .saturating_mul(4)
+                );
+                let reference = crate::output::reference(&content);
+                json!(
+                    self.preparation
+                        .outputs
+                        .persist(&self.handle.user, &content, &reference)
+                        .await
+                )
+            }
+            Request::Validate(value) => {
+                let kind = self
+                    .authority
+                    .lock()
+                    .unwrap()
+                    .task
+                    .as_ref()
+                    .context("not an autonomous run")?
+                    .kind
+                    .clone();
+                self.http
+                    .post(format!("{}/runtime/v1/autonomy/validate", self.tools_url))
+                    .query(&[("task_kind", kind)])
+                    .headers(self.headers.clone())
+                    .json(&value)
+                    .timeout(Duration::from_secs(10))
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json()
+                    .await?
+            }
+            Request::Tool {
+                name,
+                arguments,
+                mut context,
+            } => {
+                {
+                    let mut auth = self.authority.lock().unwrap();
+                    auth.admit(&name, &arguments)?;
+                    ensure!(context.is_object());
+                    context["autonomy_output"] = json!(false);
+                    if let Some(tools) = context["available_tools"].as_array_mut() {
+                        tools.retain(|t| t.as_str().is_some_and(|s| auth.tools.contains_key(s)));
+                    }
+                }
+                self.handle
+                    .metrics
+                    .tool_calls
+                    .fetch_add(1, Ordering::Relaxed);
+                let started = std::time::Instant::now();
+                tracing::info!(
+                    event = "tool_call_started",
+                    tool = crate::logging::label(&name)
+                );
+                let result = Agent::tool_response(
+                    self.http.clone(),
+                    self.headers.clone(),
+                    format!("{}/runtime/v1/tools/call", self.tools_url),
+                    self.events.clone(),
+                    (&name, &arguments),
+                    Some(self.preparation.clone()),
+                    context,
+                )
+                .await?;
+                tracing::info!(
+                    event = "tool_call_finished",
+                    tool = crate::logging::label(&name),
+                    is_error = result.is_error,
+                    elapsed_ms = started.elapsed().as_millis() as u64
+                );
+                self.authority
+                    .lock()
+                    .unwrap()
+                    .complete(&name, &arguments, &result)?;
+                if !result.loaded_skills.is_empty() {
+                    let mut span = self.handle.telemetry.lock().await;
+                    let mut selection = self.selection.lock().unwrap();
+                    selection.skill_loaded(&self.preparation.config, &result.loaded_skills);
+                    if let Some(span) = span.as_mut() {
+                        crate::telemetry::routing(span, &selection);
+                    }
+                }
+                serde_json::to_value(result)?
+            }
+            _ => bail!("unexpected worker operation"),
+        };
+        self.send(id, Reply::Value(reply)).await
+    }
+
+    async fn model(&self, id: u64, mut body: Value, previous: Option<String>) -> Result<()> {
+        let model = body["model"].as_str().context("model required")?.to_owned();
+        // A pinned task keeps the initial alias. Only a promotion resolved
+        // from a successful host-side skill load can introduce another one.
+        let allowed = model == self.model.model_name || {
+            let selection = self.selection.lock().unwrap();
+            selection.source == "skill_load"
+                && selection
+                    .effective
+                    .as_ref()
+                    .and_then(|p| self.routes.get(p))
+                    == Some(&model)
+        };
+        ensure!(allowed && body["stream"] == true, "invalid model request");
+        let run = &self.events.run_id;
+        let user = &self.handle.user;
+        let conversation = &self.handle.conversation;
+        let session = crate::provider::cache_affinity_key(user, conversation, run);
+        let call = self
+            .handle
+            .metrics
+            .model_calls
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        let correlation = crate::provider::model_call_id(run, call);
+        let path = if self.model.api_type == "responses" {
+            "responses"
+        } else {
+            "chat/completions"
+        };
+        body["user"] = json!(session);
+        body["store"] = json!(false);
+        let mut request = self
+            .http
+            .post(format!(
+                "{}/{path}",
+                self.model.base_url.trim_end_matches('/')
+            ))
+            .bearer_auth(&self.model.api_key)
+            .header("x-switchyard-session-id", &session)
+            .header("x-switchyard-request-id", &correlation)
+            .header("x-request-id", &correlation)
+            .header("accept", "text/event-stream")
+            .json(&body);
+        if model == "daedalus" {
+            request = request.header(
+                "x-switchyard-task-id",
+                crate::provider::routing_task_id(user, conversation, run),
+            );
+            if let Some(target) =
+                previous.filter(|s| s.len() <= 512 && s.bytes().all(|b| b.is_ascii_graphic()))
+            {
+                request = request.header("x-switchyard-previous-target", target);
+            }
+        }
+        tracing::info!(event="worker_model_call",correlation_id=%correlation,model_call=call);
+        let response = request.send().await?;
+        let status = response.status();
+        let headers = [
+            "content-type",
+            "x-model-router-selected-model",
+            "x-switchyard-context-window",
+            "retry-after",
+        ]
+        .into_iter()
+        .filter_map(|key| {
+            Some((
+                key.to_owned(),
+                response.headers().get(key)?.to_str().ok()?.to_owned(),
+            ))
+        })
+        .collect();
+        let mut chunks = response.bytes_stream();
+        let mut error = Vec::new();
+        if !status.is_success() {
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk?;
+                ensure!(error.len() + chunk.len() <= 1048576);
+                error.extend_from_slice(&chunk);
+            }
+        }
+        self.send(
+            id,
+            Reply::Head {
+                status: status.as_u16(),
+                headers,
+                error: String::from_utf8_lossy(&error).into_owned(),
+            },
+        )
+        .await?;
+        if status.is_success() {
+            while let Some(chunk) = chunks.next().await {
+                for part in chunk?.chunks(CHUNK) {
+                    self.send(id, Reply::Data(STANDARD.encode(part))).await?;
+                }
+            }
+        }
+        self.send(id, Reply::End).await
+    }
+}
+
+// Serialize whole messages in a single writer so concurrent tool completions
+// cannot interleave chunks. HTTP/2 flow control bounds queued replies.
+async fn write(
+    tx: mpsc::Sender<Chunk>,
+    start: Start,
+    mut rx: mpsc::Receiver<(u64, Reply)>,
+) -> Result<()> {
+    let mut bytes = serde_json::to_vec(&start)?;
+    drop(start);
+    loop {
+        ensure!(bytes.len() <= MAX_FRAME);
+        bytes.push(b'\n');
+        for part in bytes.chunks(CHUNK) {
+            tx.send(Chunk { value: part.into() })
+                .await
+                .map_err(|_| anyhow::anyhow!("worker closed"))?;
+        }
+        let Some(msg) = rx.recv().await else {
+            return Ok(());
+        };
+        bytes = serde_json::to_vec(&msg)?;
+    }
+}
+
+async fn connect(
+    endpoint: &str,
+    request_id: &str,
+    rx: mpsc::Receiver<Chunk>,
+) -> Result<tonic::Streaming<Chunk>> {
+    ensure!(endpoint.starts_with("https://"));
+    let root = Path::new("/worker-credentials");
+    let tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(
+        tokio::fs::read(root.join("ca.crt")).await?,
+    ));
+    let key = tokio::fs::read_to_string(root.join("key")).await?;
+    ensure!(key.trim().len() >= 64);
+    let channel = Endpoint::from_shared(endpoint.to_owned())?
+        .tls_config(tls)?
+        .connect_timeout(Duration::from_secs(10))
+        .connect()
+        .await?;
+    let mut client = tonic::client::Grpc::new(channel);
+    client.ready().await?;
+    let mut request = tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+    request.metadata_mut().insert("profile", "agent".parse()?);
+    request
+        .metadata_mut()
+        .insert("request-id", request_id.parse()?);
+    let mut authorization: tonic::metadata::AsciiMetadataValue =
+        format!("Bearer {}", key.trim()).parse()?;
+    authorization.set_sensitive(true);
+    request
+        .metadata_mut()
+        .insert("authorization", authorization);
+    let path = http::uri::PathAndQuery::from_static("/daedalus.Workers/Exchange");
+    Ok(client
+        .streaming(request, path, tonic_prost::ProstCodec::default())
+        .await?
+        .into_inner())
+}
+
+fn endpoint() -> Result<Option<String>> {
+    match std::env::var("DAEDALUS_AGENT_BOUNDARY").as_deref() {
+        Ok("openshell") => Ok(Some(std::env::var("DAEDALUS_WORKER_ENDPOINT")?)),
+        Ok("local") | Err(std::env::VarError::NotPresent) => Ok(None),
+        _ => bail!("invalid agent execution boundary"),
+    }
+}
+
+/// A new backend must complete a worker round trip before joining the Service.
+/// The probe carries no prompt and cannot call a model or a tool.
+pub async fn preflight(rust_preparation: bool) -> Result<()> {
+    let Some(endpoint) = endpoint()? else {
+        return Ok(());
+    };
+    ensure!(rust_preparation, "OpenShell requires Rust preparation");
+    let (tx, rx) = mpsc::channel(1);
+    tx.send(Chunk {
+        value: super::PROBE.as_bytes().to_vec(),
+    })
+    .await?;
+    drop(tx);
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let check = async {
+        let mut stream = connect(&endpoint, &request_id, rx).await?;
+        let mut result = vec![];
+        while let Some(frame) = stream.message().await? {
+            result.extend(frame.value);
+            ensure!(result.len() <= super::PROBE.len());
+        }
+        ensure!(result == super::PROBE.as_bytes());
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::time::timeout(Duration::from_secs(330), check).await??;
+    tracing::info!(event="worker_preflight_passed",%request_id);
+    Ok(())
+}
+
+const DONE: &str = "data: [DONE]\n\n";
+
+// A tool result or model delta can itself describe a terminal event.
+fn terminal_message(data: &str) -> bool {
+    let Some(payload) = data.strip_prefix("event: message\ndata: ") else {
+        return false;
+    };
+    payload.contains("daedalus_terminal")
+        && serde_json::from_str::<Value>(payload)
+            .is_ok_and(|v| v["choices"][0]["daedalus_terminal"] == true)
+}
+
+pub async fn dispatch(mut agent: Agent, body: Value) -> Result<()> {
+    let Some(endpoint) = endpoint()? else {
+        return agent.run(body).await;
+    };
+    let p = agent
+        .preparation
+        .clone()
+        .context("OpenShell requires Rust preparation")?;
+    let mut prepared = p
+        .prepare(&agent.http, &agent.tools_url, &agent.headers, &body)
+        .await?;
+    let mut authority = Authority {
+        task: Task::parse(&body, agent.handle.autonomy)?,
+        ..Default::default()
+    };
+    let mut authorized = prepared.tools.clone();
+    if let Some(task) = &authority.task {
+        task.scope_tools(&mut authorized);
+    }
+    authority.add(&authorized)?;
+    let selection = ModelSelection::new(
+        &p.config,
+        &body,
+        prepared.daily_summary,
+        agent.handle.autonomy,
+    );
+    let id = uuid::Uuid::new_v4().to_string();
+    agent.headers.remove("traceparent");
+    agent.headers.remove("tracestate");
+    if let Some(telemetry) = &p.telemetry {
+        let mut span = telemetry.start(&prepared, &selection);
+        span.boundary(&id);
+        tracing::info!(event = "telemetry_started", trace_id = %span.trace_id(), request_id = %id);
+        agent
+            .headers
+            .insert("traceparent", crate::telemetry::traceparent(&span));
+        *agent.handle.telemetry.lock().await = Some(span);
+    }
+    let routes = prepared.model_routes.clone();
+    let limits = prepared
+        .tools
+        .iter()
+        .map(|t| (t.name.clone(), agent.execution_concurrency(&t.name)))
+        .collect();
+    let searches = prepared
+        .tools
+        .iter()
+        .filter(|t| p.mcp.as_ref().is_some_and(|m| m.is_source_search(&t.name)))
+        .map(|t| t.name.clone())
+        .collect();
+    let model = ModelConfig {
+        base_url: std::mem::replace(
+            &mut prepared.model.base_url,
+            "https://broker.invalid/v1".into(),
+        ),
+        api_key: std::mem::replace(&mut prepared.model.api_key, "broker".into()),
+        ..prepared.model.clone()
+    };
+    let mut controls = project(
+        &body,
+        &[
+            "autonomy_task",
+            "autonomy_output_schema",
+            "response_mode",
+            "tool_choice",
+        ],
+    );
+    controls["additional_props"] = project(&body["additional_props"], &["model_profile"]);
+    let start = Start {
+        prepared,
+        body: controls,
+        config: worker_config(&p.config.raw),
+        limits,
+        searches,
+        autonomy: agent.handle.autonomy,
+        fixed_autonomy_model: selection.source == "autonomous",
+        run_id: agent.events.run_id.clone(),
+        request_id: id.clone(),
+        scoped: !agent.handle.user.is_empty(),
+    };
+    let (tx, input) = mpsc::channel(8);
+    let (replies, rx) = mpsc::channel(32);
+    let host = Arc::new(Host {
+        http: agent.http,
+        tools_url: agent.tools_url,
+        headers: agent.headers,
+        events: agent.events,
+        handle: agent.handle,
+        preparation: p,
+        model,
+        routes,
+        authority: Mutex::new(authority),
+        selection: Mutex::new(selection),
+        replies,
+    });
+    tracing::info!(event="worker_starting",request_id=%id);
+    let writer = write(tx, start, rx);
+    let run = async {
+        let mut stream = connect(&endpoint, &id, input).await?;
+        let mut pending = Vec::new();
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut jobs: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
+        let mut steered = 0;
+        let mut result: Option<Result<()>> = None;
+        let mut terminal = Vec::new();
+        loop {
+            let chunk = tokio::select! {
+                Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
+                    match joined {
+                        Ok(key) => { jobs.remove(&key); }
+                        Err(e) if e.is_cancelled() => (),
+                        Err(_) => bail!("worker operation failed"),
+                    }
+                    continue;
+                }
+                Some(command) = agent.inbox.recv(), if result.is_none() => {
+                    steered += 1;
+                    host.send(0, Reply::Steer(command.command_id.to_string(), command.instruction)).await?;
+                    continue;
+                }
+                chunk = stream.message() => chunk?,
+            };
+            let Some(chunk) = chunk else { break };
+            for part in chunk.value.split_inclusive(|b| *b == b'\n') {
+                ensure!(pending.len() + part.len() <= MAX_FRAME + 1 && result.is_none());
+                pending.extend_from_slice(part);
+                if !part.ends_with(b"\n") {
+                    continue;
+                }
+                let (key, msg): (u64, Request) = serde_json::from_slice(&pending)?;
+                pending.clear();
+                match msg {
+                    Request::Event(data) => {
+                        let frame = data.strip_suffix("\n\n").context("invalid event frame")?;
+                        ensure!(!frame.contains(['\r', '\0']) && !frame.contains("\n\n"));
+                        // Hold both terminal frames until the broker confirms deletion.
+                        if !terminal.is_empty() {
+                            ensure!(terminal.len() == 1 && data == DONE);
+                            terminal.push(data);
+                        } else if terminal_message(&data) {
+                            terminal.push(data);
+                        } else {
+                            ensure!(
+                                frame.starts_with("event: ")
+                                    || frame.starts_with("intermediate_data: ")
+                                    || frame.starts_with(": ")
+                            );
+                            host.events.raw(data).await?;
+                        }
+                    }
+                    Request::Cancel(id) => {
+                        if let Some(job) = jobs.remove(&id) {
+                            job.abort();
+                        }
+                    }
+                    Request::Usage(i, o, c) => host.handle.metrics.record_usage(i, o, c),
+                    Request::Finish(revision) => {
+                        let idle =
+                            steered == revision && host.handle.finish_if_idle(&agent.inbox).await;
+                        host.send(key, Reply::Value(json!(idle))).await?;
+                    }
+                    Request::Done { error, report } => {
+                        result = Some(
+                            if let Some((mutation_attempted, summary_only, submissions)) = report {
+                                Err(crate::autonomy_output::InvalidReport {
+                                    mutation_attempted,
+                                    summary_only,
+                                    submissions,
+                                }
+                                .into())
+                            } else if let Some(error) = error {
+                                Err(anyhow::anyhow!(error))
+                            } else {
+                                Ok(())
+                            },
+                        );
+                    }
+                    operation => {
+                        ensure!(key != 0 && !jobs.contains_key(&key) && jobs.len() < 64);
+                        let host = host.clone();
+                        jobs.insert(
+                            key,
+                            tasks.spawn(
+                                async move {
+                                    if host.invoke(key, operation).await.is_err() {
+                                        let _ = host.send(key, Reply::Failed).await;
+                                    }
+                                    key
+                                }
+                                .in_current_span(),
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        ensure!(pending.is_empty());
+        result.context("worker completion missing")??;
+        ensure!(terminal.len() == 2, "worker terminal frames missing");
+        for data in terminal {
+            host.events.raw(data).await?;
+        }
+        tracing::info!(event="worker_finished",request_id=%id);
+        Ok(())
+    };
+    let result = tokio::select! {
+        value = writer => value,
+        value = run => value,
+    };
+    if result.is_err() {
+        tracing::warn!(event = "worker_failed", request_id = %id);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_marker_is_scoped_to_the_message_choice() {
+        let marker = json!({"choices":[{"daedalus_terminal":true}]});
+        assert!(terminal_message(&format!(
+            "event: message\ndata: {marker}\n\n"
+        )));
+        assert!(!terminal_message(&format!(
+            "intermediate_data: {marker}\n\n"
+        )));
+        let delta = json!({"choices":[{"delta":marker}]});
+        assert!(!terminal_message(&format!(
+            "event: message\ndata: {delta}\n\n"
+        )));
+    }
+
+    #[test]
+    fn only_decision_fields_enter_worker_config() {
+        let config = worker_config(
+            &json!({"functions":{"sandbox":{"_type":"llm_sandbox","api_key":"private"}},
+            "function_groups":{"mcp":{"_type":"mcp_client","credentials":"private","tool_overrides":{"read":{"approval_policy":"read_only","headers":"private"}}}},
+            "workflow":{"request_model_profiles":{"default":"auto"},"system_prompt":"private"},
+            "telemetry":{"endpoint":"private"},"llms":{"model":{"api_key":"private"}}}),
+        );
+        assert!(!config.to_string().contains("private"));
+        assert_eq!(config["functions"]["sandbox"]["_type"], "llm_sandbox");
+        assert_eq!(
+            config["function_groups"]["mcp"]["tool_overrides"]["read"]["approval_policy"],
+            "read_only"
+        );
+        assert!(
+            crate::telemetry::Telemetry::worker_relay(
+                Some("http://untrusted.invalid"),
+                "synthetic"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn host_revalidates_tools_and_arguments_without_trusting_worker_menu() {
+        let mut auth = Authority::default();
+        let tool = ToolDefinition {
+            name: "read".into(),
+            description: "read".into(),
+            parameters: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+        };
+        auth.add(&[tool]).unwrap();
+        assert!(auth.admit("write", &json!({"path":"x"})).is_err());
+        assert!(auth.admit("read", &json!({"path":false})).is_err());
+        assert!(
+            auth.admit("read", &json!({"path":"x","owner":"other"}))
+                .is_err()
+        );
+        auth.admit("read", &json!({"path":"x"})).unwrap();
+        assert_eq!(auth.calls, 1);
+    }
+}

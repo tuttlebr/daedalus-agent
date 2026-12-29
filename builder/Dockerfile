@@ -24,9 +24,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo test --locked && cargo build --release --locked && \
     cp target/release/daedalus-runtime /daedalus-runtime
 
-# Standalone Rust profile for configurations using only native tools.
-# The full backend below retains Python for the other supported tools and worker.
-FROM ${BASE_IMAGE_URL}:${BASE_IMAGE_TAG}@${BASE_IMAGE_DIGEST} AS rust-minimal
+FROM ${BASE_IMAGE_URL}:${BASE_IMAGE_TAG}@${BASE_IMAGE_DIGEST} AS rust_base
 # Patch APT from the pinned base before further installs (USN-8996-1).
 # Disable retries while upgrading the vulnerable HTTP download implementation.
 RUN apt-get -o Acquire::Retries=0 update && \
@@ -34,6 +32,27 @@ RUN apt-get -o Acquire::Retries=0 update && \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 2.8.4ubuntu0.1 && \
     apt-get install --no-install-recommends -y ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*
+
+# Offline model loop. OpenShell invokes just the Rust binary over stdin/stdout.
+# No service config, Python tools, skills, or broker credentials are installed.
+FROM rust_base AS openshell-worker
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade --no-install-recommends -y libc6 libc-bin \
+    && rm -rf /var/lib/apt/lists/* \
+    && sed -i 's/^ubuntu:/sandbox:/' /etc/passwd /etc/group \
+    && dpkg --purge --force-remove-essential login passwd \
+    && test "$(id -u sandbox)" = 1000 && test "$(id -g sandbox)" = 1000 \
+    && mkdir -p /sandbox && chown 1000:1000 /sandbox
+COPY --from=rust_build /daedalus-runtime /workspace/daedalus-runtime
+COPY runtime/notices /workspace/runtime-notices
+USER 1000:1000
+WORKDIR /sandbox
+RUN --network=none test "$(echo DAEDALUS-WORKER/1 | /workspace/daedalus-runtime --openshell-worker)" = DAEDALUS-WORKER/1
+CMD ["/bin/sleep", "infinity"]
+
+# Standalone Rust profile for configurations using only native tools.
+# The full backend below retains Python for the other supported tools and worker.
+FROM rust_base AS rust-minimal
 WORKDIR /workspace
 COPY --from=rust_build /daedalus-runtime /workspace/daedalus-runtime
 COPY runtime/resources/exploration.json /workspace/daedalus_runtime/exploration.json

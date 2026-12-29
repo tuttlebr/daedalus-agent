@@ -22,6 +22,12 @@ pub struct RunSpan {
     routing: Vec<KeyValue>,
 }
 impl RunSpan {
+    pub fn boundary(&mut self, request_id: &str) {
+        self.span.set_attribute(KeyValue::new(
+            "daedalus.worker.request_id",
+            request_id.to_owned(),
+        ));
+    }
     pub fn trace_id(&self) -> opentelemetry::trace::TraceId {
         self.span.span_context().trace_id()
     }
@@ -38,6 +44,27 @@ pub fn traceparent(span: &RunSpan) -> http::HeaderValue {
     .expect("W3C span identifiers contain only ASCII hex")
 }
 impl Telemetry {
+    /// Only OpenShell's local trace relay is an allowed destination. Never
+    /// accept a model-provided exporter URL, collector token or HTTP header.
+    pub fn worker_relay(endpoint: Option<&str>, request_id: &str) -> Option<(Self, RunSpan)> {
+        if endpoint != Some("http://192.0.0.8:4318") {
+            return None;
+        }
+        let config = Config {
+            raw: serde_json::json!({"telemetry":{"endpoint":"http://192.0.0.8:4318/v1/traces","timeout":1.0}}),
+            policy_raw: Value::Null,
+            env: HashMap::default(),
+            python_tools: false,
+        };
+        let relay = Self::new(&config).ok()??;
+        let mut span = RunSpan {
+            span: relay.tracer.start("daedalus.worker"),
+            routing: vec![],
+        };
+        span.boundary(request_id);
+        Some((relay, span))
+    }
+
     pub fn new(config: &Config) -> Result<Option<Self>> {
         let raw = &config.raw["telemetry"];
         let endpoint = raw["endpoint"]
