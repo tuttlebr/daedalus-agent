@@ -18,8 +18,9 @@ function fakeRedis() {
         const record = mocks.records.get(key);
         if (script.includes('JSON.SET')) {
           if (!record || 'legacyString' in record) return null;
-          if (record.thumbnail !== undefined) return null;
-          record.thumbnail = JSON.parse(argv[0]);
+          const field = argv[1].slice(2);
+          if (record[field] !== undefined) return null;
+          record[field] = JSON.parse(argv[0]);
           return 'OK';
         }
         if (!record) return null;
@@ -58,6 +59,7 @@ vi.mock('@/server/session/_utils', () => ({
 
 vi.mock('sharp', () => ({
   default: vi.fn(() => ({
+    metadata: vi.fn().mockResolvedValue({ hasAlpha: false }),
     resize: vi.fn().mockReturnThis(),
     jpeg: vi.fn().mockReturnThis(),
     toBuffer: vi.fn().mockResolvedValue(Buffer.from('thumb')),
@@ -172,6 +174,52 @@ describe('/api/generated-image/[id]', () => {
     expect(later.res.send).toHaveBeenCalledWith(Buffer.from('thumb'));
     expect(mocks.readPaths).not.toContain('$.data');
     expect(sharp).toHaveBeenCalledOnce();
+  });
+
+  it('caches alpha thumbnails separately so older clients never serve PNG as JPEG', async () => {
+    const handler = await loadHandler('false');
+    const sharp = vi.mocked((await import('sharp')).default);
+    const actual = await vi.importActual<typeof import('sharp')>('sharp');
+    const original = await actual
+      .default({
+        create: {
+          width: 512,
+          height: 512,
+          channels: 4,
+          background: { r: 100, g: 90, b: 30, alpha: 0.5 },
+        },
+      })
+      .png()
+      .toBuffer();
+    sharp.mockImplementationOnce(actual.default);
+    store({
+      data: original.toString('base64'),
+      mimeType: 'image/png',
+      userId: 'testuser',
+    });
+    const first = createMockReqRes('abc-123', { thumbnail: '1' });
+    await handler(first.req, first.res);
+    const preview = first.res.send.mock.calls[0][0];
+    expect(first.res.setHeader).toHaveBeenCalledWith(
+      'Content-Type',
+      'image/png',
+    );
+    expect(await actual.default(preview).metadata()).toMatchObject({
+      hasAlpha: true,
+      width: 400,
+    });
+    expect(
+      mocks.records.get('generated:image:abc-123').thumbnail,
+    ).toBeUndefined();
+    mocks.readPaths.length = 0;
+    const later = createMockReqRes('abc-123', { thumbnail: '1' });
+    await handler(later.req, later.res);
+    expect(later.res.setHeader).toHaveBeenCalledWith(
+      'Content-Type',
+      'image/png',
+    );
+    expect(later.res.send).toHaveBeenCalledWith(preview);
+    expect(mocks.readPaths).not.toContain('$.data');
   });
 
   it('falls back to the original when a thumbnail cannot be encoded', async () => {

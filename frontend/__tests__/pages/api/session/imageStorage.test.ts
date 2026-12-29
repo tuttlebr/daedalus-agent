@@ -101,6 +101,32 @@ describe('/api/session/imageStorage', () => {
     expect(bytes.toString()).not.toContain('<script>');
   });
 
+  it('preserves transparent pixels in a large PNG mask preview', async () => {
+    const { storeImage } = await import('@/pages/api/session/imageStorage');
+    const png = await sharp({
+      create: {
+        width: 512,
+        height: 512,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const stored = await storeImage(
+      'session-1',
+      'alice',
+      png.toString('base64'),
+      'image/png',
+    );
+    expect(stored).toMatchObject({ width: 512, height: 512 });
+    const saved = mocks.jsonSetWithExpiry.mock.calls[0][1];
+    const thumb = sharp(Buffer.from(saved.thumbnail, 'base64'));
+    expect((await thumb.metadata()).hasAlpha).toBe(true);
+    expect((await thumb.raw().toBuffer())[3]).toBe(0);
+    expect(saved.thumbnailMimeType).toBe('image/png');
+  });
+
   it('stores an upload without unread per-user or per-session index sets', async () => {
     const { storeImage } = await import('@/pages/api/session/imageStorage');
     const png = await sharp({
@@ -568,13 +594,14 @@ describe('/api/session/imageStorage', () => {
       .withMetadata({ orientation: 6 })
       .toBuffer();
 
-    await storeImage(
+    const result = await storeImage(
       'session-1',
       'alice',
       original.toString('base64'),
       'image/jpeg',
     );
 
+    expect(result).toMatchObject({ width: 3, height: 4 });
     const savedImage = mocks.jsonSetWithExpiry.mock.calls[0][1];
     const editBytes = Buffer.from(savedImage.editData, 'base64');
     const editMetadata = await sharp(editBytes).metadata();

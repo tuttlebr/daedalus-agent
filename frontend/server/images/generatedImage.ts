@@ -31,10 +31,10 @@ const PERSIST_GENERATED_THUMBNAIL_LUA = `
 local reply = redis.call('TYPE', KEYS[1])
 local kind = type(reply) == 'table' and reply['ok'] or reply
 if not string.find(string.lower(kind), 'rejson', 1, true) then return false end
-return redis.call('JSON.SET', KEYS[1], '$.thumbnail', ARGV[1], 'NX')
+return redis.call('JSON.SET', KEYS[1], ARGV[2], ARGV[1], 'NX')
 `;
 
-export type GeneratedImageField = 'mimeType' | 'thumbnail';
+export type GeneratedImageField = 'mimeType' | 'thumbnail' | 'thumbnailPng';
 
 export interface GeneratedImageRecord {
   storage: 'json' | 'string';
@@ -46,6 +46,8 @@ export interface GeneratedImageRecord {
   mimeType?: string;
   /** Base64 JPEG thumbnail persisted on the first thumbnail view. */
   thumbnail?: string;
+  /** Older readers expect JPEG bytes in thumbnail, even on PNG originals. */
+  thumbnailPng?: string;
   /** Only legacy plain-string records, which are always read whole. */
   data?: string;
 }
@@ -97,6 +99,7 @@ export async function readGeneratedImageRecord(
     sessionId: value('sessionId'),
     mimeType: optionalString(value('mimeType')),
     thumbnail: optionalString(value('thumbnail')),
+    thumbnailPng: optionalString(value('thumbnailPng')),
     ...(data ? { data } : {}),
   };
 }
@@ -129,12 +132,14 @@ export async function readGeneratedImageData(
 export async function persistGeneratedImageThumbnail(
   imageId: string,
   thumbnail: string,
+  hasAlpha = false,
 ): Promise<void> {
   await getRedis().eval(
     PERSIST_GENERATED_THUMBNAIL_LUA,
     1,
     generatedImageKey(imageId),
     JSON.stringify(thumbnail),
+    hasAlpha ? '$.thumbnailPng' : '$.thumbnail',
   );
 }
 

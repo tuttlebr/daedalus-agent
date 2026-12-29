@@ -41,6 +41,8 @@ export const ImageSettingsPanel = memo(function ImageSettingsPanel({
     s.inputImages.some((image) => image.mimeType === 'image/gif'),
   );
   const preserveId = useId();
+  const exact = useImagePanelStore((s) => s.guidance === 'exact');
+  const loading = useImagePanelStore((s) => s.loading);
 
   const caps = getImageModelCapabilities(model);
 
@@ -120,7 +122,7 @@ export const ImageSettingsPanel = memo(function ImageSettingsPanel({
           className="shrink-0 transition-transform group-open/settings:rotate-180 motion-reduce:transition-none"
         />
       </summary>
-      <div className="space-y-5 pt-3">
+      <fieldset className="min-w-0 space-y-5 pt-3" disabled={loading}>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
           <LabeledSelect
             label="Model"
@@ -138,10 +140,7 @@ export const ImageSettingsPanel = memo(function ImageSettingsPanel({
               value: String(value),
               label: `${value} image${value === 1 ? '' : 's'}`,
             }))}
-            onChange={(value) => {
-              const next = Number(value);
-              setParam('n', next === 1 ? undefined : next);
-            }}
+            onChange={(value) => setParam('n', Number(value))}
           />
           <LabeledSelect
             label="Quality"
@@ -296,14 +295,25 @@ export const ImageSettingsPanel = memo(function ImageSettingsPanel({
             <Textarea
               id={preserveId}
               value={preserveList}
+              disabled={exact}
+              aria-describedby={exact ? preserveId + '-help' : undefined}
               onChange={(e) => setPreserveList(e.target.value)}
               placeholder="face, pose, clothing, camera angle, lighting"
               rows={3}
               className="text-xs"
             />
+            {exact && (
+              <p
+                id={preserveId + '-help'}
+                className="mt-2 text-xs text-secondary"
+              >
+                Exact mode sends only your prompt. Include anything you want to
+                keep in the prompt.
+              </p>
+            )}
           </div>
         )}
-      </div>
+      </fieldset>
     </details>
   );
 });

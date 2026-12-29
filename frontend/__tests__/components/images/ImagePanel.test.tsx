@@ -26,6 +26,11 @@ vi.mock('@/components/images/ImagesDock', () => ({
 vi.mock('@/components/images/ImagesCanvas', () => ({
   ImagesCanvas: () => null,
 }));
+vi.mock('@/components/chat/OptimizedImage', () => ({
+  OptimizedImage: ({ useThumbnail }: { useThumbnail: boolean }) => (
+    <span>{useThumbnail ? 'Thumbnail' : 'Original'}</span>
+  ),
+}));
 vi.mock('@/components/images/HistoryDrawer', () => ({
   HistoryDrawer: () => null,
   HistoryToggleButton: () => null,
@@ -87,8 +92,182 @@ describe('Create Stop lifecycle', () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
+  });
+
+  it.each(['completed', 'error'])(
+    'honors a %s result that beat Stop',
+    async (status) => {
+      let finish!: (value: Response) => void;
+      mocks.fetch.mockImplementation((_url, options) => {
+        if (options?.method === 'POST')
+          return Promise.resolve(response({ jobId: running.jobId }));
+        if (options?.method === 'DELETE')
+          return Promise.resolve(
+            response({
+              ...running,
+              status,
+              cancelled: false,
+              outputImageIds: status === 'completed' ? ['ready'] : [],
+              error: 'Edit failed',
+              prompt: 'fixture',
+              params: {},
+              inputImages: [],
+              completedAt: 2,
+            }),
+          );
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+      let pending!: Promise<void>;
+      await act(async () => {
+        pending = mocks.dock.onSubmit();
+      });
+      await act(async () => {
+        await mocks.dock.onStop();
+        finish(response(running));
+        await pending;
+      });
+      const state = useImagePanelStore.getState();
+      expect(state.loading).toBe(false);
+      if (status === 'completed') {
+        expect(state.gallery[0]?.imageId).toBe('ready');
+        expect(mocks.invalidate).toHaveBeenCalledTimes(1);
+      } else {
+        expect(state.error).toBe('Edit failed');
+      }
+    },
+  );
+
+  it.each(['error', 'expired'])(
+    'removes the unfinished preview on %s',
+    async (status) => {
+      vi.useFakeTimers();
+      mocks.fetch
+        .mockResolvedValueOnce(response({ jobId: running.jobId }))
+        .mockResolvedValueOnce(
+          response({ ...running, partialImageIds: ['draft'] }),
+        )
+        .mockResolvedValueOnce(
+          status === 'error'
+            ? response({ ...running, status, partialImageIds: ['draft'] })
+            : { status: 404 },
+        );
+      await act(async () => {
+        void mocks.dock.onSubmit();
+      });
+      expect(useImagePanelStore.getState().partialGallery).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(useImagePanelStore.getState().partialGallery).toEqual([]);
+      expect(useImagePanelStore.getState().error).toBeTruthy();
+    },
+  );
+
+  it.each(['manual', 'online'])(
+    'checks the same job after a disconnect with storage disabled (%s)',
+    async (resume) => {
+      vi.useFakeTimers();
+      const disabled = vi
+        .spyOn(Storage.prototype, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('disabled');
+        });
+      try {
+        mocks.fetch
+          .mockClear()
+          .mockResolvedValueOnce(response({ jobId: running.jobId }))
+          .mockRejectedValueOnce(new TypeError('offline'))
+          .mockRejectedValueOnce(new TypeError('offline'))
+          .mockRejectedValueOnce(new TypeError('offline'));
+        await act(async () => {
+          void mocks.dock.onSubmit();
+          await vi.advanceTimersByTimeAsync(3100);
+        });
+        expect(mocks.dock.reconnecting).toBe(true);
+        expect(mocks.fetch).toHaveBeenCalledTimes(4);
+        mocks.fetch.mockResolvedValueOnce(
+          response({
+            ...running,
+            status: 'completed',
+            outputImageIds: ['recovered'],
+          }),
+        );
+        await act(async () => {
+          if (resume === 'manual') await mocks.dock.onSubmit();
+          else window.dispatchEvent(new Event('online'));
+        });
+        expect(mocks.fetch.mock.calls.at(-1)?.[0]).toBe(
+          '/api/images/jobs?jobId=job-1',
+        );
+        expect(mocks.dock.reconnecting).toBe(false);
+        expect(useImagePanelStore.getState().gallery[0].imageId).toBe(
+          'recovered',
+        );
+      } finally {
+        disabled.mockRestore();
+      }
+    },
+  );
+
+  it('recovers a lost acknowledgment through its submission ID without another POST', async () => {
+    mocks.fetch
+      .mockClear()
+      .mockRejectedValueOnce(new TypeError('connection lost'))
+      .mockResolvedValueOnce(
+        response({
+          ...running,
+          status: 'completed',
+          outputImageIds: ['saved'],
+          historySaved: false,
+        }),
+      );
+    await act(async () => {
+      await mocks.dock.onSubmit();
+    });
+    const { submissionId } = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(mocks.fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/api/images/jobs',
+      `/api/images/jobs?submissionId=${submissionId}`,
+    ]);
+    expect(useImagePanelStore.getState().gallery[0].imageId).toBe('saved');
+    expect(document.body.textContent).toContain('Thumbnail');
+    expect(document.body.textContent).toContain('Download your image');
+    expect(mocks.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('releases the draft when the submission and Stop both fail', async () => {
+    let rejectPost!: (reason: Error) => void;
+    let finishStop!: (value: Response) => void;
+    mocks.fetch.mockImplementation((_url, options) =>
+      options?.method === 'POST'
+        ? new Promise((_resolve, reject) => {
+            rejectPost = reject;
+          })
+        : new Promise((resolve) => {
+            finishStop = resolve;
+          }),
+    );
+    let pending!: Promise<void>;
+    let stopping!: Promise<void>;
+    await act(async () => {
+      pending = mocks.dock.onSubmit();
+    });
+    await act(async () => {
+      stopping = mocks.dock.onStop();
+    });
+    await act(async () => {
+      rejectPost(new Error('offline'));
+      await pending;
+      finishStop(response({}, false));
+      await stopping;
+    });
+    expect(useImagePanelStore.getState().loading).toBe(false);
+    expect(useImagePanelStore.getState().error).toContain('History');
   });
 
   it('cancels a pending submission and ignores its late response while a newer request runs', async () => {

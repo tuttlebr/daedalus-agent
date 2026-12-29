@@ -39,8 +39,13 @@ function fileExtensionForMimeType(mimeType: string): string {
   }
 }
 
-function sendThumbnail(res: NextApiResponse, id: string, thumbnail: Buffer) {
-  res.setHeader('Content-Type', 'image/jpeg');
+function sendThumbnail(
+  res: NextApiResponse,
+  id: string,
+  thumbnail: Buffer,
+  hasAlpha = false,
+) {
+  res.setHeader('Content-Type', hasAlpha ? 'image/png' : 'image/jpeg');
   res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
   res.setHeader('ETag', `"${id}-thumb"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -58,10 +63,10 @@ function sendThumbnail(res: NextApiResponse, id: string, thumbnail: Buffer) {
  *   - createdAt: ISO timestamp
  *   - source: e.g. "visual_media.generate" or "visual_media.edit"
  *     (legacy records may carry "image_generation" as the source label)
- * The first thumbnail view adds `thumbnail`, a base64 JPEG derivative.
+ * The first thumbnail view caches a JPEG or a PNG with transparency.
  *
  * Query parameters:
- *   - thumbnail=true  Return a 400px-max JPEG thumbnail instead of the full image.
+ *   - thumbnail=true  Return a 400px-max preview or the original GIF.
  *   - download=1      Return the original image as a download attachment.
  */
 export default async function handler(
@@ -103,7 +108,7 @@ export default async function handler(
     // authorization and only when the requested view needs it.
     const record = await readGeneratedImageRecord(
       id,
-      wantThumbnail ? ['mimeType', 'thumbnail'] : ['mimeType'],
+      wantThumbnail ? ['mimeType', 'thumbnail', 'thumbnailPng'] : ['mimeType'],
     );
     if (!record?.hasData) {
       return res.status(404).json({ error: 'Image not found' });
@@ -120,6 +125,14 @@ export default async function handler(
     // JPEG thumbnails discard every animation frame after the first. Serve
     // original GIF bytes for all previews, including legacy cached thumbnails.
     const useThumbnail = wantThumbnail && record.mimeType !== 'image/gif';
+    if (useThumbnail && record.thumbnailPng) {
+      return sendThumbnail(
+        res,
+        id,
+        Buffer.from(record.thumbnailPng, 'base64'),
+        true,
+      );
+    }
     if (useThumbnail && record.thumbnail) {
       return sendThumbnail(res, id, Buffer.from(record.thumbnail, 'base64'));
     }
@@ -132,14 +145,18 @@ export default async function handler(
 
     if (useThumbnail) {
       let thumbBuffer: Buffer | null = null;
+      let hasAlpha = false;
       try {
-        thumbBuffer = await sharp(imageBuffer)
-          .resize(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE, {
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .jpeg({ quality: THUMBNAIL_QUALITY })
-          .toBuffer();
+        const preview = sharp(imageBuffer);
+        hasAlpha = !!(await preview.metadata()).hasAlpha;
+        preview.resize(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE, {
+          fit: 'inside',
+          withoutEnlargement: true,
+        });
+        thumbBuffer = await (hasAlpha
+          ? preview.png()
+          : preview.jpeg({ quality: THUMBNAIL_QUALITY })
+        ).toBuffer();
       } catch {
         // Thumbnail generation failed - fall through to full image
       }
@@ -148,10 +165,11 @@ export default async function handler(
         await persistGeneratedImageThumbnail(
           id,
           thumbBuffer.toString('base64'),
+          hasAlpha,
         ).catch((error) => {
           console.warn('Failed to persist generated image thumbnail:', error);
         });
-        return sendThumbnail(res, id, thumbBuffer);
+        return sendThumbnail(res, id, thumbBuffer, hasAlpha);
       }
     }
 

@@ -12,6 +12,7 @@
 import {
   DEFAULT_IMAGE_MODEL,
   cleanImageParamsForModel,
+  getImageOutputMimeType,
   resolveImageModel,
   type ImageMode,
   type ImageModel,
@@ -65,6 +66,16 @@ export interface GalleryImage {
   partial?: boolean;
 }
 
+export function generatedRef(
+  image: Pick<GalleryImage, 'imageId' | 'params'>,
+): ImageRef {
+  return {
+    imageId: image.imageId,
+    sessionId: 'generated',
+    mimeType: getImageOutputMimeType(image.params),
+  };
+}
+
 export interface HistoryEntry {
   imageContext?: ImageContext;
   id: string;
@@ -80,6 +91,10 @@ export interface HistoryEntry {
 }
 
 export interface ImagePanelState {
+  // The mobile asset sheet can close before the upload finishes. Keep the
+  // operation in the draft so both the sheet and the composer see it.
+  assetUpload: { kind: 'images' | 'mask' } | null;
+  assetError: string | null;
   mode: ImageMode;
   model: ImageModel;
   prompt: string;
@@ -148,6 +163,8 @@ export type ImagePanelStore = ImagePanelState & ImagePanelActions;
 const DEFAULT_PARAMS: ImageParams = {};
 
 const INITIAL_STATE: ImagePanelState = {
+  assetUpload: null,
+  assetError: null,
   mode: 'generate',
   model: DEFAULT_IMAGE_MODEL,
   prompt: '',
@@ -175,6 +192,8 @@ export const useImagePanelStore = create<ImagePanelStore>()(
 
         setMode: (mode) =>
           set((s) => ({
+            assetUpload: null,
+            assetError: null,
             mode,
             params: cleanImageParamsForModel(s.params, s.model, mode),
             error: null,
@@ -220,7 +239,8 @@ export const useImagePanelStore = create<ImagePanelStore>()(
               maskImage: removedPrimary ? null : s.maskImage,
             };
           }),
-        clearInputImages: () => set({ inputImages: [], maskImage: null }),
+        clearInputImages: () =>
+          set({ inputImages: [], maskImage: null, assetError: null }),
 
         setMaskImage: (ref) => set({ maskImage: ref }),
 
@@ -232,18 +252,27 @@ export const useImagePanelStore = create<ImagePanelStore>()(
             const image = s.gallery.find(
               (item) => item.imageId === ref.imageId,
             );
+            const params = cleanImageParamsForModel(
+              { ...(image?.params ?? s.params), n: 1 },
+              s.model,
+              'edit',
+            );
+            // Only inherited generation settings can exceed the edit limit.
+            // Keep explicit drafts intact for validation at submission.
+            if (params.frame_count && params.frame_count > 16) {
+              params.frame_count = 16;
+            }
             return {
               inputImages: [ref],
+              assetUpload: null,
+              assetError: null,
               maskImage: null,
               prompt: '',
               preserveList: '',
               guidance: 'auto',
               mode: 'edit',
-              params: cleanImageParamsForModel(
-                { ...(image?.params ?? s.params), n: 1 },
-                s.model,
-                'edit',
-              ),
+              params,
+              error: null,
             };
           }),
 
@@ -296,6 +325,8 @@ export const useImagePanelStore = create<ImagePanelStore>()(
           if (!entry) return;
           set({
             mode: entry.mode,
+            assetUpload: null,
+            assetError: null,
             model: resolveEntryModel(entry.model),
             prompt: entry.imageContext?.originalPrompt ?? entry.prompt,
             preserveList: entry.imageContext?.brief.preserve.join('; ') ?? '',

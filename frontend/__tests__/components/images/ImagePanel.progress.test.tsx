@@ -20,6 +20,9 @@ vi.mock('@/components/images/ImagesDock', () => ({
     return null;
   },
 }));
+vi.mock('@/components/chat/OptimizedImage', () => ({
+  OptimizedImage: () => null,
+}));
 vi.mock('@/components/images/ImagesCanvas', () => ({
   ImagesCanvas: (props: any) => {
     mocks.canvas = props;

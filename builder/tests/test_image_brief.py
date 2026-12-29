@@ -89,6 +89,48 @@ def test_planner_sends_descriptive_style_without_rewriting_requested_lettering(
     assert result == brief
 
 
+def test_planner_receives_ordered_hints_without_storage_identifiers(monkeypatch):
+    refs = [
+        {
+            "imageId": "private-id",
+            "sessionId": "private-session",
+            "userId": "private-user",
+            "mimeType": "image/png",
+        },
+        {"imageId": "other-id"},
+    ]
+    parent = prepare(mode="edit", refs=refs, guidance="exact")
+    client = _planner_stream(monkeypatch, _provisional_brief())
+    result = prepare(mode="edit", refs=refs, parent=parent, use_model=True)
+    sent = client.responses.create.call_args.kwargs["input"]
+    payload = json.loads(sent)
+    assert "private-" not in sent
+    assert "other-id" not in sent
+    assert payload["references"] == [
+        {"index": 1, "mimeType": "image/png"},
+        {"index": 2},
+    ]
+    assert payload["previous"]["originalPrompt"] == parent.originalPrompt
+    assert result.inputImages == refs
+
+
+def test_masked_edit_ignores_incompatible_animation_advice(monkeypatch):
+    monkeypatch.setattr(
+        mod,
+        "_plan_brief",
+        AsyncMock(
+            return_value=ImageBrief(
+                subject="wave", options=ImageOptions(output_format="gif", frame_count=4)
+            )
+        ),
+    )
+    result = prepare(mode="edit", has_mask=True, use_model=True)
+    assert result.params.get("output_format", "png") == "png"
+    assert "frame_count" not in result.params
+    assert "wave" in result.prompt
+    assert result.guidance == "assisted"
+
+
 def test_disconnected_planner_never_uses_a_provisional_brief(monkeypatch):
     client = _planner_stream(monkeypatch, _provisional_brief())
     result = prepare(use_model=True, options={"quality": "high"})

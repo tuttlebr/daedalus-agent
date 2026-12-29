@@ -20,7 +20,7 @@ export const ModeSegmentedControl = memo(function ModeSegmentedControl({
 }) {
   const mode = useImagePanelStore((s) => s.mode);
   const setMode = useImagePanelStore((s) => s.setMode);
-  const loading = useImagePanelStore((s) => s.loading);
+  const loading = useImagePanelStore((s) => s.loading || !!s.assetUpload);
 
   return (
     // The shared segmented control: a raised thumb on a tinted track, or a

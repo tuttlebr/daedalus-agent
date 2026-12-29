@@ -1,7 +1,7 @@
 'use client';
 
 import { IconCheck, IconHistory, IconTrash, IconX } from '@tabler/icons-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 
 import { getImageOutputMimeType } from '@/utils/app/imageModelCapabilities';
 import { useInvalidateImageHistory } from '@/utils/app/queries';
@@ -60,7 +60,16 @@ export function HistoryToggleButton() {
   );
 }
 
-export function HistoryDrawer() {
+export function HistoryDrawer({
+  pending,
+  failed,
+  retry,
+}: {
+  pending?: boolean;
+  failed?: boolean;
+  retry?: () => void;
+}) {
+  const promptId = useId();
   const open = useImagePanelStore((s) => s.historyOpen);
   const setHistoryOpen = useImagePanelStore((s) => s.setHistoryOpen);
   const history = useImagePanelStore((s) => s.history);
@@ -160,7 +169,11 @@ export function HistoryDrawer() {
           <div>
             <div className="text-sm font-medium text-primary">History</div>
             <div className="mt-0.5 text-xs text-muted md:text-[0.75rem]">
-              {history.length} saved creation{history.length === 1 ? '' : 's'}
+              {history.length || (!failed && !pending)
+                ? `${history.length} saved creation${
+                    history.length === 1 ? '' : 's'
+                  }`
+                : null}
             </div>
           </div>
           <IconButton
@@ -173,13 +186,37 @@ export function HistoryDrawer() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3">
-          {history.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-xs text-muted">
-              No saved creations yet.
+          {failed && (
+            <div
+              role="alert"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+            >
+              <span>Couldn’t refresh History.</span>
+              <button
+                type="button"
+                className="min-h-11 rounded-lg px-3 font-medium hover:bg-fill/5 focus-visible:ring-2 focus-visible:ring-focus"
+                onClick={retry}
+              >
+                Try again
+              </button>
             </div>
+          )}
+          {history.length === 0 ? (
+            failed ? null : pending ? (
+              <p
+                role="status"
+                className="p-4 text-center text-sm text-secondary"
+              >
+                Loading History…
+              </p>
+            ) : (
+              <div className="flex items-center justify-center h-full text-xs text-muted">
+                No saved creations yet.
+              </div>
+            )
           ) : (
             <div className="flex flex-col gap-2">
-              {history.map((entry) => {
+              {history.map((entry, index) => {
                 const restore = () => {
                   restoreFromHistory(entry.id);
                   setHistoryOpen(false);
@@ -201,6 +238,7 @@ export function HistoryDrawer() {
                       onClick={restore}
                       className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                       aria-label={`Restore saved ${entry.mode} creation`}
+                      aria-describedby={promptId + index}
                     >
                       <div className="flex-shrink-0 w-14 h-14 rounded-md overflow-hidden bg-panel">
                         {entry.outputImageIds[0] && (
@@ -218,18 +256,23 @@ export function HistoryDrawer() {
                           />
                         )}
                       </div>
-                      <div className="flex-1 min-w-0 pr-5">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs text-muted md:text-[9px]">
+                      <div className="flex-1 min-w-0 pr-9">
+                        <div className="flex flex-wrap items-center gap-x-2 mb-1">
+                          <span className="text-xs text-muted">
                             {entry.mode === 'edit' ? 'Edit' : 'Generate'}
                           </span>
-                          <span className="text-xs text-muted md:text-[9px]">
+                          <span className="text-xs text-muted">
                             · {entry.outputImageIds.length} image
                             {entry.outputImageIds.length !== 1 ? 's' : ''}
                           </span>
                         </div>
-                        <div className="text-xs text-secondary line-clamp-2 leading-snug">
-                          {entry.prompt || '(no prompt)'}
+                        <div
+                          id={promptId + index}
+                          className="text-xs text-secondary line-clamp-2 leading-snug"
+                        >
+                          {(entry.imageContext?.originalPrompt ??
+                            entry.prompt) ||
+                            '(no prompt)'}
                         </div>
                       </div>
                     </button>

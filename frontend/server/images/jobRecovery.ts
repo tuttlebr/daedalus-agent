@@ -1,4 +1,7 @@
-import { updateJsonAtomically } from '@/server/atomicJson';
+import {
+  updateJsonAtomically,
+  type RelatedJsonUpdate,
+} from '@/server/atomicJson';
 import { jsonGet, sessionKey } from '@/server/session/redis';
 import { randomUUID } from 'crypto';
 
@@ -54,7 +57,8 @@ export async function createRecoverableImageJob<T extends RecoverableImageJob>(
 
 export async function updateOwnedImageJob<T extends RecoverableImageJob>(
   jobId: string,
-  updates: Partial<T>,
+  updates: Partial<T> | ((job: T) => Partial<T>),
+  history?: RelatedJsonUpdate,
 ): Promise<T | null> {
   return updateJsonAtomically<T>(
     imageJobKey(jobId),
@@ -68,12 +72,13 @@ export async function updateOwnedImageJob<T extends RecoverableImageJob>(
         return null;
       return {
         ...current,
-        ...updates,
+        ...(typeof updates === 'function' ? updates(current) : updates),
         updatedAt: Date.now(),
         leaseExpiresAt: Date.now() + IMAGE_JOB_LEASE_MS,
       };
     },
     IMAGE_JOB_TTL_SECONDS,
+    { related: history },
   );
 }
 

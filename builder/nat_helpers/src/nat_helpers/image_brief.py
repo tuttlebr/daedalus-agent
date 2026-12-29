@@ -246,13 +246,26 @@ async def _plan_brief(
         + "\n\nSchema:\n"
         + json.dumps(ImageBrief.model_json_schema())
     )
+    # Storage identifiers are for authenticated lookups only. The text
+    # provider needs the order and format, including when a parent is reused.
+    references = []
+    for index, ref in enumerate(refs, start=1):
+        hint: dict[str, Any] = {"index": index}
+        if ref.get("mimeType") in (
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+        ):
+            hint["mimeType"] = ref["mimeType"]
+        references.append(hint)
     payload = {
         "request": prompt,
         "mode": mode,
-        "references": refs,
+        "references": references,
         "preserve": preserve,
         "explicitOptions": options,
-        "previous": parent.model_dump() if parent else None,
+        "previous": parent.model_dump(exclude={"inputImages"}) if parent else None,
     }
     async with AsyncOpenAI(
         api_key=key,
@@ -310,6 +323,7 @@ async def prepare_image_request(
     guidance: str = "auto",
     parent: ImageContext | None = None,
     use_model: bool = False,
+    has_mask: bool = False,
 ) -> ImageContext:
     started = time.monotonic()
     refs = refs or []
@@ -377,6 +391,8 @@ async def prepare_image_request(
         params = normalize_image_options(
             model, _inherit_settings(inherited, requested, mode), mode
         )
+        if planned and has_mask and params.get("output_format") == "gif":
+            raise ValueError("GIF animation does not support masks")
     except ValueError:
         if not planned:
             raise

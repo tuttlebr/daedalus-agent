@@ -219,9 +219,16 @@ test('image masks accept a single transparent pixel and reject opaque PNGs', asy
     mimeType: 'image/png',
     buffer: Buffer.from(pngs.sparse, 'base64'),
   });
-  await expect(
-    assets.getByRole('button', { name: 'Remove mask', exact: true }),
-  ).toBeVisible();
+  for (const name of ['Remove mask', 'Remove image 1']) {
+    const remove = assets.getByRole('button', { name, exact: true });
+    await expect(remove).toBeVisible();
+    const box = (await remove.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await expect(remove.locator('.image-status')).not.toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
+  }
   expect(uploads).toEqual([pngs.opaque, pngs.sparse]);
 });
 

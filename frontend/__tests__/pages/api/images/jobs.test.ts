@@ -56,9 +56,22 @@ vi.mock('@/server/rateLimit', () => ({
 // Keep this suite focused on the actual route/provider protocol and ownership.
 vi.mock('@/server/atomicJson', () => ({
   updateJsonAtomically: vi.fn(
-    async (key: string, update: (value: any) => any) => {
+    async (
+      key: string,
+      update: (value: any) => any,
+      _ttl: number,
+      options?: any,
+    ) => {
       const next = await update(mocks.store.get(key) ?? null);
-      if (next !== null) mocks.store.set(key, next);
+      if (next !== null) {
+        const related = options?.related;
+        if (related)
+          mocks.store.set(
+            related.key,
+            related.update(mocks.store.get(related.key)),
+          );
+        mocks.store.set(key, next);
+      }
       return next;
     },
   ),
@@ -119,6 +132,33 @@ describe('/api/images/jobs', () => {
     });
     mocks.enforceRateLimit.mockResolvedValue(true);
     vi.stubGlobal('fetch', mocks.fetch);
+  });
+
+  it('recovers an acknowledged submission only within the owning session', async () => {
+    const submissionId = '00000000-0000-4000-8000-000000000002';
+    mocks.fetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ imageIds: ['result'] }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const start = createMockReqRes('POST', { prompt: 'fixture', submissionId });
+    await handler(start.req, start.res);
+    const { jobId } = start.res.json.mock.calls[0][0];
+    await drainUntil(
+      () => mocks.store.get('image-job:' + jobId)?.status === 'completed',
+    );
+    const own = createMockReqRes('GET', {}, { submissionId });
+    await handler(own.req, own.res);
+    expect(own.res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ jobId, status: 'completed' }),
+    );
+    mocks.requireAuthenticatedUser.mockResolvedValueOnce({ username: 'bob' });
+    const foreign = createMockReqRes('GET', {}, { submissionId });
+    await handler(foreign.req, foreign.res);
+    expect(foreign.res.status).toHaveBeenCalledWith(404);
+    const invalid = createMockReqRes('GET', {}, { submissionId: 'invalid' });
+    await handler(invalid.req, invalid.res);
+    expect(invalid.res.status).toHaveBeenCalledWith(400);
   });
 
   it('honors Stop before POST and scopes the submission to its owner', async () => {
@@ -244,6 +284,32 @@ describe('/api/images/jobs', () => {
       guidance: 'auto',
       preserve: 'palette',
     });
+  });
+
+  it('publishes history before a completed status can trigger a refresh', async () => {
+    const update = vi.mocked(updateJsonAtomically).getMockImplementation()!;
+    const snapshots: unknown[] = [];
+    vi.mocked(updateJsonAtomically).mockImplementation((async (
+      ...args: any[]
+    ) => {
+      const result = await (update as any)(...args);
+      if (args[0].startsWith('image-job:') && result?.status === 'completed') {
+        snapshots.push(
+          mocks.store.get('user:alice:imagePanelHistory')?.[0]?.id,
+        );
+      }
+      return result;
+    }) as any);
+    try {
+      mocks.fetch.mockResolvedValue(new Response('{"imageIds":["final"]}'));
+      const { req, res } = createMockReqRes('POST', { prompt: 'a cat' });
+      await handler(req, res);
+      await drainUntil(() => snapshots.length === 1);
+      const key = 'image-job:' + res.json.mock.calls[0][0].jobId;
+      expect(snapshots).toEqual([mocks.store.get(key).historyEntry.id]);
+    } finally {
+      vi.mocked(updateJsonAtomically).mockImplementation(update);
+    }
   });
 
   it('preserves whitespace and lettering for an exact prompt', async () => {
@@ -413,6 +479,75 @@ describe('/api/images/jobs', () => {
     await handler(req, res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'event: partial\ndata: {"imageIds":["preview"]}\n\n',
+    'event: progress\ndata: {"imageIds":["preview"]}\n\n',
+    'data: {"imageIds":["preview"]}\n\n',
+  ])('keeps incomplete SSE out of history (%s)', async (stream) => {
+    const error = await failedJobError(
+      new Response(stream + 'data: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    );
+    expect(error).toContain('without a completed event');
+    expect(mocks.store.has('user:alice:imagePanelHistory')).toBe(false);
+  });
+
+  it('reads named SSE events with comments and no duplicated JSON type', async () => {
+    mocks.fetch.mockResolvedValue(
+      new Response(
+        [
+          ': heartbeat',
+          '',
+          'event: partial',
+          'data: {"imageId":"preview"}',
+          '',
+          'id: 2',
+          'event: completed',
+          'data: {"imageIds":',
+          'data: ["final"]}',
+          '',
+          '',
+        ].join('\r\n'),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+    const { req, res } = createMockReqRes('POST', { prompt: 'a cat' });
+    await handler(req, res);
+    const key = 'image-job:' + res.json.mock.calls[0][0].jobId;
+    await drainUntil(() => mocks.store.get(key)?.status === 'completed');
+    expect(mocks.store.get(key)).toMatchObject({
+      partialImageIds: ['preview'],
+      outputImageIds: ['final'],
+    });
+  });
+
+  it('checks the existing job index just once on uncontended admission', async () => {
+    mocks.store.set('user:alice:imageJobs', ['previous']);
+    mocks.store.set('image-job:previous', {
+      userId: 'alice',
+      status: 'completed',
+    });
+    mocks.fetch.mockResolvedValue(new Response('{"imageIds":["next"]}'));
+    const { req, res } = createMockReqRes('POST', { prompt: 'a cat' });
+    await handler(req, res);
+    const key = 'image-job:' + res.json.mock.calls[0][0].jobId;
+    await drainUntil(() => mocks.store.get(key)?.status === 'completed');
+    expect(
+      vi
+        .mocked(jsonGet)
+        .mock.calls.filter(([key]) => key === 'image-job:previous'),
+    ).toHaveLength(1);
+    // The active list should stop re-reading old payloads. Their receipts
+    // must remain readable for a client reconnecting by job ID.
+    expect(mocks.store.get('user:alice:imageJobs')).toEqual([
+      res.json.mock.calls[0][0].jobId,
+    ]);
+    const previous = createMockReqRes('GET', {}, { jobId: 'previous' });
+    await handler(previous.req, previous.res);
+    expect(previous.res.status).toHaveBeenCalledWith(200);
   });
 
   it('records streaming partials before the completed image ids', async () => {
@@ -768,22 +903,6 @@ describe('/api/images/jobs', () => {
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-    // Both requests pass the advisory pre-check before either is recorded.
-    const read = vi.mocked(jsonGet).getMockImplementation()!;
-    let arrived = 0;
-    let release!: () => void;
-    const bothChecked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    vi.mocked(jsonGet).mockImplementation(async (key: string) => {
-      const value = await read(key);
-      if (key === 'user:alice:imageJobs' && arrived < 2) {
-        arrived += 1;
-        if (arrived === 2) release();
-        await bothChecked;
-      }
-      return value;
-    });
     // Real Redis commits each index update atomically; serialize per key.
     const update = vi.mocked(updateJsonAtomically).getMockImplementation()!;
     let queue = Promise.resolve<unknown>(undefined);
@@ -808,7 +927,6 @@ describe('/api/images/jobs', () => {
       const rejected = [first.res, second.res].find(
         (res) => res.status.mock.calls[0][0] === 429,
       )!;
-      // The limit found inside the atomic index update carries the same hint.
       expect(rejected.setHeader).toHaveBeenCalledWith('Retry-After', '15');
       const index = mocks.store.get('user:alice:imageJobs') as string[];
       expect(index).toHaveLength(2);
@@ -818,7 +936,6 @@ describe('/api/images/jobs', () => {
       ).toHaveLength(2);
       await drainUntil(() => mocks.fetch.mock.calls.length === 1);
     } finally {
-      vi.mocked(jsonGet).mockImplementation(read);
       vi.mocked(updateJsonAtomically).mockImplementation(update);
     }
   });

@@ -98,6 +98,20 @@ def _png_bytes(size, color):
     return output.getvalue()
 
 
+def test_create_client_does_not_replay_image_writes(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import image_api
+
+    client = MagicMock()
+    monkeypatch.setattr(image_api, "AsyncOpenAI", client)
+    monkeypatch.setattr(image_api, "_client_cache", {})
+    for _ in range(2):
+        image_api._get_client("fixture", "http://localhost/v1")
+    client.assert_called_once()
+    assert client.call_args.kwargs["max_retries"] == 0
+
+
 class TestRouteHandlers:
     @pytest.mark.parametrize("mode", ["generate", "edit"])
     def test_missing_token_stops_before_provider_setup(self, routes, monkeypatch, mode):
@@ -226,6 +240,7 @@ class TestRouteHandlers:
             )
         assert raised.value.status_code == 400
         assert "does not support masks" in raised.value.detail
+        routes.fetch_image_from_redis.assert_not_awaited()
         provider.assert_not_awaited()
 
     def test_edit_decodes_each_unique_reference_once_and_keeps_user_order(

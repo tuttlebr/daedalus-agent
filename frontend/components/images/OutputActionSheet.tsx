@@ -11,7 +11,6 @@ import {
 import React from 'react';
 
 import { getImageUrl } from '@/utils/app/imageHandler';
-import { getImageOutputMimeType } from '@/utils/app/imageModelCapabilities';
 
 import { OptimizedImage } from '@/components/chat/OptimizedImage';
 import { ModalSurface } from '@/components/surfaces';
@@ -19,20 +18,12 @@ import { ModalSurface } from '@/components/surfaces';
 import { ImageDownloadAction } from './ImageDownloadAction';
 import { ImagePromptDetail } from './ImagePromptDetail';
 
-import type { GalleryImage, ImageRef } from '@/state/imagePanelStore';
+import {
+  generatedRef,
+  type GalleryImage,
+  type ImageRef,
+} from '@/state/imagePanelStore';
 import classNames from 'classnames';
-
-const GENERATED_SESSION_ID = 'generated';
-
-function generatedRef(
-  image: Pick<GalleryImage, 'imageId' | 'params'>,
-): ImageRef {
-  return {
-    imageId: image.imageId,
-    sessionId: GENERATED_SESSION_ID,
-    mimeType: getImageOutputMimeType(image.params),
-  };
-}
 
 interface OutputActionSheetProps {
   open: boolean;
@@ -111,7 +102,7 @@ export function OutputActionSheet({
           <div className="overflow-hidden rounded-2xl bg-control ring-1 ring-separator/70">
             <OptimizedImage
               imageRef={ref}
-              alt={image.prompt}
+              alt={image.imageContext?.originalPrompt ?? image.prompt}
               useThumbnail
               showControls={false}
               enableFullscreen={false}
@@ -119,8 +110,6 @@ export function OutputActionSheet({
               imageClassName="h-full w-full object-contain"
             />
           </div>
-
-          <ImagePromptDetail image={image} />
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <SheetAction
@@ -158,6 +147,7 @@ export function OutputActionSheet({
               className={onSendToChat ? 'col-span-2' : ''}
             />
           </div>
+          <ImagePromptDetail image={image} />
         </div>
       </section>
     </ModalSurface>

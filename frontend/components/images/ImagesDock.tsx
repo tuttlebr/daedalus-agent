@@ -1,7 +1,9 @@
 'use client';
 
-import { IconArrowUp, IconSquare } from '@tabler/icons-react';
-import React, { memo, useEffect, useRef } from 'react';
+import { IconArrowUp, IconRefresh, IconSquare } from '@tabler/icons-react';
+import React, { memo, useEffect, useRef, useState } from 'react';
+
+import { useIsMobile } from '@/hooks/useMediaQuery';
 
 import { OptimizedImage } from '@/components/chat/OptimizedImage';
 
@@ -14,6 +16,7 @@ import { useImagePanelStore, selectMode } from '@/state/imagePanelStore';
 import classNames from 'classnames';
 
 interface ImagesDockProps {
+  reconnecting?: boolean;
   onSubmit: () => void;
   /** Cancel the in-flight generation */
   onStop?: () => void;
@@ -27,6 +30,7 @@ interface ImagesDockProps {
 export const ImagesDock = memo(function ImagesDock({
   onSubmit,
   onStop,
+  reconnecting = false,
 }: ImagesDockProps) {
   const prompt = useImagePanelStore((s) => s.prompt);
   const setPrompt = useImagePanelStore((s) => s.setPrompt);
@@ -36,8 +40,14 @@ export const ImagesDock = memo(function ImagesDock({
   const mode = useImagePanelStore(selectMode);
   const inputCount = useImagePanelStore((s) => s.inputImages.length);
 
+  const upload = useImagePanelStore((s) => s.assetUpload);
+  const mobile = useIsMobile();
+  const assetError = useImagePanelStore((s) => s.assetError);
   const submitDisabled =
-    loading || !prompt.trim() || (mode === 'edit' && inputCount === 0);
+    loading ||
+    !!upload ||
+    (!reconnecting &&
+      (!prompt.trim() || (mode === 'edit' && inputCount === 0)));
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -66,6 +76,11 @@ export const ImagesDock = memo(function ImagesDock({
         )}
       >
         {mode === 'edit' && <MobileEditAssetsRow disabled={loading} />}
+        {mobile && mode === 'edit' && assetError && (
+          <p role="alert" className="px-4 pt-2 text-sm text-primary md:hidden">
+            {assetError}
+          </p>
+        )}
 
         <textarea
           ref={textareaRef}
@@ -92,9 +107,10 @@ export const ImagesDock = memo(function ImagesDock({
           )}
         />
 
-        <label className="flex items-center gap-2 px-4 py-2 text-xs text-muted">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm text-secondary">
           <input
             type="checkbox"
+            className="h-4 w-4 accent-action"
             checked={guidance === 'exact'}
             disabled={loading}
             onChange={(event) =>
@@ -106,6 +122,7 @@ export const ImagesDock = memo(function ImagesDock({
 
         <DockActionsRow
           loading={loading}
+          reconnecting={reconnecting}
           mode={mode}
           onSubmit={onSubmit}
           onStop={onStop}
@@ -118,6 +135,7 @@ export const ImagesDock = memo(function ImagesDock({
 
 interface DockActionsRowProps {
   loading: boolean;
+  reconnecting: boolean;
   mode: 'generate' | 'edit';
   onSubmit: () => void;
   onStop?: () => void;
@@ -126,6 +144,7 @@ interface DockActionsRowProps {
 
 const DockActionsRow = memo(function DockActionsRow({
   loading,
+  reconnecting,
   mode,
   onSubmit,
   onStop,
@@ -147,7 +166,7 @@ const DockActionsRow = memo(function DockActionsRow({
       </div>
 
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-        <SettingsSummary />
+        <DockStatus loading={loading} mode={mode} />
         {loading && onStop ? (
           <StopButton onClick={onStop} />
         ) : (
@@ -155,6 +174,7 @@ const DockActionsRow = memo(function DockActionsRow({
             onClick={onSubmit}
             disabled={submitDisabled}
             loading={loading}
+            reconnecting={reconnecting}
             mode={mode}
           />
         )}
@@ -211,11 +231,56 @@ function MobileEditAssetsRow({ disabled }: { disabled: boolean }) {
   );
 }
 
+function DockStatus({
+  loading,
+  mode,
+}: Pick<DockActionsRowProps, 'loading' | 'mode'>) {
+  const phase = useImagePanelStore((s) => s.generationStatus);
+  const startedAt = useImagePanelStore((s) => s.generationStartedAt);
+  const upload = useImagePanelStore((s) => s.assetUpload);
+  if (!loading && !upload) return <SettingsSummary />;
+  const label = upload
+    ? upload.kind === 'mask'
+      ? 'Uploading mask'
+      : 'Uploading images'
+    : {
+        idle: 'Checking status',
+        queued: 'Queued',
+        submitting: 'Submitting',
+        generating: mode === 'edit' ? 'Applying edit' : 'Creating image',
+        finalizing: 'Finishing',
+        stopping: 'Stopping',
+      }[phase];
+  return (
+    <span className="inline-flex items-center gap-2 text-sm text-secondary">
+      <span
+        aria-hidden="true"
+        className="h-4 w-4 shrink-0 rounded-full border-2 border-separator border-t-current motion-safe:animate-spin"
+      />
+      <span role="status">{label}</span>
+      {loading && startedAt != null && <ElapsedTime startedAt={startedAt} />}
+    </span>
+  );
+}
+
+// Only the clock needs to render for each tick. Keep it out of the live region.
+function ElapsedTime({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span aria-hidden="true" className="tabular-nums text-xs text-muted">
+      {Math.max(0, Math.floor((now - startedAt) / 1000))}s
+    </span>
+  );
+}
+
 function SettingsSummary() {
   const params = useImagePanelStore((s) => s.params);
-  // Settings read as words, not codes: "Auto" rather than "auto".
   const label = (value: string | undefined) =>
-    !value || value === 'auto' ? 'Auto' : value;
+    value ? value[0].toUpperCase() + value.slice(1) : 'Auto';
   const parts = [
     `${params.n ?? 1} image${(params.n ?? 1) === 1 ? '' : 's'}`,
     label(params.size),
@@ -237,16 +302,18 @@ function SettingsSummary() {
 }
 
 function StopButton({ onClick }: { onClick: () => void }) {
+  const stopping = useImagePanelStore((s) => s.generationStatus === 'stopping');
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label="Stop image generation"
+      disabled={stopping}
       title="Stop image generation"
       className={classNames(
         'inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold touch-manipulation',
         'bg-error/15 text-primary border border-error',
-        'transition-all hover:bg-error/25 active:scale-95',
+        'transition-colors hover:bg-error/25 active:bg-error/30 disabled:opacity-50',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
       )}
     >
@@ -260,14 +327,20 @@ function SubmitButton({
   onClick,
   disabled,
   loading,
+  reconnecting,
   mode,
 }: {
   onClick: () => void;
   disabled: boolean;
   loading: boolean;
+  reconnecting: boolean;
   mode: 'generate' | 'edit';
 }) {
-  const label = mode === 'edit' ? 'Apply edit' : 'Create';
+  const label = reconnecting
+    ? 'Check status'
+    : mode === 'edit'
+    ? 'Apply edit'
+    : 'Create';
   return (
     <button
       type="button"
@@ -276,7 +349,7 @@ function SubmitButton({
       aria-label={label}
       className={classNames(
         'inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold touch-manipulation',
-        'transition-all',
+        'transition-colors enabled:active:opacity-75',
         disabled
           ? 'bg-fill/5 text-muted cursor-not-allowed'
           : 'bg-action text-on-action hover:bg-action-hover',
@@ -302,7 +375,11 @@ function SubmitButton({
         </svg>
       ) : (
         <>
-          <IconArrowUp size={18} strokeWidth={2.5} />
+          {reconnecting ? (
+            <IconRefresh size={18} />
+          ) : (
+            <IconArrowUp size={18} strokeWidth={2.5} />
+          )}
           <span>{label}</span>
         </>
       )}

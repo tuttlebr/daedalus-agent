@@ -69,6 +69,23 @@ describe('image panel history and assets', () => {
     expect(useImagePanelStore.getState().params).not.toHaveProperty('size');
   });
 
+  it('fits inherited animation settings to edit limits without changing history or explicit drafts', () => {
+    const store = useImagePanelStore.getState();
+    const params = { output_format: 'gif' as const, frame_count: 40, n: 4 };
+    store.setGallery([{ ...output, params }]);
+    store.reuseOutputAsInput({
+      imageId: output.imageId,
+      sessionId: 'generated',
+    });
+    expect(useImagePanelStore.getState().params).toMatchObject({
+      n: 1,
+      frame_count: 16,
+    });
+    expect(params.frame_count).toBe(40);
+    store.setParam('frame_count', 17);
+    expect(useImagePanelStore.getState().params.frame_count).toBe(17);
+  });
+
   it('clears a mask if its primary input image is removed', () => {
     const store = useImagePanelStore.getState();
     store.addInputImages([

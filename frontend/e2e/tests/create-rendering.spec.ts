@@ -237,3 +237,79 @@ test('an open mobile result sheet replaces its image and contains the entire fin
     await page.unrouteAll({ behavior: 'wait' });
   }
 });
+
+test('Create shows progress over a previous result and delivers a completion that beats Stop', async ({
+  page,
+  imageIds,
+}, testInfo) => {
+  const job = jobState();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const previous = {
+    ...job,
+    id: 'history',
+    prompt: 'Previous result',
+    outputImageIds: [imageIds[0]],
+  };
+  const originals: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.startsWith('/api/generated-image/') &&
+      !url.searchParams.has('thumbnail') &&
+      !url.searchParams.has('download')
+    )
+      originals.push(url.pathname);
+  });
+  await page.route('**/api/images/history*', (route) =>
+    route.fulfill({ json: { history: [previous] } }),
+  );
+  await page.route('**/api/images/jobs*', (route) => {
+    const stopping = route.request().method() === 'DELETE';
+    const state = stopping
+      ? {
+          ...job,
+          status: 'completed',
+          cancelled: false,
+          outputImageIds: [imageIds[2]],
+        }
+      : job;
+    return route.fulfill({
+      json: route.request().url().includes('active=1')
+        ? { jobs: [job] }
+        : state,
+    });
+  });
+  await navigate(page, 'Create');
+  const tile = page.getByRole('button', {
+    name: 'Open generated image actions',
+  });
+  await expect(tile).toBeEnabled();
+  await expect(tile.getByAltText(previous.prompt)).toBeVisible();
+  const progress = page.getByText('Creating image', { exact: true });
+  await expect(progress).toBeInViewport();
+  const stop = page.getByRole('button', { name: 'Stop image generation' });
+  await expect(stop).toBeInViewport();
+  await page.screenshot({
+    path: testInfo.outputPath('create-progress.png'),
+    scale: 'css',
+  });
+  await stop.click();
+  await expect(tile.getByAltText(job.prompt)).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+  await expect(tile).toBeEnabled();
+  expect(originals).toEqual([]);
+  if (page.viewportSize()!.width >= 1024) {
+    await page.getByRole('button', { name: 'Continue editing' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Remove image 1' }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => {
+        const image = (await tile.boundingBox())!;
+        const bar = (await page.locator('.image-bottom-bar').boundingBox())!;
+        return image.y + image.height <= bar.y;
+      })
+      .toBe(true);
+  }
+});

@@ -18,7 +18,7 @@ import {
 import type { ImageContext } from '@/types/imageBrief';
 
 import { updateJsonAtomically } from '@/server/atomicJson';
-import { appendImageHistoryEntry } from '@/server/images/historyStore';
+import { imageHistoryUpdate } from '@/server/images/historyStore';
 import {
   cancelImageJob,
   createRecoverableImageJob,
@@ -39,6 +39,7 @@ import {
   cancelSubmission,
   registerSubmission,
   submissionCancelled,
+  submissionKey,
   validSubmissionId,
 } from '@/server/jobSubmission';
 import { publicBackendErrorMessage } from '@/server/publicBackendError';
@@ -59,7 +60,6 @@ export const config = {
   },
 };
 
-const MAX_USER_JOBS = 20;
 const MAX_ACTIVE_JOBS_PER_USER = 2;
 const IMAGE_TIMEOUT_MS = 330_000;
 const STREAM_PARTIAL_IMAGES = 2;
@@ -88,6 +88,7 @@ type ImageJobState = RecoverableImageJob & {
   usage?: Record<string, unknown>;
   error?: string;
   historyEntry?: ImageHistoryEntry;
+  historySaved?: boolean;
   createdAt: number;
   updatedAt: number;
   completedAt?: number;
@@ -226,20 +227,17 @@ async function rememberUserJob(userId: string, jobId: string): Promise<void> {
         ? existing.filter((id) => typeof id === 'string' && id !== jobId)
         : [];
       const jobs = await Promise.all(ids.map((id) => loadOwnedJob(id, userId)));
-      if (jobs.filter(isInProgress).length >= MAX_ACTIVE_JOBS_PER_USER) {
+      const activeIds = ids.filter((_, index) => isInProgress(jobs[index]));
+      if (activeIds.length >= MAX_ACTIVE_JOBS_PER_USER) {
         throw new ImageBackendError(
           429,
           'You already have two image jobs in progress. Wait for one to finish before starting another.',
         );
       }
-      // Keep live jobs in the bounded index even if another slot completes many
-      // short requests while an older provider call is still running.
-      const activeIds = ids.filter((_, index) => isInProgress(jobs[index]));
-      return [
-        jobId,
-        ...activeIds,
-        ...ids.filter((id) => !activeIds.includes(id)),
-      ].slice(0, MAX_USER_JOBS);
+      // Receipt and job ID lookups read the individual records directly.
+      // Drop finished IDs here to avoid loading their full prompts and
+      // history entries on every later admission or workspace visit.
+      return [jobId, ...activeIds];
     },
     IMAGE_JOB_TTL_SECONDS,
   );
@@ -256,8 +254,7 @@ function isInProgress(job: ImageJobState | null): job is ImageJobState {
   return job?.status === 'queued' || job?.status === 'running';
 }
 
-/** Queued/running jobs only: stopped, failed and completed jobs stay in the
- * bounded index for recovery lookups but must not consume admission slots. */
+/** A job can finish between admissions. Recheck its status on recovery. */
 async function loadActiveJobs(userId: string): Promise<ImageJobState[]> {
   const ids = await jsonGet(userJobsKey(userId));
   if (!Array.isArray(ids)) return [];
@@ -274,12 +271,11 @@ async function appendPartialImageIds(
   jobId: string,
   imageIds: string[],
 ): Promise<void> {
-  const current = (await jsonGet(jobKey(jobId))) as ImageJobState | null;
-  if (!current) return;
-  const partialImageIds = Array.from(
-    new Set([...current.partialImageIds, ...imageIds]),
-  );
-  await updateJobStatus(jobId, { partialImageIds });
+  await updateOwnedImageJob<ImageJobState>(jobId, (current) => ({
+    partialImageIds: Array.from(
+      new Set([...current.partialImageIds, ...imageIds]),
+    ),
+  }));
 }
 
 function createHistoryEntry(job: ImageJobState): ImageHistoryEntry {
@@ -296,14 +292,6 @@ function createHistoryEntry(job: ImageJobState): ImageHistoryEntry {
     createdAt: job.completedAt ?? Date.now(),
     ...(job.usage && { usage: job.usage }),
   };
-}
-
-async function saveHistoryEntry(
-  job: ImageJobState,
-  entry: ImageHistoryEntry,
-): Promise<void> {
-  const key = imageHistoryKey(job.userId, job.sessionId);
-  await appendImageHistoryEntry(key, entry);
 }
 
 async function imageErrorMessage(res: Response): Promise<string> {
@@ -323,43 +311,48 @@ async function imageErrorMessage(res: Response): Promise<string> {
   );
 }
 
-function parseImageStreamEvent(raw: string):
-  | (ImageGenerationResponse & {
-      type?: string;
-      event?: string;
-      imageId?: string;
-      error?: string;
-    })
-  | null {
-  const payload = raw
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('event:'))
-    .map((line) => line.replace(/^data:\s*/, ''))
-    .join('');
+type ImageStreamEvent = Partial<ImageGenerationResponse> & {
+  type?: string;
+  event?: string;
+  imageId?: string;
+  error?: string;
+};
+
+function parseImageStreamEvent(
+  raw: string,
+  ndjson: boolean,
+): ImageStreamEvent | null {
+  // The Python API names its final event in the SSE envelope only. Other
+  // producers repeat the name in JSON. A preview ID is never proof of success.
+  const lines = raw.split(/\r?\n/);
+  const name = lines
+    .find((line) => line.startsWith('event:'))
+    ?.slice(6)
+    .trim();
+  const payload = ndjson
+    ? raw.trim()
+    : lines
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n')
+        .trim();
   if (!payload || payload === '[DONE]') return null;
 
-  let event: ImageGenerationResponse & {
-    type?: string;
-    event?: string;
-    imageId?: string;
-    error?: string;
-  };
+  let event: ImageStreamEvent;
   try {
-    event = JSON.parse(payload) as ImageGenerationResponse & {
-      type?: string;
-      event?: string;
-      imageId?: string;
-      error?: string;
-    };
+    const data: unknown = JSON.parse(payload);
+    if (!isObject(data)) throw new Error();
+    event = data;
+    const type = event.type ?? event.event;
+    if (name && type && name !== type) throw new Error();
+    event.type = name || type;
   } catch {
     throw new ImageBackendError(
       502,
       'Image generation stream returned an invalid event.',
     );
   }
-  const type = event.type ?? event.event;
-  if (type === 'error') {
+  if (event.type === 'error') {
     throw new ImageBackendError(
       502,
       typeof event.error === 'string'
@@ -387,7 +380,6 @@ async function readImageBackendResponse(
       console.warn('images/jobs: backend returned a non-JSON response', {
         status: res.status,
         contentType,
-        body: text.slice(0, 2000),
       });
       throw new ImageBackendError(
         502,
@@ -398,41 +390,44 @@ async function readImageBackendResponse(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  const boundaryPattern = contentType.includes('application/x-ndjson')
-    ? /\r?\n/
-    : /\r?\n\r?\n/;
+  const ndjson = contentType.includes('application/x-ndjson');
+  const boundaryPattern = ndjson ? /\r?\n/ : /\r?\n\r?\n/;
   let buffer = '';
   let completed: ImageGenerationResponse | null = null;
 
   const handleEvent = async (raw: string) => {
-    const event = parseImageStreamEvent(raw);
+    const event = parseImageStreamEvent(raw, ndjson);
     if (!event) return;
-    const type = event.type ?? event.event;
     const imageIds = event.imageIds ?? (event.imageId ? [event.imageId] : []);
-    if (type === 'partial' && imageIds.length > 0) {
+    if (event.type === 'partial' && imageIds.length > 0) {
       await onPartial(imageIds);
-      return;
-    }
-    if (type === 'completed' || imageIds.length > 0) {
-      completed = event;
+    } else if (
+      event.type === 'completed' ||
+      (ndjson && !event.type && imageIds.length)
+    ) {
+      completed = { ...event, imageIds };
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
 
-    let boundary = boundaryPattern.exec(buffer);
-    while (boundary) {
-      await handleEvent(buffer.slice(0, boundary.index));
-      buffer = buffer.slice(boundary.index + boundary[0].length);
-      boundary = boundaryPattern.exec(buffer);
+      let boundary = boundaryPattern.exec(buffer);
+      while (boundary) {
+        await handleEvent(buffer.slice(0, boundary.index));
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        boundary = boundaryPattern.exec(buffer);
+      }
+
+      if (done) break;
     }
 
-    if (done) break;
+    if (buffer.trim()) await handleEvent(buffer);
+  } finally {
+    await reader.cancel().catch(() => {});
   }
-
-  if (buffer.trim()) await handleEvent(buffer);
   if (completed) return completed;
   throw new ImageBackendError(
     502,
@@ -513,7 +508,14 @@ async function runImageJob(
       controller.signal,
     );
 
-    if (!Array.isArray(data.imageIds) || data.imageIds.length === 0) {
+    if (
+      !Array.isArray(data.imageIds) ||
+      data.imageIds.length === 0 ||
+      data.imageIds.length > 8 ||
+      !data.imageIds.every(
+        (id) => typeof id === 'string' && IMAGE_REF_ID_PATTERN.test(id),
+      )
+    ) {
       throw new ImageBackendError(
         502,
         'Image response did not include generated image IDs.',
@@ -521,34 +523,35 @@ async function runImageJob(
     }
 
     const completedAt = Date.now();
-    const current = (await jsonGet(jobKey(jobId))) as ImageJobState | null;
-    if (!current) return;
-    const historyEntry = createHistoryEntry({
-      ...current,
-      model: data.model ?? String(payload.model ?? ''),
-      prompt: data.prompt ?? current.prompt,
-      params: data.imageContext?.params ?? current.params,
+    const result = {
+      model: data.model ?? started.model,
+      prompt: data.prompt ?? started.prompt,
+      params: data.imageContext?.params ?? started.params,
       imageContext: data.imageContext,
       outputImageIds: data.imageIds,
       usage: data.usage,
       completedAt,
-    });
-    const completed = (await updateJobStatus(jobId, {
-      status: 'completed',
-      model: data.model ?? String(payload.model ?? ''),
-      prompt: data.prompt ?? current.prompt,
-      params: data.imageContext?.params ?? current.params,
-      imageContext: data.imageContext,
-      outputImageIds: data.imageIds,
-      usage: data.usage,
-      completedAt,
+    };
+    const historyEntry = createHistoryEntry({ ...started, ...result });
+    const completion = {
+      ...result,
+      status: 'completed' as const,
       historyEntry,
-    })) as ImageJobState | null;
-    if (!completed) return;
+    };
     try {
-      await saveHistoryEntry(completed, historyEntry);
+      await updateOwnedImageJob<ImageJobState>(
+        jobId,
+        completion,
+        imageHistoryUpdate(
+          imageHistoryKey(started.userId, started.sessionId),
+          historyEntry,
+        ),
+      );
     } catch (error) {
+      // A damaged or busy history must not strand an already generated
+      // image. The lease still fences this fallback against a racing Stop.
       console.warn('images/jobs history save failed:', error);
+      await updateJobStatus(jobId, { ...completion, historySaved: false });
     }
   } catch (error) {
     const current = (await jsonGet(jobKey(jobId)).catch(
@@ -694,26 +697,7 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
     const built = buildPayload(body, mode, userId, sessionId);
     if (!(await enforceRateLimit(res, IMAGE_JOB_RATE_LIMIT, userId))) return;
 
-    const activeJobs = await loadActiveJobs(userId);
-    if (activeJobs.length >= MAX_ACTIVE_JOBS_PER_USER) {
-      res.setHeader('Retry-After', ACTIVE_JOB_RETRY_AFTER_SECONDS);
-      return res.status(429).json({
-        error:
-          'You already have two image jobs in progress. Wait for one to finish before starting another.',
-      });
-    }
-
     const jobId = randomUUID();
-    if (submissionId) {
-      const submission = await registerSubmission(
-        'image',
-        userId,
-        submissionId,
-        jobId,
-      );
-      if (submission.cancelled)
-        return res.status(200).json({ jobId, status: 'cancelled' });
-    }
     const now = Date.now();
     const status: ImageJobState = {
       jobId,
@@ -735,7 +719,21 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
 
     await saveJobStatus(status);
     try {
+      // Admit once, inside the atomic index update. Register only admitted
+      // submissions so a 429 does not consume a browser's submission ID.
       await rememberUserJob(userId, jobId);
+      if (submissionId) {
+        const submission = await registerSubmission(
+          'image',
+          userId,
+          submissionId,
+          jobId,
+        );
+        if (submission.cancelled) {
+          await jsonDel(jobKey(jobId));
+          return res.status(200).json({ jobId, status: 'cancelled' });
+        }
+      }
     } catch (error) {
       await jsonDel(jobKey(jobId)).catch(() => {});
       throw error;
@@ -764,8 +762,6 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
     );
   } catch (error) {
     const statusCode = statusCodeForError(error);
-    // An active-job limit can also be found inside the atomic job index
-    // update; it carries the same retry hint as the check above.
     if (statusCode === 429) {
       res.setHeader('Retry-After', ACTIVE_JOB_RETRY_AFTER_SECONDS);
     }
@@ -815,7 +811,18 @@ async function handleGet(req: NextApiRequest, res: NextApiResponse) {
   if (!session) return;
 
   const userId = session.username;
-  const { jobId, active } = req.query;
+  const { submissionId, active } = req.query;
+  let { jobId } = req.query;
+  // An interrupted POST can have reached the provider already. Resolve its
+  // receipt within the signed-in user's namespace, even after completion.
+  if (submissionId !== undefined) {
+    if (!validSubmissionId(submissionId))
+      return res.status(400).json({ error: 'Invalid submission ID' });
+    const receipt = await jsonGet(submissionKey('image', userId, submissionId));
+    if (!receipt?.jobId)
+      return res.status(404).json({ error: 'Job not found' });
+    jobId = receipt.jobId;
+  }
   if (typeof jobId === 'string' && jobId) {
     const status = await loadOwnedJob(jobId, userId);
     if (!status) return res.status(404).json({ error: 'Job not found' });

@@ -60,6 +60,8 @@ export interface StoredImage {
 export interface StoreImageResult {
   imageId: string;
   mimeType: string;
+  width?: number;
+  height?: number;
 }
 
 class UnsupportedImageError extends Error {
@@ -338,16 +340,23 @@ async function processImage(
 
     if (width > THUMBNAIL_MAX_SIZE || height > THUMBNAIL_MAX_SIZE) {
       try {
-        const thumbnailBuffer = await sharp(editBuffer)
-          .resize(THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE, {
+        const preview = sharp(editBuffer).resize(
+          THUMBNAIL_MAX_SIZE,
+          THUMBNAIL_MAX_SIZE,
+          {
             fit: 'inside',
             withoutEnlargement: true,
-          })
-          .jpeg({ quality: THUMBNAIL_QUALITY })
-          .toBuffer();
+          },
+        );
+        // Preserve transparency in the mask overlay. JPEG flattens the area
+        // to edit and makes it indistinguishable from an opaque black mask.
+        const thumbnailBuffer = await (editMetadata.hasAlpha
+          ? preview.png()
+          : preview.jpeg({ quality: THUMBNAIL_QUALITY })
+        ).toBuffer();
 
         thumbnail = thumbnailBuffer.toString('base64');
-        thumbnailMimeType = 'image/jpeg';
+        thumbnailMimeType = editMetadata.hasAlpha ? 'image/png' : 'image/jpeg';
         console.log(
           `Generated thumbnail: ${width}x${height} -> ${THUMBNAIL_MAX_SIZE}px max, ${thumbnailBuffer.length} bytes`,
         );
@@ -418,7 +427,13 @@ export async function storeImage(
 
   await jsonSetWithExpiry(key, imageData, IMAGE_EXPIRY_SECONDS);
 
-  return { imageId, mimeType: processed.mimeType };
+  // The edit derivative has already been oriented and measured by Sharp.
+  return {
+    imageId,
+    mimeType: processed.mimeType,
+    width: processed.width,
+    height: processed.height,
+  };
 }
 
 // A record holds the original plus edit, VLM and thumbnail derivatives (about

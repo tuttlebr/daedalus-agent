@@ -55,6 +55,7 @@ interface OptimizedImageProps {
   imageClassName?: string;
   showLoadingPlaceholder?: boolean;
   onLoad?: () => void;
+  onError?: () => void;
   useThumbnail?: boolean; // Default true - use thumbnail for display
   /** Consumers with their own inspector should not render a second action bar. */
   showControls?: boolean;
@@ -71,6 +72,7 @@ const ImageView = memo(
     imageClassName,
     showLoadingPlaceholder = true,
     onLoad,
+    onError,
     useThumbnail = true, // Use thumbnail by default for better performance
     showControls = true,
     enableFullscreen = true,
@@ -88,6 +90,11 @@ const ImageView = memo(
     const imgRef = useRef<HTMLImageElement>(null);
     const observerRef = useRef<IntersectionObserver | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const errorHandler = useRef(onError);
+    errorHandler.current = onError;
+    useEffect(() => {
+      if (error) errorHandler.current?.();
+    }, [error]);
     const [retryAttempt, setRetryAttempt] = useState(0);
 
     // Get the image source - use blob URL if available, otherwise fallback
@@ -424,6 +431,7 @@ const ImageView = memo(
       prevProps.imageClassName === nextProps.imageClassName &&
       prevProps.showLoadingPlaceholder === nextProps.showLoadingPlaceholder &&
       prevProps.onLoad === nextProps.onLoad &&
+      prevProps.onError === nextProps.onError &&
       prevProps.alt === nextProps.alt
     );
   },

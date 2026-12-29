@@ -155,6 +155,13 @@ face, specify whose face and what to change. For example, “Make the person
 on the left smile” asks for a change to that expression alone. The prompt
 guides the model but cannot guarantee identical pixels.
 
+The Create workspace has its own request path. The frontend submits an
+authenticated image job, then calls `/v1/images/generate` or `/v1/images/edit`.
+The image API loads owned input bytes from Redis and sends them to the
+configured image endpoint. The optional text planner sees ordered reference
+numbers and known formats. Storage IDs and account or session identifiers
+stay out of its reference list and prior image context.
+
 Create prepares the same brief with one streaming Responses call. The
 text model must finish successfully before Create uses the brief. A final
 snapshot can replace earlier text. `IMAGE_PROMPT_MODEL`,
@@ -172,6 +179,15 @@ precedence over recommendations. Create supports Sunburst's `xhigh` and `max`
 qualities. Chat always uses `auto`. The shared capability check drops legacy
 input fidelity, validates dimensions, and preserves alpha through PNG/WebP
 output. Invalid explicit settings are rejected before preparation.
+An explicit GIF request with a mask fails before image processing. If the
+planner suggests GIF for a masked edit, Create discards the suggested options
+and keeps the user's edit settings.
+
+The dedicated image client disables automatic SDK retries. A failed response
+can arrive after the provider has accepted a billable request. Check the
+original job or History before starting another one. Streaming previews have
+their own image IDs. Only the final IDs from the SSE `completed` event or a
+finished JSON response belong in History.
 
 Both paths support GPT Image 2.6 Sunburst's `complexity` control. Lower values
 can suit focused edits; higher values can help with dense text and complex

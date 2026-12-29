@@ -1,13 +1,13 @@
 'use client';
 
 import { IconPaperclip, IconX } from '@tabler/icons-react';
-import React, { memo, useCallback, useRef, useState } from 'react';
+import React, { memo, useCallback, useRef } from 'react';
 
 import { readFileAsBase64 } from '@/utils/app/fileBase64';
 import { uploadImage } from '@/utils/app/imageHandler';
 
 import { OptimizedImage } from '@/components/chat/OptimizedImage';
-import { IconButton, Popover } from '@/components/primitives';
+import { Popover } from '@/components/primitives';
 
 import { DockIconTrigger } from './PresetsPopover';
 
@@ -23,7 +23,7 @@ interface LocalImageMetadata {
   hasAlpha?: boolean;
 }
 
-async function readImageFileMetadata(file: File): Promise<LocalImageMetadata> {
+async function readMaskMetadata(file: File): Promise<LocalImageMetadata> {
   if (typeof window === 'undefined') return {};
 
   const url = URL.createObjectURL(file);
@@ -37,44 +37,45 @@ async function readImageFileMetadata(file: File): Promise<LocalImageMetadata> {
 
     const width = img.naturalWidth;
     const height = img.naturalHeight;
-    let hasAlpha: boolean | undefined =
-      file.type === 'image/png' || file.type === 'image/webp'
-        ? undefined
-        : false;
-
-    if (file.type === 'image/png' || file.type === 'image/webp') {
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (ctx) {
-        hasAlpha = false;
-        ctx.drawImage(img, 0, 0);
-        const data = ctx.getImageData(0, 0, width, height).data;
-        const pixelCount = width * height;
-        for (let pixel = 0; pixel < pixelCount; pixel++) {
-          if (data[pixel * 4 + 3] < 255) {
-            hasAlpha = true;
-            break;
-          }
-        }
+    // Use a short strip even for large masks. A full-size second canvas
+    // and RGBA copy can exhaust a phone's memory. Inspect every alpha byte.
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.min(height, 128);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx || !width || !height) throw new Error('Unable to read mask.');
+    for (let y = 0; y < height; y += canvas.height) {
+      const rows = Math.min(canvas.height, height - y);
+      ctx.clearRect(0, 0, width, rows);
+      ctx.drawImage(img, 0, y, width, rows, 0, 0, width, rows);
+      const pixels = ctx.getImageData(0, 0, width, rows).data;
+      for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+        if (pixels[alpha] < 255) return { width, height, hasAlpha: true };
       }
     }
-
-    return { width, height, hasAlpha };
+    return { width, height, hasAlpha: false };
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-async function safeReadImageFileMetadata(
-  file: File,
-): Promise<LocalImageMetadata> {
-  try {
-    return await readImageFileMetadata(file);
-  } catch {
-    return {};
-  }
+// Limit simultaneous FileReader/base64 buffers and server transcodes. A
+// selected batch can contain sixteen full-resolution 30 MiB photos.
+const UPLOAD_CONCURRENCY = 2;
+
+function beginUpload(kind: 'images' | 'mask') {
+  const state = useImagePanelStore.getState();
+  if (state.assetUpload || state.loading) return null;
+  const upload = { kind };
+  useImagePanelStore.setState({ assetUpload: upload, assetError: null });
+  const current = () => useImagePanelStore.getState().assetUpload === upload;
+  return {
+    current,
+    finish(error: string | null) {
+      if (current())
+        useImagePanelStore.setState({ assetUpload: null, assetError: error });
+    },
+  };
 }
 
 async function ingest(
@@ -88,8 +89,8 @@ async function ingest(
     sessionId: r.sessionId ?? '',
     userId: r.userId,
     mimeType: r.mimeType,
-    width: metadata.width,
-    height: metadata.height,
+    width: r.width ?? metadata.width,
+    height: r.height ?? metadata.height,
     hasAlpha: metadata.hasAlpha,
   };
 }
@@ -160,12 +161,14 @@ export function EditAssetsPanel({
   const clearInputImages = useImagePanelStore((s) => s.clearInputImages);
   const maskImage = useImagePanelStore((s) => s.maskImage);
   const setMaskImage = useImagePanelStore((s) => s.setMaskImage);
+  const assetError = useImagePanelStore((s) => s.assetError);
+  const busy = useImagePanelStore((s) => !!s.assetUpload) || disabled;
 
   return (
     <div
       className={classNames(
         layout === 'panel'
-          ? 'grid gap-4 border-b border-separator/70 bg-app/80 p-3 md:grid-cols-[minmax(0,1fr)_260px]'
+          ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4 border-b border-separator/70 bg-app/80 p-3'
           : 'p-4',
       )}
     >
@@ -174,13 +177,12 @@ export function EditAssetsPanel({
         onAdd={addInputImages}
         onRemove={removeInputImage}
         onClear={clearInputImages}
-        disabled={disabled}
-        layout={layout}
+        disabled={busy}
       />
       <div
         className={classNames(
           layout === 'panel'
-            ? 'border-t border-separator/70 pt-4 md:border-l md:border-t-0 md:pl-4 md:pt-0'
+            ? 'min-w-0'
             : 'mt-4 border-t border-separator/70 pt-4',
         )}
       >
@@ -188,9 +190,14 @@ export function EditAssetsPanel({
           firstImage={inputImages[0] ?? null}
           mask={maskImage}
           onChange={setMaskImage}
-          disabled={disabled}
+          disabled={busy}
         />
       </div>
+      {assetError && (
+        <p role="alert" className="col-span-full mt-2 text-sm text-primary">
+          {assetError}
+        </p>
+      )}
     </div>
   );
 }
@@ -201,71 +208,55 @@ function InputsSection({
   onRemove,
   onClear,
   disabled,
-  layout,
 }: {
   images: ImageRef[];
   onAdd: (refs: ImageRef[]) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
   disabled?: boolean;
-  layout: 'panel' | 'popover';
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const uploading = useImagePanelStore((s) => s.assetUpload?.kind === 'images');
   const handleFiles = useCallback(
-    async (files: FileList | null) => {
-      if (!files || files.length === 0) return;
-      setError(null);
-      const remaining = Math.max(0, MAX_INPUTS - images.length);
-      const accepted = Array.from(files).slice(0, remaining);
-      if (accepted.length === 0) {
-        setError(`Maximum ${MAX_INPUTS} images`);
-        return;
-      }
-      const validated = accepted.map((file) => ({
-        file,
-        validation: validateFileSize(file, 'image'),
-      }));
-      const validFiles = validated
-        .filter(({ validation }) => validation.valid)
-        .map(({ file }) => file);
-      const firstSizeError = validated.find(
-        ({ validation }) => !validation.valid,
-      )?.validation.error;
-      if (validFiles.length === 0) {
-        setError(firstSizeError ?? 'Image exceeds the upload limit.');
-        return;
-      }
-      setUploading(true);
+    async (files: File[]) => {
+      if (!files.length) return;
+      const upload = beginUpload('images');
+      if (!upload) return;
+      let error: string | null = null;
       try {
-        const results = await Promise.allSettled(
-          validFiles.map(async (file) =>
-            ingest(file, await safeReadImageFileMetadata(file)),
-          ),
-        );
-        const refs = results
-          .filter(
-            (result): result is PromiseFulfilledResult<ImageRef> =>
-              result.status === 'fulfilled',
-          )
-          .map((result) => result.value);
-        if (refs.length > 0) onAdd(refs);
-        const failures = results.length - refs.length;
-        if (failures > 0) {
-          setError(
-            `${failures} image${failures === 1 ? '' : 's'} failed to upload.`,
+        const remaining = Math.max(0, MAX_INPUTS - images.length);
+        const valid = files.filter((file) => {
+          const check = validateFileSize(file, 'image');
+          if (!check.valid)
+            error ??= check.error ?? 'Image exceeds the upload limit.';
+          return check.valid;
+        });
+        const accepted = valid.slice(0, remaining);
+        const refs: ImageRef[] = [];
+        for (let i = 0; i < accepted.length; i += UPLOAD_CONCURRENCY) {
+          if (!upload.current()) return;
+          const batch = accepted.slice(i, i + UPLOAD_CONCURRENCY);
+          const results = await Promise.allSettled(
+            batch.map((file) => ingest(file)),
           );
-        } else if (firstSizeError) {
-          setError(firstSizeError);
-        } else if (files.length > accepted.length) {
-          setError(`Added ${accepted.length}; maximum ${MAX_INPUTS} images.`);
+          for (const result of results) {
+            if (result.status === 'fulfilled') refs.push(result.value);
+          }
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Upload failed');
+        if (!upload.current()) return;
+        if (refs.length) onAdd(refs);
+        const failures = accepted.length - refs.length;
+        if (failures) {
+          error = `${failures} image${
+            failures === 1 ? '' : 's'
+          } failed to upload. Check the image order before editing.`;
+        } else if (valid.length > remaining) {
+          error = `Added ${refs.length} images. You can use up to ${MAX_INPUTS}.`;
+        }
+      } catch {
+        error = 'Couldn’t upload images. Try again.';
       } finally {
-        setUploading(false);
+        upload.finish(error);
       }
     },
     [images.length, onAdd],
@@ -281,7 +272,8 @@ function InputsSection({
           <button
             type="button"
             onClick={onClear}
-            className="min-h-11 rounded-lg px-2 text-xs text-muted transition-colors hover:bg-fill/5 hover:text-primary md:min-h-8 md:text-[0.75rem]"
+            disabled={disabled}
+            className="min-h-11 rounded-lg px-2 text-xs text-muted transition-colors hover:bg-fill/5 hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
           >
             Clear
           </button>
@@ -289,20 +281,14 @@ function InputsSection({
       </div>
 
       {images.length > 0 && (
-        <div
-          className={classNames(
-            'mb-2 grid gap-1.5',
-            layout === 'panel'
-              ? 'grid-cols-4 sm:grid-cols-6 lg:grid-cols-8'
-              : 'grid-cols-3 md:grid-cols-4',
-          )}
-        >
+        <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,4.5rem),1fr))] gap-2">
           {images.map((ref, idx) => (
             <Thumb
               key={ref.imageId}
               index={idx + 1}
               imageRef={ref}
               onRemove={() => onRemove(ref.imageId)}
+              disabled={disabled}
             />
           ))}
         </div>
@@ -313,7 +299,11 @@ function InputsSection({
         type="file"
         accept="image/*,.heic,.heif,image/heic,image/heif"
         multiple
-        onChange={(e) => handleFiles(e.target.files)}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          void handleFiles(files);
+        }}
         disabled={disabled}
         className="hidden"
       />
@@ -322,7 +312,7 @@ function InputsSection({
         onClick={() => fileInputRef.current?.click()}
         disabled={disabled || uploading || images.length >= MAX_INPUTS}
         className={classNames(
-          'min-h-11 w-full rounded-md py-2 text-xs md:min-h-9',
+          'min-h-11 w-full rounded-lg py-2 text-sm focus-visible:ring-2 focus-visible:ring-focus',
           'border border-dashed border-separator/70',
           'text-muted hover:text-primary hover:border-separator/70 hover:bg-fill/5',
           'transition-colors',
@@ -338,10 +328,8 @@ function InputsSection({
       </button>
       <p className="mt-2 text-xs leading-relaxed text-muted md:text-[0.75rem]">
         Reference uploaded images in your prompt as Image&nbsp;1, Image&nbsp;2,
-        … Up to 30 MB each; full resolution is preserved.
+        … Each image can be up to 30 MB.
       </p>
-
-      {error && <p className="text-xs text-primary mt-2">{error}</p>}
     </div>
   );
 }
@@ -358,18 +346,17 @@ function MaskSection({
   disabled?: boolean;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const uploading = useImagePanelStore((s) => s.assetUpload?.kind === 'mask');
   const gifOutput = useImagePanelStore((s) => s.params.output_format === 'gif');
   const primaryImageIsPng = firstImage?.mimeType?.toLowerCase() === 'image/png';
   const canAttachMask = Boolean(firstImage && primaryImageIsPng && !gifOutput);
 
   const handleFiles = useCallback(
-    async (files: FileList | null) => {
-      const file = files?.[0];
+    async (file?: File) => {
       if (!file) return;
-      setError(null);
-      setUploading(true);
+      const upload = beginUpload('mask');
+      if (!upload) return;
+      let error: string | null = null;
       try {
         if (useImagePanelStore.getState().params.output_format === 'gif') {
           throw new Error('GIF animation does not support masks.');
@@ -380,10 +367,11 @@ function MaskSection({
             validation.error ?? 'Image exceeds the upload limit.',
           );
         }
-        const metadata = await readImageFileMetadata(file);
         if (file.type !== 'image/png') {
           throw new Error('Use a PNG mask with transparent pixels.');
         }
+        const metadata = await readMaskMetadata(file);
+        if (!upload.current()) return;
         if (metadata.hasAlpha === false) {
           throw new Error('Mask must include transparent pixels.');
         }
@@ -400,6 +388,7 @@ function MaskSection({
           );
         }
         const ref = await ingest(file, metadata);
+        if (!upload.current()) return;
         if (useImagePanelStore.getState().params.output_format === 'gif') {
           throw new Error('GIF animation does not support masks.');
         }
@@ -415,9 +404,9 @@ function MaskSection({
         }
         onChange(ref);
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Upload failed');
+        error = e instanceof Error ? e.message : 'Upload failed';
       } finally {
-        setUploading(false);
+        upload.finish(error);
       }
     },
     [firstImage, onChange],
@@ -435,7 +424,7 @@ function MaskSection({
         </p>
       )}
       {mask ? (
-        <div>
+        <div className="flex flex-wrap gap-3">
           <div className="relative group w-24 h-24 rounded-md overflow-hidden bg-panel ring-1 ring-separator/70">
             <OptimizedImage
               imageRef={{
@@ -445,17 +434,16 @@ function MaskSection({
               }}
               alt="Mask for Image 1"
               useThumbnail
-              className="w-full h-full object-contain"
+              className="h-full w-full"
+              imageClassName="h-full w-full object-contain"
+              showControls={false}
+              enableFullscreen={false}
             />
-            <div className="absolute top-1 right-1 opacity-100 transition-opacity touch-action-controls md:opacity-0 md:group-hover:opacity-100">
-              <IconButton
-                icon={<IconX size={12} />}
-                onClick={() => onChange(null)}
-                variant="danger"
-                size="xs"
-                aria-label="Remove mask"
-              />
-            </div>
+            <RemoveAsset
+              label="Remove mask"
+              onRemove={() => onChange(null)}
+              disabled={disabled}
+            />
           </div>
           {firstImage && <MaskOverlayPreview image={firstImage} mask={mask} />}
         </div>
@@ -465,7 +453,11 @@ function MaskSection({
             ref={fileInputRef}
             type="file"
             accept="image/png"
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              void handleFiles(file);
+            }}
             disabled={disabled || !canAttachMask}
             className="hidden"
           />
@@ -474,11 +466,11 @@ function MaskSection({
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled || uploading || !canAttachMask}
             className={classNames(
-              'min-h-11 w-full rounded-md py-2 text-xs md:min-h-9',
+              'min-h-11 w-full rounded-lg py-2 text-sm focus-visible:ring-2 focus-visible:ring-focus',
               'border border-dashed border-separator/70',
               'text-muted hover:text-primary hover:border-separator/70 hover:bg-fill/5',
               'transition-colors',
-              (disabled || uploading || !firstImage) &&
+              (disabled || uploading || !canAttachMask) &&
                 'opacity-40 cursor-not-allowed',
             )}
           >
@@ -496,12 +488,11 @@ function MaskSection({
             {!firstImage
               ? 'Add a PNG source image first. Masks use transparent PNGs.'
               : !primaryImageIsPng
-              ? 'Masks use transparent PNGs, so Image 1 must also be PNG. Replace or reorder the source image first.'
+              ? 'Masks use transparent PNGs, so Image 1 must also be PNG. Replace Image 1 first.'
               : 'Transparent PNG, same dimensions as Image 1. Transparent areas guide the edit.'}
           </p>
         </>
       )}
-      {error && <p className="text-xs text-primary mt-2">{error}</p>}
     </div>
   );
 }
@@ -514,7 +505,7 @@ function MaskOverlayPreview({
   mask: ImageRef;
 }) {
   return (
-    <div className="mt-2">
+    <div className="w-24">
       <div className="relative h-24 w-24 overflow-hidden rounded-md bg-panel ring-1 ring-separator/70">
         <OptimizedImage
           imageRef={{
@@ -524,18 +515,26 @@ function MaskOverlayPreview({
           }}
           alt="Image 1 mask preview"
           useThumbnail
-          className="h-full w-full object-cover"
+          className="h-full w-full"
+          imageClassName="h-full w-full object-contain"
+          showControls={false}
+          enableFullscreen={false}
         />
-        <OptimizedImage
-          imageRef={{
-            imageId: mask.imageId,
-            sessionId: mask.sessionId,
-            mimeType: mask.mimeType ?? 'image/png',
-          }}
-          alt=""
-          useThumbnail
-          className="absolute inset-0 h-full w-full object-cover opacity-50 mix-blend-screen"
-        />
+        <div className="absolute inset-0 opacity-50 mix-blend-screen">
+          <OptimizedImage
+            imageRef={{
+              imageId: mask.imageId,
+              sessionId: mask.sessionId,
+              mimeType: mask.mimeType ?? 'image/png',
+            }}
+            alt=""
+            useThumbnail
+            className="h-full w-full"
+            imageClassName="h-full w-full object-contain"
+            showControls={false}
+            enableFullscreen={false}
+          />
+        </div>
       </div>
       <p className="mt-1 text-xs leading-snug text-muted md:text-[0.75rem]">
         Mask applies to Image 1.
@@ -548,7 +547,9 @@ function Thumb({
   index,
   imageRef,
   onRemove,
+  disabled,
 }: {
+  disabled?: boolean;
   index: number;
   imageRef: ImageRef;
   onRemove: () => void;
@@ -563,20 +564,43 @@ function Thumb({
         }}
         alt={`Image ${index}`}
         useThumbnail
-        className="w-full h-full object-cover"
+        className="h-full w-full"
+        imageClassName="h-full w-full object-contain"
+        showControls={false}
+        enableFullscreen={false}
       />
-      <div className="absolute inset-x-0 top-0 px-1.5 py-0.5 bg-black/60 text-white text-[9px] font-medium">
-        Image {index}
-      </div>
-      <div className="absolute top-0.5 right-0.5 opacity-100 transition-opacity touch-action-controls md:opacity-0 md:group-hover:opacity-100">
-        <IconButton
-          icon={<IconX size={10} />}
-          onClick={onRemove}
-          variant="danger"
-          size="xs"
-          aria-label={`Remove image ${index}`}
-        />
-      </div>
+      <span className="image-status absolute bottom-1 left-1 rounded-md px-1.5 py-0.5 text-xs font-medium">
+        {index}
+      </span>
+      <RemoveAsset
+        label={`Remove image ${index}`}
+        onRemove={onRemove}
+        disabled={disabled}
+      />
     </div>
+  );
+}
+
+function RemoveAsset({
+  label,
+  onRemove,
+  disabled,
+}: {
+  label: string;
+  onRemove: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={label}
+      disabled={disabled}
+      className="absolute right-0 top-0 grid h-11 w-11 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50"
+    >
+      <span className="image-status grid h-6 w-6 place-items-center rounded-full">
+        <IconX size={16} aria-hidden="true" />
+      </span>
+    </button>
   );
 }

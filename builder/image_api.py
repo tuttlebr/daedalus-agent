@@ -58,6 +58,7 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 _SIGNING_ERROR = "Image signing is unavailable. Try again later."
+_GIF_MASK_ERROR = "GIF animation does not support masks. Remove the mask or choose PNG, JPEG, or WebP."
 
 router = APIRouter(prefix="/v1/images", tags=["images"])
 
@@ -248,7 +249,13 @@ def _get_client(api_key: str, base_url: str | None) -> AsyncOpenAI:
     cache_key = f"{base_url or ''}|{api_key}"
     client = _client_cache.get(cache_key)
     if client is None:
-        kwargs: dict[str, Any] = {"api_key": api_key, "timeout": 300.0}
+        # A timeout or a 5xx can arrive after the provider accepted a billable
+        # write. Only the user can decide to submit another image job.
+        kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "timeout": 300.0,
+            "max_retries": 0,
+        }
         if base_url:
             kwargs["base_url"] = base_url
         client = AsyncOpenAI(**kwargs)
@@ -534,6 +541,8 @@ async def edit(
     ] = None,
 ) -> ImageResponse | StreamingResponse:
     user_id = _require_trusted_user(x_user_id, x_daedalus_internal_token)
+    if req.maskRef is not None and req.output_format == "gif":
+        raise HTTPException(status_code=400, detail=_GIF_MASK_ERROR)
     model, api_key, base_url = _config_for("AUGMENTATION")
     client = _get_client(api_key, base_url)
     redis_client = _get_redis()
@@ -638,6 +647,7 @@ async def edit(
             mode="edit",
             options=options,
             refs=[ref.model_dump(exclude_none=True) for ref in req.imageRefs],
+            has_mask=mask_file is not None,
             brief=req.brief,
             preserve=req.preserve,
             guidance=req.guidance,
@@ -650,10 +660,7 @@ async def edit(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     options = context.params
     if options.get("output_format") == "gif" and mask_file is not None:
-        raise HTTPException(
-            status_code=400,
-            detail="GIF animation does not support masks; remove the mask or choose PNG, JPEG, or WebP",
-        )
+        raise HTTPException(status_code=400, detail=_GIF_MASK_ERROR)
     if (
         req.stream
         and options.get("n", 1) == 1

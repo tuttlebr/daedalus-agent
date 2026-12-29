@@ -12,6 +12,13 @@ import {
 import { describe, expect, it } from 'vitest';
 
 describe('image model capabilities', () => {
+  it('retains every size offered by the picker through validation', () => {
+    for (const size of getImageModelCapabilities(DEFAULT_IMAGE_MODEL).sizes) {
+      expect(cleanImageParamsForModel({ size }).size).toBe(size);
+      expect(validateImageParamsForSubmit({ size }).valid).toBe(true);
+    }
+  });
+
   it('supports GIF settings in both modes and clears them for still output', () => {
     const params = {
       output_format: 'gif' as const,

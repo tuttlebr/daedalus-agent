@@ -135,7 +135,16 @@ interface uses Tabler icons.
   The gallery uses fewer columns when space is tight. Its captions have a
   dark backing under every line, even on a white image. Custom image dimensions
   retain visible labels and associate validation feedback with both inputs.
-  If a memory fails to save, the editor shows the error and keeps the draft
+- Create keeps progress next to Stop while the previous result is available.
+  Announce phase changes and keep the elapsed clock outside the live region.
+  Respect Reduce Motion. Keep the last decoded preview visible during the
+  transition to the final image. If its thumbnail fails, keep the original
+  image actions available. The inspector and action sheet use the same labels
+  and disclose the submitted prompt and effective settings on demand.
+- Edit keeps inputs in selection order and binds the mask to Image 1.
+  Preserve alpha in mask and output previews. Give removal controls a
+  44-point target and a contrasting backing over the image.
+- If a memory fails to save, the editor shows the error and keeps the draft
   available for retry.
 - Conversation selection and row actions are separate native buttons. Canceling
   a rename returns focus without dismissing the history drawer. Autonomy dates

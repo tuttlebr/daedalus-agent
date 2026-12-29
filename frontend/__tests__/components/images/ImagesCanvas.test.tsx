@@ -62,8 +62,6 @@ describe('progressive output rendering', () => {
           images={[image]}
           loading={!!image.partial}
           expectedCount={1}
-          generationStatus={image.partial ? 'generating' : 'idle'}
-          elapsedMs={1000}
           selectedImageId={null}
           onSelectImage={() => {}}
         />,
@@ -109,6 +107,18 @@ describe('progressive output rendering', () => {
       'preview-thumb',
       'blob:preview',
     );
+  });
+
+  it('keeps original actions reachable if the final thumbnail fails', async () => {
+    await render(output('draft', true));
+    await load('draft');
+    mocks.fetch.mockRejectedValueOnce(new Error('thumbnail unavailable'));
+    await render(output('final'));
+    const button = container.querySelector('button')!;
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-busy')).toBe('false');
+    expect(container.textContent).not.toContain('Loading final image');
+    expect(container.querySelector('img[alt="draft"]')).toBeNull();
   });
 
   it('does not replace a visible preview with an obsolete pending revision', async () => {

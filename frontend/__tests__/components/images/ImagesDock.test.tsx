@@ -24,6 +24,7 @@ describe('mobile Create dock', () => {
       inputImages: [],
       maskImage: null,
       loading: false,
+      assetUpload: null,
     });
   });
 
@@ -31,6 +32,36 @@ describe('mobile Create dock', () => {
     document.body.innerHTML = '';
     vi.clearAllMocks();
   });
+
+  it.each(['images', 'mask'] as const)(
+    'waits for %s before allowing an edit',
+    (kind) => {
+      useImagePanelStore.setState({
+        prompt: 'fixture',
+        inputImages: [{ imageId: 'source', sessionId: 's' }],
+        assetUpload: { kind },
+      });
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      const submit = vi.fn();
+      act(() => root.render(<ImagesDock onSubmit={submit} />));
+      try {
+        const button = container.querySelector<HTMLButtonElement>(
+          '[aria-label="Apply edit"]',
+        )!;
+        expect(button.disabled).toBe(true);
+        expect(
+          container.querySelector('[role="status"]')?.textContent,
+        ).toContain('Uploading');
+        act(() => button.click());
+        expect(submit).not.toHaveBeenCalled();
+        act(() => useImagePanelStore.setState({ assetUpload: null }));
+        expect(button.disabled).toBe(false);
+      } finally {
+        act(() => root.unmount());
+      }
+    },
+  );
 
   it('keeps Stop enabled even when the draft is not valid for submission', () => {
     useImagePanelStore.setState({ loading: true, prompt: '', inputImages: [] });

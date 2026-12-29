@@ -27,7 +27,7 @@ export async function uploadImage(
   mimeType: string = 'image/jpeg',
   signal?: AbortSignal,
   owner?: { sessionId: string; userId: string },
-): Promise<ImageReference> {
+): Promise<ImageReference & { width?: number; height?: number }> {
   try {
     if (typeof window === 'undefined') {
       const { storeImage } = await import('@/pages/api/session/imageStorage');
@@ -42,10 +42,9 @@ export async function uploadImage(
       const stored = await storeImage(sessionId, userId, base64Data, mimeType);
 
       return {
-        imageId: stored.imageId,
+        ...stored,
         sessionId,
         userId,
-        mimeType: stored.mimeType,
       };
     }
 
@@ -74,8 +73,17 @@ export async function uploadImage(
       sessionId,
       userId,
       mimeType: storedMimeType,
+      width,
+      height,
     } = await response.json();
-    return { imageId, sessionId, userId, mimeType: storedMimeType ?? mimeType };
+    return {
+      imageId,
+      sessionId,
+      userId,
+      mimeType: storedMimeType ?? mimeType,
+      width,
+      height,
+    };
   } catch (error) {
     logger.error('Error uploading image', error);
     throw error;

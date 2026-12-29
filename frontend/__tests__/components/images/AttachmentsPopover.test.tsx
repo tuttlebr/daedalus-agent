@@ -22,10 +22,78 @@ describe('Create image attachments', () => {
       globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
     useImagePanelStore.setState({
+      mode: 'edit',
+      assetUpload: null,
+      assetError: null,
       inputImages: [],
       maskImage: null,
       params: {},
     });
+  });
+
+  it('limits concurrent uploads, skips source pixel reads and preserves selection order', async () => {
+    const url = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      throw new Error('unexpected decode');
+    });
+    const pending: Array<() => void> = [];
+    let active = 0;
+    let peak = 0;
+    vi.mocked(uploadImage).mockImplementation(async (data) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => pending.push(resolve));
+      active--;
+      return {
+        imageId: atob(data),
+        mimeType: 'image/png',
+        sessionId: 's',
+        width: 3,
+        height: 4,
+      };
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<EditAssetsPanel />));
+      const input =
+        container.querySelector<HTMLInputElement>('input[multiple]')!;
+      Object.defineProperty(input, 'files', {
+        value: ['one', 'two', 'three', 'four'].map(
+          (id) => new File([id], id + '.png', { type: 'image/png' }),
+        ),
+      });
+      await act(async () =>
+        input.dispatchEvent(new Event('change', { bubbles: true })),
+      );
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThanOrEqual(2));
+      expect(useImagePanelStore.getState().assetUpload?.kind).toBe('images');
+      await act(async () => {
+        pending[1]();
+        pending[0]();
+      });
+      await vi.waitFor(() => expect(pending.length).toBe(4));
+      await act(async () => {
+        pending[3]();
+        pending[2]();
+      });
+      expect(peak).toBe(2);
+      expect(url).not.toHaveBeenCalled();
+      const state = useImagePanelStore.getState();
+      expect(state.inputImages.map((ref) => ref.imageId)).toEqual([
+        'one',
+        'two',
+        'three',
+        'four',
+      ]);
+      expect(state.inputImages[0]).toMatchObject({ width: 3, height: 4 });
+      expect(state.assetUpload).toBeNull();
+    } finally {
+      await act(async () => {
+        pending.forEach((finish) => finish());
+        root.unmount();
+      });
+    }
   });
 
   it('disables mask attachment for GIF but lets an existing mask be removed', async () => {
@@ -72,6 +140,7 @@ describe('Create image attachments', () => {
   it.each([1, 1024 * 1024 - 1, null])(
     'checks every pixel when validating a PNG mask (transparent pixel: %s)',
     async (transparentPixel) => {
+      let offset = 0;
       const pixels = new Uint8ClampedArray(1024 * 1024 * 4).fill(255);
       if (transparentPixel !== null) pixels[transparentPixel * 4 + 3] = 0;
       vi.stubGlobal(
@@ -88,8 +157,14 @@ describe('Create image attachments', () => {
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mask');
       vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
       vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+        clearRect: vi.fn(),
         drawImage: vi.fn(),
-        getImageData: () => ({ data: pixels }),
+        getImageData: (_x: number, _y: number, width: number, rows: number) => {
+          expect(rows).toBeLessThanOrEqual(128);
+          const start = offset;
+          offset += width * rows * 4;
+          return { data: pixels.subarray(start, offset) };
+        },
       } as unknown as CanvasRenderingContext2D);
       vi.mocked(uploadImage).mockResolvedValue({
         imageId: 'mask',
@@ -163,6 +238,7 @@ describe('Create image attachments', () => {
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mask');
       vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
       vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+        clearRect: vi.fn(),
         drawImage: vi.fn(),
         getImageData: () => ({ data: new Uint8ClampedArray(16) }),
       } as unknown as CanvasRenderingContext2D);
@@ -252,9 +328,7 @@ describe('Create image attachments', () => {
     expect(container.textContent).toContain(
       'exceeds maximum allowed size (30.0 MB)',
     );
-    expect(container.textContent).toContain(
-      'Up to 30 MB each; full resolution is preserved.',
-    );
+    expect(container.textContent).toContain('Each image can be up to 30 MB.');
 
     act(() => root.unmount());
   });

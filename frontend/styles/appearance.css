@@ -573,10 +573,15 @@ svg.tabler-icon {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.image-canvas-scroll[data-single='true'] {
+  grid-template-columns: minmax(0, min(100%, 25rem));
+  justify-content: center;
+}
 .image-caption,
 .image-status {
   color: rgb(var(--palette-white));
-  background: var(--image-shade);
+  /* Asset buttons also appear in a separate sheet outside the gallery. */
+  background: var(--image-shade, rgb(var(--palette-navy)));
   overflow-wrap: anywhere;
 }
 .image-caption {
@@ -611,6 +616,18 @@ svg.tabler-icon {
   }
 }
 @media (min-width: 768px) {
+  .app-viewport[data-keyboard-open='false'] .image-gallery {
+    container-type: size;
+  }
+  /* Edit inputs take up part of the column. Keep a single image above
+     the floating prompt and its scroll fade whenever there is room. */
+  .app-viewport[data-keyboard-open='false']
+    .image-canvas-scroll[data-single='true'] {
+    grid-template-columns: minmax(
+      0,
+      min(100%, 25rem, max(9rem, 100cqh - var(--bottom-bar-inset, 0px) - 3rem))
+    );
+  }
   .app-viewport[data-keyboard-open='false'] .image-canvas-scroll {
     padding-bottom: calc(var(--bottom-bar-inset, 0px) + 1rem);
     scroll-padding-bottom: var(--bottom-bar-inset, 0px);

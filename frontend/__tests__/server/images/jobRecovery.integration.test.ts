@@ -60,6 +60,65 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
         });
       });
     }
+    it.each(['string', 'json'])(
+      'commits a job and %s history together under contention',
+      async (kind) => {
+        const { imageHistoryUpdate } = await import(
+          '@/server/images/historyStore'
+        );
+        const client = redis.getRedis();
+        const userId = crypto.randomUUID();
+        const history = 'image-history-' + userId;
+        keys.push(history);
+        const initial = [{ id: 'old', options: [] }];
+        if (kind === 'string')
+          await client.set(history, JSON.stringify(initial));
+        else
+          await client.call('JSON.SET', history, '$', JSON.stringify(initial));
+        const jobs = await Promise.all(
+          Array.from({ length: 4 }, async () => {
+            const jobId = crypto.randomUUID();
+            keys.push(recovery.imageJobKey(jobId));
+            return recovery.createRecoverableImageJob({
+              jobId,
+              userId,
+              status: 'running',
+              updatedAt: Date.now(),
+            });
+          }),
+        );
+        const [cancelled, ...live] = jobs;
+        await recovery.cancelImageJob(cancelled.jobId, userId);
+        await Promise.all(
+          jobs.map(async ({ jobId }) => {
+            const done = await recovery.updateOwnedImageJob(
+              jobId,
+              { status: 'completed' },
+              imageHistoryUpdate(history, { id: jobId, options: [] }),
+            );
+            if (jobId === cancelled.jobId) expect(done).toBeNull();
+            else {
+              expect(done?.status).toBe('completed');
+              expect(await redis.jsonGet(history)).toContainEqual({
+                id: jobId,
+                options: [],
+              });
+            }
+          }),
+        );
+        const entries = await redis.jsonGet(history);
+        expect(entries.map((e: { id: string }) => e.id).sort()).toEqual(
+          ['old', ...live.map((job) => job.jobId)].sort(),
+        );
+        expect(await client.ttl(history)).toBeGreaterThan(
+          recovery.IMAGE_JOB_TTL_SECONDS,
+        );
+        expect(
+          await client.ttl(recovery.imageJobKey(live[0].jobId)),
+        ).toBeLessThanOrEqual(recovery.IMAGE_JOB_TTL_SECONDS);
+      },
+    );
+
     it('cancels across processes and rejects a late provider completion', async () => {
       const id = `stop-image-${process.pid}-${Date.now()}`;
       const user = `user-${id}`;
