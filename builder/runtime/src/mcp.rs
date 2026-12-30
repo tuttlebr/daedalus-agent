@@ -100,6 +100,7 @@ fn redact_result(value: &mut Value, secrets: &[&str]) {
 /// (an in-flight call or connection) before using its open session's
 /// catalogue, or the `__connect` schema when there is none.
 const DISCOVERY_WAIT: Duration = Duration::from_secs(2);
+const SESSION_IDLE: Duration = Duration::from_secs(600);
 #[derive(Debug)]
 enum FailureClass {
     Value,
@@ -281,6 +282,19 @@ impl Mcp {
     }
     fn key(name: &str, user: &str) -> String {
         serde_json::to_string(&(name, user)).unwrap()
+    }
+    // A readiness connection is never addressable by a user or dispatch.
+    fn readiness_key(name: &str) -> String {
+        serde_json::to_string(&[name]).unwrap()
+    }
+    fn static_initial_tools(&self, name: &str) -> bool {
+        let group = &self.config.raw["function_groups"][name];
+        group["_type"] == "mcp_client"
+            && self.auth(name)["_type"] == "api_key"
+            && group["defer_discovery"] == true
+            && group["initial_tools"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
     }
     /// Overlapping reads use further sessions of the same user and group. The
     /// first session keeps the plain key that discovery and readiness use.
@@ -507,8 +521,23 @@ impl Mcp {
     /// Discovery for run preparation. It never prompts for authorization and
     /// never queues behind another run's tool call: exposure only reads the
     /// catalogue, while each call revalidates under the session lock.
-    async fn discover(&self, name: &str, user: &str) -> Result<Vec<Value>> {
-        let key = Self::key(name, user);
+    async fn discover(&self, name: &str, user: Option<&str>, initial: bool) -> Result<Vec<Value>> {
+        let key = match user {
+            Some(user) => Self::key(name, user),
+            None => Self::readiness_key(name),
+        };
+        // Only the initial menu may read service-wide tool definitions.
+        // Prefer an existing caller session, including any newer schema.
+        // Explicit discovery and execution still establish that session.
+        if initial
+            && self.static_initial_tools(name)
+            && self.open(&key).is_none()
+            && let Some(ready) = self.open(&Self::readiness_key(name))
+            && ready.last_used.lock().unwrap().elapsed() < SESSION_IDLE
+            && let Ok(schemas) = self.schemas(name, &ready)
+        {
+            return Ok(schemas);
+        }
         let lock = self.locks.get(&key);
         let _lock = match lock.try_lock() {
             Ok(guard) => guard,
@@ -527,7 +556,7 @@ impl Mcp {
                 }
             }
         };
-        let Some(headers) = self.headers(name, user, None).await? else {
+        let Some(headers) = self.headers(name, user.unwrap_or_default(), None).await? else {
             bail!("Authorization required");
         };
         let connection = self.connection(name, &key, false, headers).await?;
@@ -617,7 +646,7 @@ impl Mcp {
                 crate::config::names(group.get("initial_tools")).unwrap_or_default();
             if !deferred || !initial_tools.is_empty() {
                 let discover = async {
-                    let mut schemas = self.discover(name, user).await?;
+                    let mut schemas = self.discover(name, Some(user), initial).await?;
                     if deferred {
                         let exposed: HashSet<_> = initial_tools
                             .iter()
@@ -1024,8 +1053,8 @@ impl Mcp {
         {
             let mut connections = self.connections.lock().unwrap();
             connections.retain(|key, c| {
-                let stale = c.session.is_closed()
-                    || c.last_used.lock().unwrap().elapsed() > Duration::from_secs(600);
+                let stale =
+                    c.session.is_closed() || c.last_used.lock().unwrap().elapsed() >= SESSION_IDLE;
                 if stale && self.locks.get(key).try_lock().is_ok() {
                     c.close();
                     false
@@ -1034,14 +1063,23 @@ impl Mcp {
                 }
             });
         }
-        let static_groups: Vec<_> = self
-            .groups
-            .iter()
-            .filter(|g| self.auth(g)["_type"] != "mcp_oauth2")
-            .cloned()
-            .collect();
-        self.catalogue(&static_groups, "runtime-readiness", false)
-            .await;
+        join_all(self.groups.iter().map(|name| async move {
+            // Leave the timestamp of borrowed metadata alone so the idle
+            // sweep refreshes it even while chat is busy.
+            if self.auth(name)["_type"] == "mcp_oauth2"
+                || (self.static_initial_tools(name)
+                    && self.open(&Self::readiness_key(name)).is_some())
+            {
+                return;
+            }
+            if self.discover(name, None, false).await.is_err() {
+                tracing::warn!(
+                    event = "mcp_catalogue_unavailable",
+                    service = crate::logging::label(name)
+                );
+            }
+        }))
+        .await;
     }
     pub fn close(&self) {
         self.oauth.close();

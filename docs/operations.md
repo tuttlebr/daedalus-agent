@@ -453,6 +453,15 @@ When initial tools are configured, discovery advertises the remaining allowed
 operation names so the model can find specialized operations without their
 full schemas. Tool names and schemas added after connecting use the same
 per-user catalogue and allowlist.
+
+For a deferred `mcp_client` with a shared API key and `initial_tools`, a user
+without an open session can get the initial definitions from readiness.
+These definitions expire after ten minutes. An existing user session takes
+precedence. Missing, expired or unusable definitions trigger normal discovery.
+OAuth and `per_user_mcp_client` groups always use user discovery. Explicit
+discovery and execution open or reuse the caller's session, where the runtime
+checks the current schema and approvals before dispatch.
+
 The home configuration enables deferred Hue discovery with these settings in
 `function_groups.hue_mcp_server`:
 

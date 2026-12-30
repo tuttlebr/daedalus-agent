@@ -603,6 +603,112 @@ async fn schema_projection_preserves_overrides_unicode_filters_and_connect() {
     server.abort();
 }
 
+fn static_config(url: &str) -> Config {
+    let mut cfg = config(url);
+    let group = &mut cfg.raw["function_groups"]["fixture"];
+    group["_type"] = json!("mcp_client");
+    group["server"]["auth_provider"] = json!("fixture");
+    cfg.raw["authentication"] = json!({"fixture":{"_type":"api_key","raw_key":"synthetic"}});
+    cfg
+}
+
+#[tokio::test]
+async fn readiness_supplies_initial_static_metadata_but_never_a_call_session() {
+    let peer = Arc::new(Peer::default());
+    let (url, server) = serve(peer.clone()).await;
+    let manager = Mcp::new(&static_config(&url)).unwrap();
+    let groups = ["fixture".into()];
+    manager.maintain().await;
+    manager.maintain().await;
+    let initial = manager.catalogue(&groups, "alice", true).await;
+    assert_eq!(initial["fixture"][0]["name"], "fixture__inspect");
+    assert_eq!(initial["fixture"][1]["name"], "fixture__connect");
+    assert_eq!(manager.catalogue(&groups, "bob", true).await, initial);
+    assert_eq!(count(&peer, "tools/list"), 1);
+
+    // Even a username resembling the old readiness identity must get its
+    // own session. A changed schema is enforced before the first dispatch.
+    *peer.mode.lock().unwrap() = "string_schema".into();
+    let (emit, _events) = emit();
+    for user in ["alice", "runtime-readiness"] {
+        let outcome = manager
+            .call(
+                "fixture__inspect",
+                &json!({"value":1}),
+                user,
+                "",
+                &emit,
+                false,
+            )
+            .await;
+        assert!(outcome.content.contains("ValidationError"));
+        let own = manager.catalogue(&groups, user, true).await;
+        assert_eq!(
+            own["fixture"][0]["parameters"]["properties"]["value"]["type"],
+            "string"
+        );
+    }
+    assert_eq!(count(&peer, "tools/call"), 0);
+    assert_eq!(count(&peer, "tools/list"), 3);
+    let valid = manager
+        .call(
+            "fixture__inspect",
+            &json!({"value":"fresh"}),
+            "alice",
+            "",
+            &emit,
+            false,
+        )
+        .await;
+    assert!(!valid.is_error, "{}", valid.content);
+    assert_eq!(count(&peer, "tools/call"), 1);
+    // Explicit discovery still uses the caller's own connection.
+    manager.catalogue(&groups, "bob", false).await;
+    assert_eq!(count(&peer, "tools/list"), 4);
+    manager.close();
+    server.abort();
+}
+
+#[tokio::test]
+async fn readiness_cannot_supply_oauth_schemas() {
+    let peer = Arc::new(Peer::default());
+    let (url, server) = serve(peer.clone()).await;
+    let mut cfg = static_config(&url);
+    cfg.raw["authentication"]["fixture"] =
+        oauth_config(&url).raw["authentication"]["google"].clone();
+    cfg.env
+        .insert("REDIS_URL".into(), "redis://127.0.0.1:1".into());
+    let manager = Mcp::new(&cfg).unwrap();
+    manager.maintain().await;
+    let initial = manager.catalogue(&["fixture".into()], "alice", true).await;
+    assert_eq!(initial["fixture"].len(), 1);
+    assert_eq!(initial["fixture"][0]["name"], "fixture__connect");
+    assert_eq!(count(&peer, "initialize"), 0);
+    manager.close();
+    server.abort();
+}
+
+#[tokio::test]
+async fn readiness_does_not_replace_per_user_discovery_or_missing_metadata() {
+    for per_user in [false, true] {
+        let peer = Arc::new(Peer::default());
+        let (url, server) = serve(peer.clone()).await;
+        let mut cfg = static_config(&url);
+        if per_user {
+            cfg.raw["function_groups"]["fixture"]["_type"] = json!("per_user_mcp_client");
+        }
+        let manager = Mcp::new(&cfg).unwrap();
+        let groups = ["fixture".into()];
+        let initial = manager.catalogue(&groups, "alice", true).await;
+        assert_eq!(count(&peer, "tools/list"), 1);
+        manager.maintain().await;
+        assert_eq!(manager.catalogue(&groups, "bob", true).await, initial);
+        assert_eq!(count(&peer, "tools/list"), if per_user { 3 } else { 2 });
+        manager.close();
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn dispatch_uses_the_schema_of_the_reconnected_session() {
     let peer = Arc::new(Peer::default());
