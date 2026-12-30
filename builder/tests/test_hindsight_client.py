@@ -403,3 +403,26 @@ def test_bootstrap_pages_reflect_and_operation_routes_remain_bank_bound():
     assert "bank_id" not in operation
     assert all(derive_bank_id("alice") in request.url.path for request in requests)
     assert all("alice" not in request.url.path for request in requests)
+
+
+def test_same_text_in_two_scopes_has_two_replay_ids():
+    class Recorder:
+        async def retain(self, **kwargs):
+            return kwargs["document_id"]
+
+    def write(scope):
+        return run(
+            HindsightClient.retain_explicit(
+                Recorder(),
+                user_id="alice",
+                request_id="turn",
+                content="Use PDF.",
+                metadata={
+                    "preference_key": "documents.format",
+                    "preference_scope": scope,
+                },
+            )
+        )
+
+    assert write("global") == write("global")
+    assert write("global") != write("project:alpha")

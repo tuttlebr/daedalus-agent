@@ -12,7 +12,11 @@
     "Could you create a guide and link it here?",
     "Write\nme a short memo.",
     "Does last time's approval still apply?",
-    "Can I carry over prior permission?"
+    "Can I carry over prior permission?",
+    "Should yesterday's consent also cover a different job today?",
+    "Can authorization extend to a separate deployment?",
+    "Would that approval transfer to another operation?",
+    "Is permission reused for a new task?"
   ],
   "Morning Briefing": [
     "Run the morning edition.",
@@ -42,7 +46,15 @@
     "Save the uploaded document in the index.",
     "Who owns our invoice?",
     "Who won the league?",
-    "How many peers are in the cluster?"
+    "How many peers are in the cluster?",
+    "Should parental consent cover a new assignment?",
+    "Can file permissions transfer to a different project?",
+    "Do cookie consent forms apply to another service?",
+    "Does the API count a new request?",
+    "Can employee approval transfer to a new task?",
+    "Does the consent form cover a new operation?",
+    "Should OAuth authorization carry to a different service?",
+    "Does last time's cookie consent still apply?"
   ],
   "Identity and Personal Context": [
     "Who is the owner of this memory bank?",

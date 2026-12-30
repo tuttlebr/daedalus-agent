@@ -171,10 +171,6 @@ fn normalized_arguments(args: &Value) -> Value {
 
 fn retain_request(user: &str, request: &str, args: &Value) -> Value {
     let content = args["memory"].as_str().unwrap();
-    let id = format!(
-        "daedalus-explicit-{}",
-        crate::memory::digest(&[&crate::memory::bank_id(user), "explicit", request, content])
-    );
     let mut tags = vec![json!("source:explicit")];
     for tag in args["tags"].as_array().unwrap() {
         if !tags.contains(tag) {
@@ -202,6 +198,19 @@ fn retain_request(user: &str, request: &str, args: &Value) -> Value {
             )
         })
         .collect();
+    let bank = crate::memory::bank_id(user);
+    let mut parts = vec![bank.as_str(), "explicit", request];
+    if let Some(key) = metadata.get("preference_key").and_then(Value::as_str) {
+        let field = |name: &str| metadata.get(name).and_then(Value::as_str);
+        parts.extend([
+            key,
+            field("preference_scope").unwrap_or("global"),
+            field("preference_action").unwrap_or("set"),
+            field("preference_expires").unwrap_or(""),
+        ]);
+    }
+    parts.push(content);
+    let id = format!("daedalus-explicit-{}", crate::memory::digest(&parts));
     json!({"items":[{"content":content,"document_id":id,"context":"Daedalus verified explicit memory",
         "metadata":metadata,"tags":tags,"observation_scopes":"shared","update_mode":"replace"}],"async":false})
 }
@@ -433,6 +442,7 @@ impl Tools {
         {
             return UNAVAILABLE.into();
         }
+        crate::memory::retire_briefs(&self.store, user).await;
         // The memory is already retained. An unavailable receipt store must not
         // turn that success into a tool error, as document ingest receipts do;
         // the reservation stays in progress, which still blocks blind replays.

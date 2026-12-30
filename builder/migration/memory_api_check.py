@@ -139,6 +139,8 @@ class MemoryApiPeers(MemoryPeers):
                     result = {"overrides": state["overrides"]}
                 elif suffix == "knowledge-base/tree":
                     result = {"roots": copy.deepcopy(state["pages"])}
+                elif suffix == "knowledge-base/search":
+                    result = {"results": [{"id": p["id"]} for p in state["pages"][:2]]}
                 elif suffix == "knowledge-base/pages" and self.command == "POST":
                     page = {
                         "kind": "page",
@@ -654,18 +656,18 @@ def check_reflection_clear_race(image, redis_image, *, rust, minimal):
         peers.block_reflection = True
         peers.reflection_text = "Synthetic pre-deletion summary"
 
-        def chat():
+        def chat(query="BASIC Summarize my memory"):
+            before = len(peers.requests)
             response = client.post(
                 base + "/v1/chat/completions",
                 headers=headers | {"x-conversation-id": "clear-race"},
                 json={
                     "stream": False,
-                    "messages": [
-                        {"role": "user", "content": "BASIC Summarize my memory"}
-                    ],
+                    "messages": [{"role": "user", "content": query}],
                 },
             )
             require(response.status_code == 200, "Reflection chat failed")
+            return json.dumps(peers.requests[before:])
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(chat)
@@ -697,6 +699,30 @@ def check_reflection_clear_race(image, redis_image, *, rust, minimal):
         require(
             json.loads(env["redis"].get(key))["text"] == peers.reflection_text,
             "New reflections stopped caching after memory clear",
+        )
+        ordinary = chat("BASIC Review my project preferences")
+        require(
+            peers.reflection_text in ordinary
+            and "Synthetic knowledge" in ordinary
+            and "Synthetic retained fact" not in ordinary,
+            "Ordinary read failed to reuse the brief and page",
+        )
+        edited = client.patch(
+            base + "/v1/memories/fact-1",
+            headers=headers,
+            json={"text": "Corrected venue is East"},
+        )
+        require(edited.status_code == 200, "Correction failed")
+        peers.retained_memories["/v1/default/banks/" + bank(user)] = [
+            {"text": "Corrected venue is East", "occurred_start": "2026-01-15"}
+        ]
+        corrected = chat("BASIC What is my current venue preference?")
+        require(
+            peers.reflection_text not in corrected
+            and "Synthetic knowledge" in corrected
+            and "Corrected venue is East" in corrected
+            and "2026-01-15" in corrected,
+            "The model received a superseded brief or missed the dated correction",
         )
     print(
         f"Memory reflection/clear race passed: rust={rust}, minimal={minimal}",

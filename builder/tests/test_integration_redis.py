@@ -269,12 +269,14 @@ def test_corrected_document_overlap_has_distinct_atomic_receipts(zero_first):
 
 
 @pytest.mark.parametrize("clear_other_user", [False, True])
-def test_memory_clear_fences_an_inflight_reflection(clear_other_user):
+@pytest.mark.parametrize("correction", [False, True])
+def test_memory_clear_fences_an_inflight_reflection(clear_other_user, correction):
     from nat_helpers.hindsight_client import derive_bank_id
     from nat_helpers.hindsight_memory_context import (
         _digest,
         _session_brief,
         clear_user_memory_caches,
+        retire_session_briefs,
     )
 
     user = f"memory-clear-itest-{uuid.uuid4().hex}"
@@ -304,7 +306,10 @@ def test_memory_clear_fences_an_inflight_reflection(clear_other_user):
         )
         try:
             await asyncio.wait_for(started.wait(), 2)
-            await clear_user_memory_caches(other if clear_other_user else user)
+            invalidate = (
+                retire_session_briefs if correction else clear_user_memory_caches
+            )
+            await invalidate(other if clear_other_user else user)
         finally:
             release.set()
         result = await asyncio.wait_for(pending, 2)

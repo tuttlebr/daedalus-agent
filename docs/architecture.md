@@ -195,9 +195,12 @@ user can access an upload and when it is removed.
 
 Interactive preparation shares one deadline across the session brief, page
 reads and raw recall. Completed evidence from the authenticated user reaches
-the next model call even if another read times out. For questions about past
-events, raw recall starts alongside page search. Other queries start recall
-only if the pages supply no usable evidence.
+the next model call even if another read times out. Questions about past
+events, recent corrections and current personal preferences can start fact
+recall alongside page search. Other queries start recall only if the pages
+supply no usable evidence. If the bank is configured and creation of a
+missing page returns a server error, interactive preparation can still read
+existing evidence. The failed bootstrap keeps its retry backoff.
 
 The Rust runtime and Python adapter share
 [page selection rules](../builder/nat_helpers/src/nat_helpers/hindsight_page_rules.json).
@@ -208,10 +211,37 @@ Missing or ambiguous titles leave the ranking intact. Ordinary requests ask
 for two candidates. Page selection cannot grant permission or override a
 current instruction.
 
+A narrow question about current delivery, briefing, communication or
+infrastructure preferences can use a single authenticated read. The Agent
+passes a topic and a literal `project:slug` or `task:slug` from the request,
+defaulting to `global`. Hindsight resolves a unique, fresh page inside that
+bank. On an ambiguous, stale, missing or slow result the Agent uses ordinary
+retrieval. Tasks still get the highest ranked task page. History also gets
+fact recall.
+
+An explicit `add_memory` write can carry `metadata.preference_key` and
+`metadata.preference_scope`. The key identifies a single preference such as
+`documents.format`. A new value replaces only the same user's matching slot.
+Use `preference_action=revoke` to withdraw it or `preference_expires` for a
+Unix expiry time in seconds. A scoped value takes priority over a global
+one while active. The Agent reads the projection on each matching request
+so a stale brief cannot decide the current value. Prior instructions stay
+available as historical evidence. The authenticated application and its
+approval checks retain authority over actions.
+
 Automatic fact recall asks Hindsight to rerank at most 64 candidates within
 the low budget. It keeps the 600-token response budget and all three fact
-types. Explicit searches, reflection and background generation keep their
-service defaults.
+types. The Agent keeps up to six nonempty facts, skips duplicate IDs and
+passes event dates separately from the date of mention. Corrections apply
+within their stated scope. Explicit searches, reflection and background
+generation keep their service defaults.
+
+After an explicit memory tool write, fact edit, invalidation or deletion,
+the Agent changes the user's Redis generation. Older session briefs are
+ignored across conversations and a reflection already in progress cannot
+repopulate them. This update has a 250 ms budget. If Redis is unavailable,
+the Agent logs the failed invalidation and preserves the successful write.
+Routine background turn retention leaves the brief generation alone.
 
 Each page has a 1,800-character allowance. On a longer Markdown page, the
 Agent looks for topic headings that share words with the question. It keeps the

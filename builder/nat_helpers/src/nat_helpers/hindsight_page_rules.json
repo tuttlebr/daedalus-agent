@@ -1,24 +1,62 @@
 [
   {
     "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:documents?|reports?|notes?|memos?|handouts?|write[ -]?ups?)\\b",
+    "intent": "^(?:(?:where|how|where and how|how and where) (?:should|do) (?:you (?:save|store|deliver|return|put) |i receive )?(?:(?:my|our|the|a|an|new|finished|final) ){0,3}(?:documents?|memos?|reports?|handouts?|notes?|write[ -]?ups?)(?: (?:be (?:delivered|saved|stored)|for me|after it has been created))?|what (?:format|destination|format and destination) (?:do i prefer for |should you use (?:when creating |for ))(?:my |our |saved )?(?:documents?|memos?|notes?|reports?))(?: (?:for |in )?(?:task|project):[a-z0-9][a-z0-9_-]{0,47})?[?.!]?$",
+    "setting": "documents",
+    "direct": true
+  },
+  {
+    "title": "Morning Briefing",
+    "topic": "\\b(?:morning brief(?:ing)?|daily briefing)\\b",
+    "intent": "^(?:what (?:belongs in|goes in|should be in|do i want in)|how do i prefer) (?:my |our |the )?(?:morning brief(?:ing)?|daily briefing)(?: (?:for |in )?(?:task|project):[a-z0-9][a-z0-9_-]{0,47})?[?.!]?$",
+    "setting": "briefing",
+    "direct": true
+  },
+  {
+    "title": "User Profile & Preferences",
+    "topic": "\\b(?:communication|writing|response|reply)\\b",
+    "intent": "^(?:what (?:are my (?:communication|writing|response|reply) preferences|(?:communication|writing|response|reply) style do i prefer))(?: (?:for |in )?(?:task|project):[a-z0-9][a-z0-9_-]{0,47})?[?.!]?$",
+    "setting": "communication",
+    "direct": true
+  },
+  {
+    "title": "Infrastructure Dependencies and Compatibility",
+    "topic": "\\b(?:infrastructure|network|deployment)\\b",
+    "intent": "^what are my (?:infrastructure|network|deployment) (?:compatibility |safety )?(?:preferences|requirements|constraints)(?: (?:for |in )?(?:task|project):[a-z0-9][a-z0-9_-]{0,47})?[?.!]?$",
+    "setting": "infrastructure",
+    "direct": true
+  },
+  {
+    "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:permission|authori[sz]ation|approval|consent)\\b",
+    "intent": "\\b(?:apply|applies|cover|covers|extend|extends|transfer|reuse|reused|carry|count|counts)\\b.{0,60}\\b(?:another|different|separate|unrelated|next|other|new)\\s+(?:task|job|assignment|project|operation|change|deployment|release|request|service)\\b",
+    "exclude": "\\b(?:file permissions?|chmod|filesystem|oauth|cookie|cookie banner|consent form|privacy policy|license|licence|contract clause|terms of service|parental|marketing|patients?|employees?|third.party)\\b"
+  },
+  {
+    "title": "Explicit Corrections and Boundaries",
     "topic": "\\b(?:documents?|memos?|reports?|notes?|write[ -]?ups?|handouts?|guides?|deliverables?|markdown files?)\\b",
-    "intent": "(?:^|[.!?]\\s+)(?:(?:can|would|could|will) you\\s+)?(?:please\\s+)?(?:write|draft|create|prepare|produce|generate|deliver|return|export|make)\\b"
+    "intent": "(?:^|[.!?]\\s+)(?:(?:can|would|could|will) you\\s+)?(?:please\\s+)?(?:write|draft|create|prepare|produce|generate|deliver|return|export|make)\\b",
+    "setting": "documents"
   },
   {
     "title": "Explicit Corrections and Boundaries",
     "topic": "\\b(?:documents?|memos?|reports?|notes?|write[ -]?ups?|handouts?|guides?|deliverables?|markdown files?)\\b",
     "intent": "(?:^|[.!?]\\s+)(?:please\\s+)?save\\b|\\b(?:hand(?:ed|ing)? (?:back|over)|(?:give|send) me|share with me|deliver(?:ed|ing|y)?|destinations?|(?:be|you) (?:put|save[ds]?)|(?:putting|saving) (?:my|our|the)|receiv(?:e|ing)|return (?:a|the) link|format .{0,40}prefer)\\b",
-    "exclude": "\\b(?:index(?:es|ed|ing)?|embeddings?|retriev(?:al|er)|uploaded|attachments?|ticket|uploader|incoming)\\b"
+    "exclude": "\\b(?:index(?:es|ed|ing)?|embeddings?|retriev(?:al|er)|uploaded|attachments?|ticket|uploader|incoming)\\b",
+    "setting": "documents"
   },
   {
     "title": "Morning Briefing",
     "topic": "\\b(?:morning (?:brief(?:ing)?|edition)|daily briefing)\\b",
-    "intent": "\\b(?:my|our|today|run|prepare|give|show|send|generate|include|prefer|usual|what|how)\\b|^(?:the )?(?:morning (?:brief(?:ing)?|edition)|daily briefing)[.!?]?$"
+    "intent": "\\b(?:my|our|today|run|prepare|give|show|send|generate|include|prefer|usual|what|how)\\b|^(?:the )?(?:morning (?:brief(?:ing)?|edition)|daily briefing)[.!?]?$",
+    "setting": "briefing"
   },
   {
     "title": "Explicit Corrections and Boundaries",
     "topic": "\\b(?:permission|authorization|approval|consent)\\b",
-    "intent": "\\b(?:previous(?:ly)?|prior|earlier|last (?:time|task)|past|later work|still (?:valid|apply)|carry over|again)\\b"
+    "intent": "\\b(?:previous(?:ly)?|prior|earlier|last (?:time|task)|past|later work|still (?:valid|apply)|carry over|again)\\b",
+    "exclude": "\\b(?:file permissions?|chmod|filesystem|oauth|cookie|cookie banner|consent form|privacy policy|license|licence|contract clause|terms of service|parental|marketing|patients?|employees?|third.party)\\b"
   },
   {
     "title": "Diagnosis and Evidence of Completion",
@@ -33,7 +71,8 @@
   {
     "title": "Infrastructure Dependencies and Compatibility",
     "topic": "\\b(?:infrastructure|deployments?|network|lan|services?)\\b",
-    "intent": "\\b(?:compatibility|allowlists?|rollback|recoverable|exposure|hardening|live (?:fix(?:es)?|changes?)|breaking changes?)\\b"
+    "intent": "\\b(?:compatibility|allowlists?|rollback|recoverable|exposure|hardening|live (?:fix(?:es)?|changes?)|breaking changes?)\\b",
+    "setting": "infrastructure"
   },
   {
     "title": "User Profile & Preferences",
@@ -44,5 +83,18 @@
     "title": "Reusable Procedures & Constraints",
     "topic": "\\b(?:fantasy|league)\\b",
     "intent": "\\b(?:weekly|recaps?|reporting period)\\b"
+  },
+  {
+    "title": "User Profile & Preferences",
+    "topic": "\\b(?:communication|writing|response|reply)\\b",
+    "intent": "\\b(?:my|our|prefer|preferences?|style|tone)\\b",
+    "setting": "communication"
+  },
+  {
+    "title": "Explicit Corrections and Boundaries",
+    "topic": "\\b(?:documents?|reports?|notes?|memos?|handouts?|write[ -]?ups?)\\b",
+    "intent": "\\b(?:my|our|usual|preferred|prefer|default)\\b.{0,45}\\b(?:format|delivery|destination|preferences?)\\b",
+    "exclude": "\\b(?:index(?:es|ed|ing)?|embeddings?|retriev(?:al|er)|uploaded|attachments?|ticket|uploader|incoming)\\b",
+    "setting": "documents"
   }
 ]

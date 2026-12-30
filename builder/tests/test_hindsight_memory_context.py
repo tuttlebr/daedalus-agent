@@ -136,6 +136,34 @@ class FakeContextClient:
         return [{"text": "An exact remembered fact", "type": "world"}]
 
 
+@pytest.mark.parametrize("status", [500, 403])
+def test_only_page_generation_outages_allow_existing_reads(monkeypatch, status):
+    class Client(FakeContextClient, FakeBootstrapClient):
+        def __init__(self):
+            FakeContextClient.__init__(self)
+            FakeBootstrapClient.__init__(self)
+
+        async def create_knowledge_page(self, **kwargs):
+            raise context.HindsightError("synthetic", status_code=status)
+
+    async def unavailable_redis():
+        raise RuntimeError("redis unavailable")
+
+    monkeypatch.setattr(context, "_redis_client", unavailable_redis)
+    monkeypatch.setattr(context, "_process_bootstrap_cache", {})
+    client = Client()
+    read = context.build_automatic_memory_context(
+        client, user_id="synthetic", conversation_id=None, query="Which plan?"
+    )
+    if status == 500:
+        assert "An exact remembered fact" in run(read)
+        assert client.recall_queries == ["Which plan?"]
+    else:
+        with pytest.raises(context.HindsightError):
+            run(read)
+        assert not client.recall_queries
+
+
 def test_layered_context_uses_pages_first_and_raw_recall_for_past_lookup(monkeypatch):
     client = FakeContextClient()
 
@@ -378,6 +406,24 @@ def test_session_brief_reflects_only_for_explicit_synthesis(monkeypatch):
     assert SOURCE_SUMMARY_GUIDANCE in client.queries[0]
     assert client.queries[0].endswith("Current request: Summarize my memory")
 
+    def brief(query="Read my notes"):
+        return run(
+            context._session_brief(
+                client,
+                user_id="alice",
+                conversation_id="synthesis-conversation",
+                query=query,
+            )
+        )
+
+    run(context.retire_session_briefs("bob"))
+    assert brief() == synthesized
+    run(context.retire_session_briefs("alice"))
+    assert brief() == ""
+    assert brief("Summarize my memory") == synthesized
+    assert len(client.queries) == 2
+    assert brief() == synthesized
+
 
 def test_clear_user_memory_caches_removes_bootstrap_and_all_user_sessions(monkeypatch):
     deleted = []
@@ -444,3 +490,118 @@ def test_ranked_page_excerpt_in_prepared_context(monkeypatch, case):
     )
     expected = case.get("excerpt", case["body"][: case["limit"]])
     assert pages == [{"name": "Sample", "body": expected}]
+
+
+def test_correction_lookups_and_event_time_match_rust():
+    root = Path(__file__).parents[1] / "runtime"
+    fixture = json.loads((root / "tests/fixtures/memory-corrections.json").read_text())
+    policy = json.loads((root / "resources/memory-policy.json").read_text())
+    assert context._PAST_LOOKUP_QUERY.pattern == policy["past_lookup_pattern"]
+    for query in fixture["parallel"]:
+        assert context._PAST_LOOKUP_QUERY.search(query)
+    for query in fixture["pages_first"]:
+        assert not context._PAST_LOOKUP_QUERY.search(query)
+
+    class Client:
+        async def recall(self, **kwargs):
+            assert kwargs["rerank_limit"] == 64
+            return fixture["results"]
+
+    facts = run(
+        context._automatic_facts(Client(), user_id="alice", query="q", deadline=None)
+    )
+    assert len(facts) == 6
+    assert facts[0]["occurred_start"] == "2025-01-01"
+    assert facts[0]["occurred_end"] == "2025-12-31"
+    assert facts[0]["mentioned_at"] == "2026-04-10"
+    assert facts[1]["type"] == "experience"
+    assert facts[5]["text"] == "The corrected venue is East"
+    assert all("id" not in fact for fact in facts)
+
+
+@pytest.mark.parametrize(
+    "available", ["current", "page", "stale", "old-service", "timeout"]
+)
+def test_fresh_current_lookup_and_ordinary_fallback(available):
+    class Client:
+        searched = False
+
+        async def current_context(self, **kwargs):
+            assert kwargs == dict(
+                user_id="alice", topic="documents", scope="task:atlas", direct=True
+            )
+            if available == "current":
+                return {
+                    "settings": [
+                        {
+                            "setting": "documents.format",
+                            "scope": "task:atlas",
+                            "text": None,
+                        }
+                    ]
+                }
+            if available == "page":
+                return {"page": {"name": "Policy", "body": "Local Markdown."}}
+            if available == "timeout":
+                raise TimeoutError
+            if available == "old-service":
+                raise context.HindsightError("unavailable", status_code=404)
+            return {"page": None}
+
+        async def search_knowledge_pages(self, **kwargs):
+            self.searched = True
+            return [{"id": "task"}]
+
+        async def get_knowledge_page(self, **kwargs):
+            return {"name": "Task", "body": "fallback"}
+
+    client = Client()
+    pages = run(
+        context._relevant_pages(
+            client,
+            user_id="alice",
+            query="Where should you save my documents for task:atlas?",
+            deadline=None,
+        )
+    )
+    expected = {"current": "[withdrawn or expired]", "page": "Local Markdown."}
+    assert client.searched == (available not in expected)
+    assert expected.get(available, "fallback") in pages[0]["body"]
+
+
+def test_current_lookup_never_drops_the_primary_task():
+    assert not (context._page_rule("Does consent transfer to another job?") or {}).get(
+        "setting"
+    )
+    for query in (
+        "Write a memo for me.",
+        "What did I say about my preferred document format?",
+        "Where should you save my documents and how do I deploy the app?",
+    ):
+        assert not (context._page_rule(query) or {}).get("direct")
+
+    class Client:
+        async def current_context(self, **kwargs):
+            assert kwargs["direct"] is False
+            return {
+                "settings": [
+                    {
+                        "setting": "documents.format",
+                        "scope": "global",
+                        "text": "Use PDF.",
+                    }
+                ]
+            }
+
+        async def search_knowledge_pages(self, **kwargs):
+            return [{"id": "task"}]
+
+        async def get_knowledge_page(self, **kwargs):
+            return {"name": "Task", "body": "Keep this task."}
+
+    pages = run(
+        context._relevant_pages(
+            Client(), user_id="alice", query="Write a memo.", deadline=None
+        )
+    )
+    assert "Use PDF" in pages[0]["body"] and pages[1]["name"] == "Task"

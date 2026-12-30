@@ -1,0 +1,49 @@
+{
+  "parallel": [
+    "What are my current delivery preferences?",
+    "What was our latest decision on the review?",
+    "Which rule superseded my prior preference?",
+    "Has our shipping address changed?",
+    "Have my notification rules been updated?",
+    "What did we agree on for a previous assignment?",
+    "Does an approval from a past task apply to new work?",
+    "Do I still prefer the old calendar?",
+    "What was my last correction about the venue?"
+  ],
+  "pages_first": [
+    "Review my project preferences",
+    "Explain how to update Postgres settings.",
+    "Which team replaced the server?",
+    "How has the weather changed in Boston?",
+    "What are the requirements for approving a task?",
+    "What are the current shipping rules for Canada?"
+  ],
+  "results": [
+    { "id": "stale", "text": "  " },
+    {
+      "id": "one",
+      "text": "Same phrase",
+      "type": "world",
+      "mentioned_at": "2026-04-10",
+      "occurred_start": "2025-01-01",
+      "occurred_end": "2025-12-31"
+    },
+    { "id": "one", "text": "Duplicate" },
+    {
+      "id": "two",
+      "text": "Same phrase",
+      "type": "experience",
+      "mentioned_at": "2024-01-01"
+    },
+    { "text": "An unrelated exception" },
+    { "id": "three", "text": "Another exception" },
+    { "id": "four", "text": "Keep the local copy" },
+    {
+      "id": "stale",
+      "text": "The corrected venue is East",
+      "type": "observation",
+      "occurred_start": "2026-04-11"
+    },
+    { "id": "seven", "text": "Outside the allowance" }
+  ]
+}

@@ -3,8 +3,10 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-struct Rule {
-    title: String,
+pub(super) struct Rule {
+    pub title: String,
+    pub setting: Option<String>,
+    pub direct: bool,
     topic: Regex,
     intent: Regex,
     exclude: Option<Regex>,
@@ -20,6 +22,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         .iter()
         .map(|row| Rule {
             title: row["title"].as_str().unwrap().into(),
+            direct: row["direct"].as_bool().unwrap_or(false),
+            setting: row["setting"].as_str().map(str::to_owned),
             topic: compile(row["topic"].as_str().unwrap()),
             intent: compile(row["intent"].as_str().unwrap()),
             exclude: row["exclude"].as_str().map(compile),
@@ -27,16 +31,34 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         .collect()
 });
 
-pub(super) fn preferred(hint: &str) -> Option<&'static str> {
+pub(super) fn rule(hint: &str) -> Option<&'static Rule> {
     let query = hint.split_whitespace().collect::<Vec<_>>().join(" ");
-    RULES
-        .iter()
-        .find(|rule| {
-            rule.topic.is_match(&query)
-                && rule.intent.is_match(&query)
-                && !rule.exclude.as_ref().is_some_and(|re| re.is_match(&query))
-        })
-        .map(|rule| rule.title.as_str())
+    RULES.iter().find(|rule| {
+        rule.topic.is_match(&query)
+            && rule.intent.is_match(&query)
+            && !rule.exclude.as_ref().is_some_and(|re| re.is_match(&query))
+    })
+}
+
+pub(super) fn scope(hint: &str) -> Option<String> {
+    static SCOPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:project|task):[a-z0-9][a-z0-9_-]{0,47}").unwrap());
+    let mut scope = None;
+    for found in SCOPE.find_iter(hint) {
+        if hint[found.end()..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !".!?,".contains(c))
+        {
+            continue;
+        }
+        let name = found.as_str().to_ascii_lowercase();
+        if scope.as_ref().is_some_and(|s| s != &name) {
+            return None;
+        }
+        scope = Some(name);
+    }
+    Some(scope.unwrap_or_else(|| "global".into()))
 }
 
 fn topic(name: &str) -> &str {
@@ -88,7 +110,11 @@ mod tests {
         for (name, queries) in examples.as_object().unwrap() {
             let expected = (name != "ordinary").then_some(name.as_str());
             for query in queries.as_array().unwrap() {
-                assert_eq!(preferred(query.as_str().unwrap()), expected, "{query}");
+                assert_eq!(
+                    rule(query.as_str().unwrap()).map(|r| r.title.as_str()),
+                    expected,
+                    "{query}"
+                );
             }
             let mut hits = json!([{"id":"task"}, {"id":"second"}, {"id":"third"},
                 {"id":"rule","name":format!("02. Example — {name}")}]);

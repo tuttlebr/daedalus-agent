@@ -18,6 +18,7 @@ from nat_helpers.hindsight_client import (
 from nat_helpers.hindsight_memory_context import (
     clear_user_memory_caches,
     ensure_bank_initialized,
+    retire_session_briefs,
 )
 from nat_helpers.identity import authenticated_user_id_from_headers
 from nat_helpers.memory_lifecycle import clear_user_memory
@@ -455,13 +456,15 @@ async def _update_memory_for_user(
     body: UpdateMemoryRequest,
     user_id: str,
 ) -> dict[str, Any]:
-    return await _call(
+    result = await _call(
         client_from_env().update_memory(
             user_id=user_id,
             memory_id=_validate_resource_id(memory_id, "memory ID"),
             text=body.text,
         )
     )
+    await retire_session_briefs(user_id)
+    return result
 
 
 @router.post("/v1/memories/{memory_id}/invalidate")
@@ -473,13 +476,15 @@ async def invalidate_memory(
 ) -> dict[str, Any]:
     _require_hindsight()
     user_id = _authenticated_user(x_user_id, x_daedalus_internal_token)
-    return await _call(
+    result = await _call(
         client_from_env().invalidate_memory(
             user_id=user_id,
             memory_id=_validate_resource_id(memory_id, "memory ID"),
             reason=body.reason,
         )
     )
+    await retire_session_briefs(user_id)
+    return result
 
 
 @router.get("/v1/memory-sources")
@@ -526,12 +531,14 @@ async def delete_memory_source(
 ) -> dict[str, Any]:
     _require_hindsight()
     user_id = _authenticated_user(x_user_id, x_daedalus_internal_token)
-    return await _call(
+    result = await _call(
         client_from_env().delete_document(
             user_id=user_id,
             document_id=_validate_resource_id(document_id, "document ID"),
         )
     )
+    await retire_session_briefs(user_id)
+    return result
 
 
 @router.post("/v1/memories/clear")

@@ -317,6 +317,18 @@ class HindsightClient:
         metadata: dict[str, Any] | None = None,
         request_id: str = "explicit",
     ) -> dict[str, Any]:
+        normalized = _metadata_strings(metadata)
+        if "preference_key" in normalized:
+            # Distinguish equal text written for different scopes in one turn.
+            request_id = "\0".join(
+                (
+                    request_id,
+                    normalized["preference_key"],
+                    normalized.get("preference_scope", "global"),
+                    normalized.get("preference_action", "set"),
+                    normalized.get("preference_expires", ""),
+                )
+            )
         document_id = deterministic_document_id(
             user_id=user_id,
             source="explicit",
@@ -428,6 +440,16 @@ class HindsightClient:
             self._bank_path(user_id, "knowledge-base/pages"),
             json_body={"name": name, "source_query": source_query},
             timeout_seconds=30.0,
+        )
+
+    async def current_context(
+        self, *, user_id: str, topic: str, scope: str, direct: bool
+    ) -> dict[str, Any]:
+        return await self._request(
+            "GET",
+            self._bank_path(user_id, "daedalus/context"),
+            params={"topic": topic, "scope": scope, "direct": direct},
+            timeout_seconds=0.1,
         )
 
     async def search_knowledge_pages(

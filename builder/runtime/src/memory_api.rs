@@ -751,6 +751,9 @@ async fn dispatch(app: &App, request: Request) -> ApiResult<Value> {
         None,
     )
     .await?;
+    if matches!(kind, Some("edit" | "invalidate")) || method == Method::DELETE {
+        memory.retire_briefs(&user).await;
+    }
     Ok(if collection == "memory-pages" {
         project(
             &result,
@@ -1108,6 +1111,41 @@ pub(crate) mod tests {
             "{calls:?}"
         );
         peer.abort();
+    }
+
+    #[tokio::test]
+    async fn manual_corrections_fence_only_the_authenticated_users_briefs() {
+        let (base, _, peer) = peers::hindsight(|_, _| json!({})).await;
+        let (redis, commands, redis_peer) = peers::redis().await;
+        let app = peers::app(&base, &redis);
+        for (method, path, body) in [
+            ("GET", "/v1/memories", None),
+            (
+                "PATCH",
+                "/v1/memories/fact",
+                Some(json!({"text":"Revised"})),
+            ),
+            (
+                "POST",
+                "/v1/memories/fact/invalidate",
+                Some(json!({"reason":"Retired"})),
+            ),
+            ("DELETE", "/v1/memory-sources/source", None),
+        ] {
+            assert_eq!(peers::send(&app, method, path, body).await.0, 200);
+        }
+        let user = crate::memory::digest(&[&crate::memory::bank_id("synthetic-alice")]);
+        let commands = commands.lock().await;
+        let writes: Vec<_> = commands.iter().filter(|c| c[0] == "SET").collect();
+        assert_eq!(writes.len(), 3);
+        assert!(
+            writes
+                .iter()
+                .all(|c| c[1] == format!("daedalus:memory:generation:v1:{user}"))
+        );
+        assert!(writes.windows(2).all(|pair| pair[0][2] != pair[1][2]));
+        peer.abort();
+        redis_peer.abort();
     }
 
     #[tokio::test]

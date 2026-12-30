@@ -239,6 +239,7 @@ def exercise(
         ):
             peers.plan = [{"name": name, "arguments": arguments}]
             before = len(peers.memory_calls)
+            first_model_request = len(peers.requests)
             result = measure(
                 env if target is None else {**env, "base": target},
                 user=user,
@@ -266,6 +267,12 @@ def exercise(
                 # tool port. Keep this explicit historical transport vector.
                 advertised[0]["arguments"]["metadata"]["number"] = float(10**30)
             verify(result, advertised)
+            if scope == "autonomy" and not legacy:
+                granted = peers.requests[first_model_request]["tools"]
+                require(
+                    [tool["name"] for tool in granted] == [name],
+                    "Automation advertised tools outside the single-tool grant",
+                )
             payload = result["ends"][0]["payload"]
             if record:
                 records.append(
@@ -347,6 +354,8 @@ def exercise(
             )
         # An execution ID sent on the interactive path must not deduplicate.
         before = len(peers.memory_calls)
+        # Only interactive requests expose the complete catalog in both runtimes.
+        first_interactive = len(peers.requests)
         for request in ["interactive-1", "interactive-2"]:
             call(
                 "add_memory",
@@ -620,7 +629,7 @@ def exercise(
                 "-c",
                 "! command -v python && ! command -v python3",
             )
-        tools = peers.requests[0]["tools"]
+        tools = peers.requests[first_interactive]["tools"]
     return {"tools": tools, "results": records, "cancellation": cancellation}
 
 

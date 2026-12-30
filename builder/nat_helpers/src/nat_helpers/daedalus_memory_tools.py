@@ -211,6 +211,9 @@ async def daedalus_add_memory(config: DaedalusAddMemoryConfig, builder: ToolRegi
             logger.exception("Authoritative Hindsight memory write failed")
             return "Error adding memory: durable memory is unavailable."
 
+        from nat_helpers.hindsight_memory_context import retire_session_briefs
+
+        await retire_session_briefs(user_id)
         result = (
             "Memory added successfully. You can continue. Please respond to the user."
         )

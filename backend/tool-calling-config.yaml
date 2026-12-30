@@ -570,8 +570,15 @@ functions:
       supported content and verify the rewritten sentence before storing it.
       Private/live observations require authenticated tool evidence; never send
       them to a public URL verifier or store them merely because a skill loaded.
-      On conflict, add a NEW entry naming both positions; never overwrite or
-      silently supersede. Returns write status. Empty memory, invalid identity,
+      Append corrections and preserve the previous entry for history.
+      For an explicit, durable user preference, store one current value per
+      sentence. Use metadata.preference_key such as documents.format,
+      briefing.content, communication.style or infrastructure.compatibility.
+      Reuse that key on correction. Set metadata.preference_scope to global
+      unless the user specifies project:slug or task:slug. Use
+      metadata.preference_action=revoke for withdrawal and preference_expires
+      (Unix seconds) only for explicit expiry. Never store authorization as a
+      preference. Returns write status. Empty memory, invalid identity,
       or disabled/unavailable storage prevents a write; replay protection may
       suppress duplicates. Verification is a workflow requirement, not a check
       performed by this storage tool.

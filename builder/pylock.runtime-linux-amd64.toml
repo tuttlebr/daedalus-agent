@@ -666,9 +666,9 @@ wheels = [
 
 [[packages]]
 name = "pyarrow"
-version = "25.0.0"
-sdist = { url = "https://files.pythonhosted.org/packages/27/f3/95428098d1fa7d04432fb750eed06b41304c2f6a5d3319985e64db2d9d41/pyarrow-25.0.0.tar.gz", upload-time = 2026-07-10T08:29:50Z, size = 1199181, hashes = { sha256 = "d2d697008b5ec06d75952ef260c2e9a8a0f6ccfce24266c04c9c8ade927cb3b4" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/55/0e/cd705c042bc4fe7022478db577fcab4abdcfabb9bc37ab7a75556b3fcb2b/pyarrow-25.0.0-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = 2026-07-10T08:27:14Z, size = 50088993, hashes = { sha256 = "5d1dbf24e151042f2fa3c129563f65d66674128868496fb008c4272b16bdf778" } }]
+version = "26.0.1"
+sdist = { url = "https://files.pythonhosted.org/packages/bc/5e/9cb2a56d5e293aab4e2fbecc5b0620d93227d66b8d5a63c554c31e1f80fe/pyarrow-26.0.1.tar.gz", upload-time = 2026-11-03T10:54:17Z, size = 1237985, hashes = { sha256 = "93affcbd8a343e98dc19e9ec8fe17271ebf8fe98102d8b7454175074409f8b72" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/d3/79/e2fc9b1317b7a21e7bcd57eb035cac3fe72f47af3efe2ec3b4dea9a08a04/pyarrow-26.0.1-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = 2026-11-03T10:49:45Z, size = 55043763, hashes = { sha256 = "c718bf97a92a6dea97fd1062c3b9f9e2e83cb9cc926e752289fa4ffff41738f9" } }]
 
 [[packages]]
 name = "pycparser"
