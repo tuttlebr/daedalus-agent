@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -20,6 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
+_BRIEFING_HEALTH = re.compile(r"\b(?:health|medical|wellness)\b", re.I)
+_BRIEFING_POLICY = re.compile(
+    r"\b(?:preferences?|rules?|policy|should|how (?:do|to)|quiet|slow|little|nothing|no (?:new|significant)|empty|discreetly)\b",
+    re.I,
+)
 DAILY_BRIEFING_MIN_TOP_K = 24
 DAILY_BRIEFING_QUERY_TERMS = (
     "daily summary reader preferences recent changes interests Saline Ann Arbor "
@@ -130,7 +136,11 @@ def _is_daily_briefing_query(query: str) -> bool:
 
 
 def _expand_memory_search(query: str, top_k: int) -> tuple[str, int]:
-    if not _is_daily_briefing_query(query):
+    # A narrow preference lookup does not need a whole edition's topic list.
+    if not _is_daily_briefing_query(query) or (
+        _BRIEFING_HEALTH.search(query)
+        and _BRIEFING_POLICY.search(" ".join(query.split()))
+    ):
         return query, top_k
 
     return (

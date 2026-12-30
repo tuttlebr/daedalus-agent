@@ -233,8 +233,12 @@ Automatic fact recall asks Hindsight to rerank at most 64 candidates within
 the low budget. It keeps the 600-token response budget and all three fact
 types. The Agent keeps up to six nonempty facts, skips duplicate IDs and
 passes event dates separately from the date of mention. Corrections apply
-within their stated scope. Explicit searches, reflection and background
-generation keep their service defaults.
+within their stated scope. A correction can appear late in a consolidated
+observation. Fit the facts to the combined 6,000-character payload after
+shortening the brief and page excerpts, without a separate 1,000-character
+cutoff. An explicit search for the health policy of a briefing keeps its
+original terms and result count. Whole editions still expand to cover the
+reader's interests. Reflection and background generation keep their defaults.
 
 After an explicit memory tool write, fact edit, invalidation or deletion,
 the Agent changes the user's Redis generation. Older session briefs are

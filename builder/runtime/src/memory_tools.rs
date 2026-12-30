@@ -138,6 +138,7 @@ fn search_request(query: &str, mut top_k: usize) -> (Value, usize) {
         .unwrap()
         .iter()
         .any(|s| normalized.contains(s.as_str().unwrap()))
+        && !crate::memory::is_briefing_health_policy(&normalized)
     {
         top_k = top_k.max(CONTRACT["daily_top_k"].as_u64().unwrap() as usize);
         format!("{query} {}", CONTRACT["daily_terms"].as_str().unwrap())
@@ -467,6 +468,24 @@ mod tests {
     };
     use std::sync::Arc;
     use tokio::sync::Mutex;
+
+    #[test]
+    fn narrow_briefing_policy_keeps_query_and_requested_budget() {
+        let query = "How should my morning briefing handle a quiet medical news day?";
+        let (body, k) = search_request(query, 5);
+        assert_eq!(k, 5);
+        assert_eq!(body["query"], query);
+        assert_eq!(body["budget"], "low");
+        for broad in [
+            "daily briefing",
+            "Include health and travel in my morning brief",
+        ] {
+            let (body, k) = search_request(broad, 5);
+            assert_eq!(k, 24);
+            assert_eq!(body["budget"], "mid");
+            assert!(body["query"].as_str().unwrap().len() > broad.len());
+        }
+    }
 
     #[test]
     fn memory_verification_needs_recalled_records() {

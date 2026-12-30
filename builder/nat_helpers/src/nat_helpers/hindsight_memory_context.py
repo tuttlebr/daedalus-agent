@@ -743,7 +743,9 @@ async def _automatic_facts(
                 continue
             seen.add(identifier)
         fact = {
-            "text": text[:1000],
+            # A consolidated observation may end with an exception or correction.
+            # Fit facts together in the serialized context, after pages and brief.
+            "text": text[:_MAX_CONTEXT_CHARS],
             "type": item.get("type"),
             "mentioned_at": item.get("mentioned_at"),
         }

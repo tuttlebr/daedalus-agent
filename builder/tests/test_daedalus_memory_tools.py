@@ -411,3 +411,22 @@ def test_add_memory_reservation_failure_still_prevents_the_write(monkeypatch):
     result, hindsight = run(_run())
     assert result.startswith("Error: add_memory idempotency unavailable")
     assert hindsight.retain_calls == []
+
+
+def test_briefing_policy_search_keeps_requested_scope_and_matches_rust():
+    import json
+    from pathlib import Path
+
+    from nat_helpers import daedalus_memory_tools as tools
+
+    policy = json.loads(
+        (Path(__file__).parents[1] / "runtime/resources/memory-policy.json").read_text()
+    )
+    assert tools._BRIEFING_HEALTH.pattern == policy["briefing_health_pattern"]
+    assert tools._BRIEFING_POLICY.pattern == policy["briefing_policy_pattern"]
+    query = "How should my morning briefing handle a quiet medical news day?"
+    assert tools._expand_memory_search(query, 5) == (query, 5)
+    for broad in ("daily briefing", "Include health and travel in my morning brief"):
+        expanded, limit = tools._expand_memory_search(broad, 5)
+        assert expanded.startswith(broad) and len(expanded) > len(broad)
+        assert limit == 24

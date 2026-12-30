@@ -609,3 +609,21 @@ def test_current_lookup_never_drops_the_primary_task():
         )
     )
     assert "Use PDF" in pages[0]["body"] and pages[1]["name"] == "Task"
+
+
+def test_observation_keeps_trailing_correction_in_context():
+    text = "λ" * 1350 + " except on Tuesdays"
+
+    class Client:
+        async def recall(self, **kwargs):
+            return [{"type": "observation", "text": text}]
+
+    facts = asyncio.run(
+        context._automatic_facts(Client(), user_id="alice", query="q", deadline=None)
+    )
+    for pages in ([], [{"name": "page", "body": "page" * 900}]):
+        serialized = context._bounded_context_payload(
+            brief="s" * 2200, pages=pages, facts=facts
+        )
+        assert len(serialized) <= 6000
+        assert json.loads(serialized)["precise_facts"][0]["text"] == text

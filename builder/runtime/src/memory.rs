@@ -52,6 +52,15 @@ fn policy_pattern(field: &str) -> Regex {
 static SYNTHESIS: LazyLock<Regex> = LazyLock::new(|| policy_pattern("synthesis_pattern"));
 const CURRENT: &str = "Current explicit preferences";
 static PAST_LOOKUP: LazyLock<Regex> = LazyLock::new(|| policy_pattern("past_lookup_pattern"));
+static BRIEFING_HEALTH: LazyLock<Regex> =
+    LazyLock::new(|| policy_pattern("briefing_health_pattern"));
+static BRIEFING_POLICY: LazyLock<Regex> =
+    LazyLock::new(|| policy_pattern("briefing_policy_pattern"));
+
+pub fn is_briefing_health_policy(normalized: &str) -> bool {
+    BRIEFING_HEALTH.is_match(normalized) && BRIEFING_POLICY.is_match(normalized)
+}
+
 static SEPARATORS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s.!?]+").unwrap());
 
 fn generation_key(user: &str) -> String {
@@ -622,7 +631,8 @@ fn automatic_facts(response: &Value) -> Vec<Value> {
                 return None;
             }
             let mut fact = json!({
-                "text": clip(text, 1000),
+                // Keep trailing corrections until the combined payload is sized.
+                "text": clip(text, CONTEXT_CHARS),
                 "type": item["type"],
                 "mentioned_at": item["mentioned_at"]
             });
@@ -649,10 +659,12 @@ fn clipped(text: &str, n: usize) -> String {
         format!("{}…", clip(text, n - 1))
     }
 }
+const CONTEXT_CHARS: usize = 6000;
+
 pub fn bounded_payload(brief: &str, pages: Vec<Value>, facts: Vec<Value>) -> String {
     let brief = clip(brief, 2400);
     let mut payload = json!({"source":"automatic_hindsight","session_brief":if brief.is_empty(){Value::Null}else{json!(brief)},"knowledge_pages":pages,"precise_facts":facts});
-    if chars(&payload.to_string()) <= 6000 {
+    if chars(&payload.to_string()) <= CONTEXT_CHARS {
         return payload.to_string();
     }
     payload["truncated"] = json!(true);
@@ -661,7 +673,7 @@ pub fn bounded_payload(brief: &str, pages: Vec<Value>, facts: Vec<Value>) -> Str
         ("knowledge_pages", "body"),
         ("precise_facts", "text"),
     ] {
-        if chars(&payload.to_string()) <= 6000 {
+        if chars(&payload.to_string()) <= CONTEXT_CHARS {
             break;
         }
         if text_key.is_empty() && payload[key].is_null() {
@@ -692,14 +704,14 @@ pub fn bounded_payload(brief: &str, pages: Vec<Value>, facts: Vec<Value>) -> Str
             }
         };
         apply(&mut payload, 0);
-        if chars(&payload.to_string()) > 6000 {
+        if chars(&payload.to_string()) > CONTEXT_CHARS {
             continue;
         }
         let (mut low, mut high) = (0, originals.iter().map(|s| chars(s)).max().unwrap_or(0));
         while low < high {
             let candidate = (low + high).div_ceil(2);
             apply(&mut payload, candidate);
-            if chars(&payload.to_string()) <= 6000 {
+            if chars(&payload.to_string()) <= CONTEXT_CHARS {
                 low = candidate;
             } else {
                 high = candidate - 1;
@@ -707,7 +719,7 @@ pub fn bounded_payload(brief: &str, pages: Vec<Value>, facts: Vec<Value>) -> Str
         }
         apply(&mut payload, low);
     }
-    if chars(&payload.to_string()) > 6000 {
+    if chars(&payload.to_string()) > CONTEXT_CHARS {
         payload = json!({"source":"automatic_hindsight","session_brief":null,"knowledge_pages":[],"precise_facts":[],"truncated":true});
     }
     payload.to_string()
@@ -976,6 +988,18 @@ mod tests {
         assert_eq!(facts[1]["type"], "experience");
         assert_eq!(facts[5]["text"], "The corrected venue is East");
         assert!(facts.iter().all(|f| f.get("id").is_none()));
+    }
+
+    #[test]
+    fn observation_keeps_trailing_correction_in_context() {
+        let text = format!("{} except on Tuesdays", "λ".repeat(1350));
+        let response = json!({"results":[{"type":"observation","text":text}]});
+        for pages in [vec![], vec![json!({"body":"page".repeat(900)})]] {
+            let serialized = bounded_payload(&"s".repeat(2200), pages, automatic_facts(&response));
+            assert!(chars(&serialized) <= CONTEXT_CHARS);
+            let payload: Value = serde_json::from_str(&serialized).unwrap();
+            assert_eq!(payload["precise_facts"][0]["text"], text);
+        }
     }
 
     #[tokio::test]

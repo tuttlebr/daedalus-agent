@@ -126,7 +126,10 @@ The daily-summary clock in `builder/runtime/src/agent_skills.rs` and
 `builder/agent_skills/src/agent_skills/agent_skills_function.py` supplies
 the calendar bounds and next week's occasion date. Match the memory query
 expansion in `builder/nat_helpers/src/nat_helpers/daedalus_memory_tools.py`
-and `builder/runtime/resources/memory-tools.json`. Run
+and `builder/runtime/resources/memory-tools.json`. For an explicit health policy
+lookup, check `builder/runtime/resources/memory-policy.json` and
+`builder/runtime/src/memory_tools.rs`. It keeps the requested search size and
+skips the whole edition topic list. Run
 `builder/migration/memory_tools_check.py` against the retained migration
 baseline and both current images. Preserve the baseline's query suffix
 when updating the current recall terms. Keep the displayed agenda
