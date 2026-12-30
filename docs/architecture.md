@@ -438,6 +438,14 @@ Rust proxy. The briefing renderer calls its configured sandbox through the
 Python `llm_sandbox` adapter, so the Python sandbox client stays in use even
 though model sandbox calls are native Rust. The [ownership table](rust-migration.md#current-ownership) and
 `main.rs` route registrations identify the boundary.
+
+The briefing renderer sends its resources and edition in the render request.
+The separate validator collects the resulting HTML in the same workspace.
+Only the application can attach these files to a command. If discovery shows
+the batch exceeds a service limit, the renderer stages individual files
+before starting the command. A failed POST never triggers that fallback.
+The renderer still checks both reports and the collected file before delivery.
+
 Internal tool endpoints require the shared internal credential and are blocked
 at the public Rust proxy. The block applies to the path actually forwarded, after
 percent-decoding and dot-segment removal. Tool identities come from authenticated

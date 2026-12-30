@@ -35,6 +35,9 @@ class Sandbox:
         self.path = path
         self.calls = []
         self.http_calls = []
+        self.executions = []
+        self.limits = {}
+        self.scope = ("synthetic-user", "synthetic-conversation")
         self.command_timeouts = []
         self.truncate_html = False
         self.python = python
@@ -61,6 +64,7 @@ class Sandbox:
                         "defaultTimeoutSeconds": 30,
                         "maxTimeoutSeconds": self.service_max_timeout,
                         "inputBytes": 1_000_000,
+                        **self.limits,
                     },
                     "workspacePersistence": {
                         "supported": self.workspace,
@@ -71,7 +75,10 @@ class Sandbox:
                 },
             )
         assert request.url.path == "/v1/execute"
+        assert request.headers["Authorization"] == "Bearer synthetic"
+        assert request.headers["Content-Type"] == "application/json"
         payload = json.loads(request.content)
+        self.executions.append(payload)
         assert payload["workspaceId"]
         stdout, code, files = "", 0, []
         for staged in payload.get("files", []):
@@ -132,7 +139,7 @@ class Sandbox:
                 ),
                 object(),
             )
-            self.adapter = (await self.generator.__anext__()).fn
+            self.adapter = await self.generator.__anext__()
         real_client = httpx.AsyncClient
 
         def client(*args, **kwargs):
@@ -145,10 +152,10 @@ class Sandbox:
             patch.object(
                 sandbox_module,
                 "_trusted_scope_from_context",
-                return_value=("synthetic-user", "synthetic-conversation"),
+                return_value=self.scope,
             ),
         ):
-            return await self.adapter(**args)
+            return await sandbox_module.invoke_workspace_tool(self.adapter, **args)
 
 
 def runner(sandbox):
@@ -210,10 +217,162 @@ def test_canonical_transfer_both_gates_and_exact_html_delivery(tmp_path):
                     next(tmp_path.glob(f"briefing-*/{name}")).read_bytes()
                     == (SKILL / "scripts" / name).read_bytes()
                 )
-            assert len(sandbox.calls) == 11
+            assert len(sandbox.calls) == 3
             assert sandbox.calls[0]["operation"] == "list_commands"
+            render, validate = sandbox.executions
+            assert render["argv"][1] == "render_daybook.py"
+            assert len(render["files"]) == 7
+            assert "collect" not in render
+            assert validate["argv"][1] == "validate_daybook.py"
+            assert validate["workspaceId"] == render["workspaceId"]
+            assert validate["collect"] == [
+                render["workingDirectory"] + "/daily-daedalus.html"
+            ]
+            assert "files" not in validate
             assert result["execution_path"] == "sandbox"
             assert result["recovery_reason"] is None
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "limits", [{"files": 2}, {"inputBytes": 70_000}, {"requestBytes": 100_000}]
+)
+def test_small_service_limits_split_inputs_before_sending_a_command(tmp_path, limits):
+    sandbox = Sandbox(tmp_path)
+    sandbox.limits = limits
+
+    async def scenario():
+        with agent_run_scope() as run:
+            result = json.loads(
+                await runner(sandbox)(BriefingRendererInput(edition=edition()))
+            )
+            assert result["execution_path"] == "sandbox"
+            assert result["passed"] and run.terminal_content
+            assert len(sandbox.executions) == 9
+            assert all(
+                len(r["files"]) == 1 and r["argv"] == ["true"]
+                for r in sandbox.executions[:7]
+            )
+            assert "files" not in sandbox.executions[-2]
+
+    asyncio.run(scenario())
+
+
+def test_workspace_batch_respects_exact_escaped_wire_limit(tmp_path):
+    from llm_sandbox.llm_sandbox_function import WorkspaceBatchTooLarge
+
+    async def scenario():
+        sandbox = Sandbox(tmp_path)
+        handle = sandbox.handle
+        sizes = []
+
+        def measure(request):
+            if request.method == "POST":
+                sizes.append(len(request.content))
+            return handle(request)
+
+        sandbox.handle = measure
+        args = dict(operation="execute", argv=["true"])
+        files = {"fixture.txt": 'é"\n' * 100}
+        await sandbox(**args, files=files)
+        for offset in (0, -1):
+            bounded = Sandbox(tmp_path)
+            bounded.limits["requestBytes"] = sizes[0] + offset
+            if offset == 0:
+                await bounded(**args, files=files)
+                assert len(bounded.executions) == 1
+            else:
+                with pytest.raises(WorkspaceBatchTooLarge):
+                    await bounded(**args, files=files)
+                assert not bounded.executions
+
+    asyncio.run(scenario())
+
+
+def test_lost_render_response_does_not_replay_workspace_commands(tmp_path):
+    sandbox = Sandbox(tmp_path)
+    handle = sandbox.handle
+
+    def lose_response(request):
+        response = handle(request)
+        if request.method == "POST":
+            raise httpx.ReadError("response lost")
+        return response
+
+    sandbox.handle = lose_response
+
+    async def scenario():
+        with agent_run_scope() as run:
+            result = json.loads(
+                await runner(sandbox)(BriefingRendererInput(edition=edition()))
+            )
+            assert result["execution_path"] == "local_recovery"
+            assert result["passed"] and run.terminal_content
+            assert len(sandbox.executions) == 1
+            assert sandbox.executions[0]["argv"][1] == "render_daybook.py"
+
+    asyncio.run(scenario())
+
+
+def test_application_files_do_not_extend_the_model_contract_or_cross_requests(tmp_path):
+    sandbox = Sandbox(tmp_path)
+
+    async def scenario():
+        args = {"operation": "execute", "argv": ["true"]}
+        files = {"fixture.txt": "private"}
+        await sandbox(operation="list_commands")
+        for key, value in (
+            ("files", files),
+            ("_files", files),
+            ("collect", "fixture.txt"),
+            ("_collect", "fixture.txt"),
+        ):
+            with pytest.raises(ValidationError):
+                await sandbox.adapter.ainvoke({**args, key: value})
+        sandbox.scope = None
+        assert "trusted" in await sandbox(**args, files=files)
+        sandbox.scope = ("alice", "one")
+        assert "Invalid" in await sandbox(**args, files={"../x": ""})
+        assert "Invalid" in await sandbox(**args, collect="../x")
+        assert not sandbox.executions
+        await sandbox(**args, files=files)
+        sandbox.scope = ("bob", "two")
+        await sandbox(**args)
+        first, second = sandbox.executions
+        assert first["workspaceId"] != second["workspaceId"]
+        assert first["files"] == [{"path": "fixture.txt", "content": "private"}]
+        assert "files" not in second
+
+    asyncio.run(scenario())
+
+
+def test_wrong_collection_path_never_reaches_delivery(tmp_path):
+    sandbox = Sandbox(tmp_path)
+    handle = sandbox.handle
+
+    def wrong_path(request):
+        response = handle(request)
+        data = response.json()
+        if data.get("files"):
+            data["files"][0].update(
+                path="wrong.html",
+                contentBase64=base64.b64encode(b"wrong page").decode(),
+                size=10,
+            )
+            return httpx.Response(200, json=data)
+        return response
+
+    sandbox.handle = wrong_path
+
+    async def scenario():
+        with agent_run_scope() as run:
+            result = json.loads(
+                await runner(sandbox)(BriefingRendererInput(edition=edition()))
+            )
+            assert result["execution_path"] == "local_recovery"
+            assert result["passed"] and "wrong page" not in run.terminal_content
+            assert edition()["lead"]["headline"] in run.terminal_content
 
     asyncio.run(scenario())
 

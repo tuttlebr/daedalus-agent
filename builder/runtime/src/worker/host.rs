@@ -10,7 +10,10 @@ use crate::{
     preparation::{ModelSelection, Preparation},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures::StreamExt;
+use futures::{
+    StreamExt,
+    future::{Either, Ready, ready},
+};
 use rig_core::completion::ToolDefinition;
 use std::{collections::HashSet, path::Path, time::Duration};
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
@@ -447,38 +450,75 @@ fn terminal_message(data: &str) -> bool {
             .is_ok_and(|v| v["choices"][0]["daedalus_terminal"] == true)
 }
 
-pub async fn dispatch(mut agent: Agent, body: Value) -> Result<()> {
+// The broker starts a fresh process on receipt of the RPC headers. It may
+// withhold its own response headers until the worker sees Start. Keep polling
+// the same RPC alongside the writer in that case, without retrying the launch.
+async fn prepare_during_launch<P, S, L: Future<Output = Result<S>> + Unpin>(
+    preparation: impl Future<Output = Result<P>>,
+    mut launch: L,
+) -> Result<(P, Either<L, Ready<Result<S>>>)> {
+    tokio::pin!(preparation);
+    tokio::select! {
+        // Reject invalid inputs before allocating a worker.
+        biased;
+        prepared = &mut preparation => Ok((prepared?, Either::Left(launch))),
+        stream = &mut launch => {
+            let stream = stream?;
+            Ok((preparation.await?, Either::Right(ready(Ok(stream)))))
+        }
+    }
+}
+
+pub async fn dispatch(agent: Agent, body: Value) -> Result<()> {
     let Some(endpoint) = endpoint()? else {
         return agent.run(body).await;
     };
+    let id = uuid::Uuid::new_v4().to_string();
+    dispatch_worker(agent, body, &endpoint, &id)
+        .await
+        .inspect_err(|_| tracing::warn!(event = "worker_failed", request_id = %id))
+}
+
+async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str) -> Result<()> {
     let p = agent
         .preparation
         .clone()
         .context("OpenShell requires Rust preparation")?;
-    let mut prepared = p
-        .prepare(&agent.http, &agent.tools_url, &agent.headers, &body)
-        .await?;
     let mut authority = Authority {
         task: Task::parse(&body, agent.handle.autonomy)?,
         ..Default::default()
     };
-    let mut authorized = prepared.tools.clone();
+    let (tx, input) = mpsc::channel(8);
+    let launch = async {
+        tracing::info!(event="worker_starting",request_id=%id);
+        connect(endpoint, id, input).await
+    };
+    tokio::pin!(launch);
+    // Only the authenticated pipe can open early. Nothing is sent to the
+    // worker until the host has prepared the run and checked its tool scope.
+    let (mut prepared, stream) = prepare_during_launch(
+        p.prepare(&agent.http, &agent.tools_url, &agent.headers, &body),
+        launch,
+    )
+    .await?;
     if let Some(task) = &authority.task {
+        let mut authorized = prepared.tools.clone();
         task.scope_tools(&mut authorized);
+        authority.add(&authorized)?;
+    } else {
+        authority.add(&prepared.tools)?;
     }
-    authority.add(&authorized)?;
     let selection = ModelSelection::new(
         &p.config,
         &body,
         prepared.daily_summary,
         agent.handle.autonomy,
     );
-    let id = uuid::Uuid::new_v4().to_string();
     agent.headers.remove("traceparent");
     agent.headers.remove("tracestate");
     if let Some(telemetry) = &p.telemetry {
         let mut span = telemetry.start(&prepared, &selection);
-        span.boundary(&id);
+        span.boundary(id);
         tracing::info!(event = "telemetry_started", trace_id = %span.trace_id(), request_id = %id);
         agent
             .headers
@@ -524,10 +564,9 @@ pub async fn dispatch(mut agent: Agent, body: Value) -> Result<()> {
         autonomy: agent.handle.autonomy,
         fixed_autonomy_model: selection.source == "autonomous",
         run_id: agent.events.run_id.clone(),
-        request_id: id.clone(),
+        request_id: id.to_owned(),
         scoped: !agent.handle.user.is_empty(),
     };
-    let (tx, input) = mpsc::channel(8);
     let (replies, rx) = mpsc::channel(32);
     let host = Arc::new(Host {
         http: agent.http,
@@ -542,10 +581,9 @@ pub async fn dispatch(mut agent: Agent, body: Value) -> Result<()> {
         selection: Mutex::new(selection),
         replies,
     });
-    tracing::info!(event="worker_starting",request_id=%id);
     let writer = write(tx, start, rx);
     let run = async {
-        let mut stream = connect(&endpoint, &id, input).await?;
+        let mut stream = stream.await?;
         let mut pending = Vec::new();
         let mut tasks = tokio::task::JoinSet::new();
         let mut jobs: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
@@ -652,19 +690,76 @@ pub async fn dispatch(mut agent: Agent, body: Value) -> Result<()> {
         tracing::info!(event="worker_finished",request_id=%id);
         Ok(())
     };
-    let result = tokio::select! {
+    tokio::select! {
         value = writer => value,
         value = run => value,
-    };
-    if result.is_err() {
-        tracing::warn!(event = "worker_failed", request_id = %id);
     }
-    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn launch_can_wait_for_the_prepared_first_frame() {
+        let (started, preparing) = tokio::sync::oneshot::channel();
+        let (writer, reader) = tokio::sync::oneshot::channel();
+        let launch = async {
+            started.send(()).unwrap();
+            Ok(reader.await?)
+        };
+        tokio::pin!(launch);
+        let (frame, stream) = tokio::time::timeout(
+            Duration::from_secs(2),
+            prepare_during_launch(
+                async {
+                    preparing.await?;
+                    Ok("prepared")
+                },
+                launch,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        writer.send(frame).unwrap();
+        assert_eq!(stream.await.unwrap(), "prepared");
+    }
+
+    #[tokio::test]
+    async fn early_headers_do_not_skip_preparation_and_failures_drop_the_other_branch() {
+        let (sent, received) = tokio::sync::oneshot::channel();
+        let launch = async {
+            sent.send(()).unwrap();
+            Ok("headers")
+        };
+        let (frame, stream) = prepare_during_launch(
+            async {
+                received.await?;
+                Ok("authorized")
+            },
+            Box::pin(launch),
+        )
+        .await
+        .unwrap();
+        assert_eq!(frame, "authorized");
+        assert_eq!(stream.await.unwrap(), "headers");
+
+        let invalid = ready(Err::<(), _>(anyhow::anyhow!("invalid")));
+        let forbidden = std::future::poll_fn(|_| -> std::task::Poll<Result<()>> {
+            panic!("invalid input allocated a worker")
+        });
+        assert!(prepare_during_launch(invalid, forbidden).await.is_err());
+
+        let (sent, received) = tokio::sync::oneshot::channel::<()>();
+        let unavailable = ready(Err::<(), _>(anyhow::anyhow!("broker unavailable")));
+        assert!(
+            prepare_during_launch(async { Ok(received.await?) }, unavailable)
+                .await
+                .is_err()
+        );
+        assert!(sent.is_closed());
+    }
 
     #[test]
     fn terminal_marker_is_scoped_to_the_message_choice() {

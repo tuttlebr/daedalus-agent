@@ -11,6 +11,8 @@ import re
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
@@ -1023,14 +1025,56 @@ async def sandbox_html_response(
     )
 
 
+class WorkspaceBatchTooLarge(Exception):
+    """The discovered limits preclude staging this batch. No POST was sent."""
+
+
+def _encode_workspace_batch(
+    client: httpx.AsyncClient, payload: dict, files: dict[str, str], limits: dict
+) -> bytes:
+    """Check the exact JSON bytes that will be sent, including escaping."""
+
+    def check(key: str, size: int):
+        limit = limits.get(key)
+        if type(limit) is int and size > limit:
+            raise WorkspaceBatchTooLarge
+
+    check("files", len(files))
+    check("inputBytes", sum(len(text.encode()) for text in files.values()))
+    entries = [{"path": path, "content": content} for path, content in files.items()]
+    body = client.build_request(
+        "POST", "/v1/execute", json={**payload, "files": entries}
+    ).content
+    check("requestBytes", len(body))
+    return body
+
+
+async def invoke_workspace_tool(
+    tool: ToolDefinition,
+    *,
+    files: dict[str, str] | None = None,
+    collect: str | None = None,
+    **arguments,
+) -> str:
+    """Bind application-owned files to one call, outside the model's input schema."""
+    if files or collect:
+        if (
+            tool.input_schema is not LlmSandboxInput
+            or arguments.get("operation") != "execute"
+        ):
+            raise ValueError("Workspace transfers require a sandbox command.")
+        # Keep the shared tool immutable and run normal argument validation.
+        tool = replace(tool, fn=partial(tool.fn, _files=files, _collect=collect))
+    return await tool.ainvoke(arguments)
+
+
 @register_tool(config_type=LlmSandboxConfig)
 async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):  # noqa: ARG001
     api_key = config.api_key.get_secret_value()
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     cached_capabilities: dict[str, Any] | None = None
     cache_expires_at = 0.0
-    # One pooled client per tool instance: a briefing render makes about a
-    # dozen sequential calls, which must not each open a new connection.
+    # Reuse the connection for discovery and successive workspace commands.
     shared_client: httpx.AsyncClient | None = None
 
     @asynccontextmanager
@@ -1067,6 +1111,9 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
         file_path: str = "",
         file_content: str = "",
         append: bool = False,
+        *,
+        _files: dict[str, str] | None = None,
+        _collect: str | None = None,
     ) -> str:
         """Run a bounded command or manage a conversation-scoped workspace file.
 
@@ -1254,12 +1301,33 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                 )
                 if workspace_id:
                     payload["workspaceId"] = workspace_id
+                encoded = None
+                if _files or _collect:
+                    if not workspace_id or not (
+                        capabilities.get("workspacePersistence") or {}
+                    ).get("supported"):
+                        return _error(
+                            "Workspace transfers require a trusted persistent workspace."
+                        )
+                    if _collect:
+                        if _normalize_file_path(_collect) != _collect:
+                            return _error("Invalid workspace collection path.")
+                        payload["collect"] = [_collect]
+                    if _files:
+                        if any(_normalize_file_path(path) != path for path in _files):
+                            return _error("Invalid workspace staging path.")
+                        encoded = _encode_workspace_batch(
+                            client, payload, _files, capabilities["limits"]
+                        )
                 response = await _request_with_retry(
                     client,
                     "POST",
                     "/v1/execute",
-                    headers=headers,
-                    payload=payload,
+                    headers=headers
+                    if encoded is None
+                    else {**headers, "Content-Type": "application/json"},
+                    payload=payload if encoded is None else None,
+                    content=encoded,
                     timeout=max(
                         config.request_timeout,
                         selected_timeout
@@ -1301,6 +1369,14 @@ async def llm_sandbox_function(config: LlmSandboxConfig, builder: ToolRegistry):
                     if len(collected_files) == 1 and not data.get("missingFiles")
                     else None
                 )
+                if (
+                    _collect
+                    and not data["exitCode"]
+                    and (collected_file is None or collected_file["path"] != _collect)
+                ):
+                    return _error(
+                        "Sandbox did not return the requested workspace file."
+                    )
                 if operation == "read_file" and (
                     collected_file is None
                     or collected_file["path"] != normalized_file_path

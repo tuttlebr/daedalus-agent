@@ -18,6 +18,10 @@ from daedalus_runtime.tools import (
     ToolRegistry,
     register_tool,
 )
+from llm_sandbox.llm_sandbox_function import (
+    WorkspaceBatchTooLarge,
+    invoke_workspace_tool,
+)
 from nat_helpers.agent_loop_guard import MAX_HTML_ATTEMPTS, current_agent_run
 from nat_helpers.briefing_images import embed_article_photos
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model
@@ -229,6 +233,23 @@ async def _render_locally(config, edition, feed_file=None):
             return path.read_text(encoding="utf-8"), report
 
 
+async def _render_in_workspace(sandbox, command, inputs, metadata):
+    try:
+        return await sandbox(**command, files=inputs)
+    except WorkspaceBatchTooLarge:
+        # Discovery rejected the batch before any POST. Smaller services
+        # can still accept these files individually.
+        metadata["stage"] = "sandbox_staging"
+        for path, content in inputs.items():
+            receipt = await sandbox(
+                operation="write_file", file_path=path, file_content=content
+            )
+            if _execution_result(receipt)["exit_code"] != 0:
+                raise SandboxUnavailable("sandbox_staging_failed")
+        metadata["stage"] = command["argv"][1]
+        return await sandbox(**command)
+
+
 def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
     async def render(input_data: BriefingRendererInput) -> str:
         run = current_agent_run()
@@ -359,17 +380,13 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                     metadata["stage"] = "sandbox_capability_check"
                     _sandbox_capabilities(await sandbox(operation="list_commands"))
                     metadata["execution_path"] = "sandbox"
-                    metadata["stage"] = "sandbox_staging"
-                    for name, content in files.items():
-                        result = _execution_result(
-                            await sandbox(
-                                operation="write_file",
-                                file_path=f"{directory}/{name}",
-                                file_content=content,
-                            )
-                        )
-                        if result["exit_code"] != 0:
-                            raise SandboxUnavailable("sandbox_staging_failed")
+                    # Stage inputs with the renderer and collect the page with
+                    # its validator. Each extra POST launches a fresh sandbox.
+                    inputs = {
+                        f"{directory}/{name}": content
+                        for name, content in files.items()
+                    }
+                    output = f"{directory}/daily-daedalus.html"
                     for argv in (
                         [
                             "python3",
@@ -390,13 +407,16 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                         ],
                     ):
                         metadata["stage"] = argv[1]
-                        result = _execution_result(
-                            await sandbox(
-                                operation="execute",
-                                argv=argv,
-                                working_directory=directory,
-                            )
+                        command = dict(
+                            operation="execute", argv=argv, working_directory=directory
                         )
+                        if argv[1] == "render_daybook.py":
+                            receipt = await _render_in_workspace(
+                                sandbox, command, inputs, metadata
+                            )
+                        else:
+                            receipt = await sandbox(**command, collect=output)
+                        result = _execution_result(receipt)
                         report = json.loads(result["stdout"])
                         if not isinstance(report, dict):
                             raise SandboxUnavailable(
@@ -411,14 +431,6 @@ def _build_briefing_runner(config: BriefingRendererConfig, sandbox):
                                 validation_report=report,
                             )
                     metadata["stage"] = "validated_html_collection"
-                    result = _execution_result(
-                        await sandbox(
-                            operation="read_file",
-                            file_path=f"{directory}/daily-daedalus.html",
-                        )
-                    )
-                    if result["exit_code"] != 0:
-                        raise SandboxUnavailable("sandbox_html_unavailable")
                     html = json.loads(result["fields"]["content (UTF-8 JSON string)"])
                     if (
                         not isinstance(html, str)
@@ -480,7 +492,7 @@ async def briefing_renderer(config: BriefingRendererConfig, builder: ToolRegistr
     input_schema = briefing_input_schema(config.skill_directory)
 
     async def invoke_sandbox(**arguments):
-        return await sandbox.ainvoke(arguments)
+        return await invoke_workspace_tool(sandbox, **arguments)
 
     render = _build_briefing_runner(config, invoke_sandbox)
 

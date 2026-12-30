@@ -42,6 +42,13 @@ and `openshell-agent` mounted under `/worker-credentials`. The backend checks a
 model-free worker round trip and teardown before binding HTTP. Failure during
 a run ends the stream without replaying the run locally.
 
+After admission, the backend opens the broker connection while it prepares
+tools and retrieves memory. A worker can be ready before preparation finishes.
+It receives the first task frame only after the backend checks tool scope.
+If preparation fails, the backend drops the connection and the broker cleans
+up any allocated worker. A broker can wait for that first frame before
+returning its response headers.
+
 The offline process receives instructions, messages, approved tools, run limits
 and model-visible results. It requests model streaming and tool operations over
 a private pipe. Only the backend selects service endpoints and applies provider
