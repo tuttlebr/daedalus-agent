@@ -423,15 +423,44 @@ impl Memory {
         // Bound the URL while preserving the full query for POST recall.
         let hint = clip(query, 3000);
         let rule = page_selection::rule(&hint);
-        if let Some(rule) = rule
-            && let Some((page, complete)) = self.current_page(user, query, rule).await
-        {
-            pages.push(Some(page));
-            if complete {
-                return Ok(());
-            }
-        }
         let preferred = rule.map(|rule| rule.title.as_str());
+        // Write into independent slots as each branch finishes. The outer
+        // deadline can cancel either read without discarding the other.
+        pages.resize(3, None);
+        let (current, ranked) = pages.split_first_mut().unwrap();
+        let search = self.ranked_pages(user, query, &hint, preferred, ranked);
+        let Some(rule) = rule.filter(|rule| rule.setting.is_some()) else {
+            return search.await;
+        };
+        if rule.direct {
+            if let Some((page, complete)) = self.current_page(user, query, rule).await {
+                *current = Some(page);
+                if complete {
+                    return Ok(());
+                }
+            }
+            return search.await;
+        }
+        let (_, result) = tokio::join!(
+            async {
+                *current = self
+                    .current_page(user, query, rule)
+                    .await
+                    .map(|(page, _)| page);
+            },
+            search
+        );
+        result
+    }
+
+    async fn ranked_pages(
+        &self,
+        user: &str,
+        query: &str,
+        hint: &str,
+        preferred: Option<&str>,
+        pages: &mut [Option<Value>],
+    ) -> Result<()> {
         let limit = if preferred.is_some() { "10" } else { "2" };
         let response = self
             .request(
@@ -439,17 +468,15 @@ impl Memory {
                 user,
                 "knowledge-base/search",
                 None,
-                &[("q", &hint), ("limit", limit)],
+                &[("q", hint), ("limit", limit)],
             )
             .await?;
-        let heading_query = if SYNTHESIS.is_match(query) { "" } else { &hint };
+        let heading_query = if SYNTHESIS.is_match(query) { "" } else { hint };
         let ids = page_selection::select(&response["results"], preferred);
         // Each completed detail survives cancellation, in search relevance order.
-        let offset = pages.len();
-        pages.resize(offset + ids.len(), None);
         join_all(
             ids.into_iter()
-                .zip(pages[offset..].iter_mut())
+                .zip(pages.iter_mut())
                 .map(|(id, page)| async move {
                     let mut url = reqwest::Url::parse("http://fixture.invalid/").unwrap();
                     url.path_segments_mut().unwrap().clear().push(id);
@@ -716,6 +743,9 @@ mod tests {
             std::future::pending::<()>().await;
         }
         if path.ends_with("/daedalus/context") {
+            if let Some(barrier) = &peer.rendezvous {
+                barrier.wait().await;
+            }
             let params = uri.query().unwrap();
             if params.contains("scope=task%3Aatlas") {
                 return Ok(Json(
@@ -771,6 +801,19 @@ mod tests {
         server.abort();
         let calls = calls.lock().await.clone();
         (result, calls)
+    }
+
+    #[tokio::test]
+    async fn task_and_scope_read_concurrently() {
+        let peer = Peer {
+            pages: &["page-1"],
+            rendezvous: Some(Arc::new(Barrier::new(2))),
+            ..Peer::default()
+        };
+        let (result, _) =
+            context(peer, "Write a memo for task:atlas.", Duration::from_secs(3)).await;
+        let prompt = result.unwrap();
+        assert!(prompt.contains("withdrawn or expired") && prompt.contains("Synthetic page body"));
     }
 
     #[tokio::test]

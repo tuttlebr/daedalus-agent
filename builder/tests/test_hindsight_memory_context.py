@@ -580,8 +580,11 @@ def test_current_lookup_never_drops_the_primary_task():
     ):
         assert not (context._page_rule(query) or {}).get("direct")
 
+    started = asyncio.Event()
+
     class Client:
         async def current_context(self, **kwargs):
+            await started.wait()
             assert kwargs["direct"] is False
             return {
                 "settings": [
@@ -594,6 +597,7 @@ def test_current_lookup_never_drops_the_primary_task():
             }
 
         async def search_knowledge_pages(self, **kwargs):
+            started.set()
             return [{"id": "task"}]
 
         async def get_knowledge_page(self, **kwargs):

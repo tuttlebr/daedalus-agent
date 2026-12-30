@@ -563,9 +563,27 @@ async def _relevant_pages(
     hint = query[:3000]
     rule = _page_rule(hint)
     preferred = rule["title"] if rule else None
+    if rule and rule.get("setting") and not rule.get("direct"):
+        (current, _), ranked = await asyncio.gather(
+            _current_pages(client, user_id, query, rule, deadline),
+            _ranked_pages(client, user_id, query, preferred, deadline),
+        )
+        return current + ranked
     pages, complete = await _current_pages(client, user_id, query, rule, deadline)
     if complete:
         return pages
+    return pages + await _ranked_pages(client, user_id, query, preferred, deadline)
+
+
+async def _ranked_pages(
+    client: HindsightClient,
+    user_id: str,
+    query: str,
+    preferred: str | None,
+    deadline: float | None,
+) -> list[dict[str, str]]:
+    hint = query[:3000]
+    pages: list[dict[str, str]] = []
     try:
         matches = await _read_until(
             deadline,
