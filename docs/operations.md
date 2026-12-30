@@ -87,9 +87,9 @@ Run commands from the repository root. First adapt your own configuration:
 - Review [custom-values.yaml](../custom-values.yaml) as a home-specific example.
   Supply values for your image repositories, hostnames/TLS, storage class and
   ownership, node placement, enabled services, and network rules.
-- The example enables the [OpenShell Agent worker](#openshell-agent-worker).
-  Set `agentWorker.enabled: false` for a local loop until the separate broker
-  and matching worker image are ready.
+- The example runs the Rust loop in the backend. For an additional isolation
+  boundary, provision the broker and matching [OpenShell Agent worker](#openshell-agent-worker)
+  before setting `agentWorker.enabled: true`.
 - Select a workflow YAML and provision the services it references. See the
   [Helm Secret contracts](../helm/daedalus/README.md#secrets) for model, MCP,
   Redis, retrieval, and document-storage credentials. The default deployment

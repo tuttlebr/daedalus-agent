@@ -78,6 +78,47 @@ def test_exploration_grant_is_injected_but_optional():
     assert "EXPLORATION_GRANT_KEY" not in yaml.safe_dump_all(disabled)
 
 
+@pytest.mark.parametrize("isolated", [False, True])
+def test_home_agent_worker_is_opt_in_and_independent_of_exploration(isolated):
+    args = ["--set", "agentWorker.enabled=true"] if isolated else []
+    documents = render("-f", "custom-values.yaml", *args)
+    backend = next(
+        d
+        for d in documents
+        if d["kind"] == "Deployment"
+        and d["metadata"]["name"] == "fixture-daedalus-backend-default"
+    )
+    pod = backend["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    env = {entry["name"]: entry for entry in container["env"]}
+    assert env["EXPLORATION_BASE_URL"]["value"]
+    grant = env["EXPLORATION_GRANT_KEY"]["valueFrom"]["secretKeyRef"]
+    assert grant["name"] == "exploration-grants"
+    assert ("openshell-agent" in required_external_secrets(documents)) == isolated
+    mounts = {entry["mountPath"] for entry in container["volumeMounts"]}
+    assert ("/worker-credentials" in mounts) == isolated
+    policy = next(
+        d
+        for d in documents
+        if d["kind"] == "NetworkPolicy"
+        and d["metadata"]["name"] == "fixture-daedalus-exploration"
+    )
+    destinations = {
+        (peer["podSelector"]["matchLabels"]["app"], port["port"])
+        for rule in policy["spec"]["egress"]
+        for peer in rule["to"]
+        for port in rule["ports"]
+    }
+    assert ("exploration-api", 8080) in destinations
+    assert (("exploration-workers", 8443) in destinations) == isolated
+    if isolated:
+        assert env["DAEDALUS_AGENT_BOUNDARY"]["value"] == "openshell"
+        assert env["DAEDALUS_WORKER_ENDPOINT"]["value"].endswith(".svc:8443")
+    else:
+        assert "DAEDALUS_AGENT_BOUNDARY" not in env
+        assert "DAEDALUS_WORKER_ENDPOINT" not in env
+
+
 def test_home_backend_bounds_silent_model_attempts_even_with_an_old_env_secret():
     documents = render("-f", "custom-values.yaml")
     backend = next(

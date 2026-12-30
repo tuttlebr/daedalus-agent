@@ -13,10 +13,10 @@ Tokio, and Axum, and a Python tool service. Chat history and streaming work with
 the local setup below. Image creation, retrieval, durable memory, integrations,
 and scheduled work depend on the additional services you configure.
 
-Local chat runs the Agent loop in the Rust backend. On Kubernetes, the
-reference configuration runs it in a fresh **OpenShell 0.1.14** sandbox.
-The backend holds credentials, streams provider requests and authorizes tools.
-Generated programs run in separate sandboxes. Offline HTML previews use a
+Local chat and the Kubernetes example run the Agent loop in the Rust backend.
+It holds credentials, streams provider requests and authorizes tools. Operators
+can isolate the loop in a fresh **OpenShell 0.1.14** sandbox for every turn.
+Generated programs run in separate sandboxes in either mode. Offline HTML previews use a
 single-use WebKit pod, while live browsing uses an independent Firefox service.
 See [how to enable the isolated worker](docs/sandbox-exploration.md#isolate-the-agent-loop).
 

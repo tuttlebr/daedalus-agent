@@ -107,10 +107,10 @@ retrieval:
       - semianalysis
       - mentalhealth
 
-# The private broker runs the Rust loop in OpenShell. Keep its worker image
-# aligned with the backend release and provision this Secret before rollout.
+# Run the model loop in the backend. Commands and experiments still use
+# OpenShell. Enabling a separate loop requires a matching worker and Secret.
 agentWorker:
-  enabled: true
+  enabled: false
   secret: openshell-agent
 
 backend:

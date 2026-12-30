@@ -12,6 +12,13 @@ fallback between the services.
 
 ## Isolate the Agent loop
 
+The chart and site example run the Rust loop in the backend by default.
+That process holds the service credentials and parses model responses. This
+avoids starting a sandbox and waiting for its deletion on every turn. Tool
+authorization, command isolation, offline previews and v2 experiments work
+in either mode. Enable a separate worker to isolate model-directed decisions
+from the process holding credentials.
+
 Upgrade clients first. Rust, the Python adapter and the briefing renderer accept
 both `openshell` and `bubblewrap` on v1 discovery. Retain the existing v1 URL,
 key and workspace scope. Keep the `bubblewrap-agent-workflow` skill ID stable
@@ -33,10 +40,7 @@ docker buildx build --platform linux/amd64 --target openshell-worker \
 Use the digest as `OPENSHELL_AGENT_IMAGE` in the Sandbox repository's
 [worker rollout](https://github.com/tuttlebr/daedalus-sandbox/blob/main/docs/exploration-operations.md#worker-rollout-and-rollback).
 Verify the broker, v1 and v2 before setting `agentWorker.enabled: true` with
-`exploration.enabled: true` in the Agent chart. The chart defaults to a local
-model loop. The repository's site override enables the isolated worker.
-For initial provisioning, set `agentWorker.enabled: false` until the broker
-and its client credentials are ready. The isolated mode requires Rust preparation,
+`exploration.enabled: true` in the Agent chart. The isolated mode requires Rust preparation,
 `DAEDALUS_AGENT_BOUNDARY=openshell`, the chart's `DAEDALUS_WORKER_ENDPOINT`
 and `openshell-agent` mounted under `/worker-credentials`. The backend checks a
 model-free worker round trip and teardown before binding HTTP. Failure during

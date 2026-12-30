@@ -32,8 +32,8 @@ flowchart LR
 
 1. The frontend authenticates a submission and reserves a per-user slot in Redis.
 2. A stream worker claims the queued job and opens an SSE request to the backend.
-3. The Rust loop requests model turns and selects tools. In the reference
-   deployment it runs in a fresh OpenShell sandbox. The backend mediates
+3. The Rust loop requests model turns and selects tools. The reference
+   deployment runs the loop inside the backend. The backend mediates
    model access and authorizes each call. It invokes native tools or delegates
    to its Python service. Generated code runs separately from the loop.
 4. The stream worker persists output in Redis and publishes live events to the browser

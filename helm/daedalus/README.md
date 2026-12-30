@@ -131,8 +131,9 @@ access.
 
 ### OpenShell Agent worker
 
-The base chart defaults `agentWorker.enabled` to false. The example
-[`custom-values.yaml`](../../custom-values.yaml) enables it. The Sandbox
+The base chart and [`custom-values.yaml`](../../custom-values.yaml) set
+`agentWorker.enabled` to false. The backend runs the full Rust model loop
+without creating a worker per turn. Code tools still use Sandbox. The Sandbox
 deployment owns the private broker and its worker image. Follow the
 [worker setup](../../docs/sandbox-exploration.md#isolate-the-agent-loop)
 before enabling this mode.
