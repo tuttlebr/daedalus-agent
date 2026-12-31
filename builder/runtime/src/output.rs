@@ -406,17 +406,43 @@ fn numbers_are_lossless(value: &Value) -> bool {
     }
 }
 
-fn parsed(content: &str) -> Option<(Value, String, String)> {
-    fn decode(text: &str) -> Option<Value> {
-        // The first pass rejects duplicate keys. Parse the ordinary Value only
-        // afterward so arbitrary precision number tokens keep their exact value.
-        serde_json::from_str::<Unique>(text).ok()?;
-        let value = serde_json::from_str(text).ok()?;
-        // Float formatting must not overflow, underflow, or round a decimal.
-        // Unsafe payloads pass through verbatim without relying on the cache.
-        numbers_are_lossless(&value).then_some(value)
+fn lossless_json(text: &str) -> Option<Value> {
+    // The first pass rejects duplicate keys. Parse the ordinary Value only
+    // afterward so arbitrary precision number tokens keep their exact value.
+    serde_json::from_str::<Unique>(text).ok()?;
+    let value = serde_json::from_str(text).ok()?;
+    // Float formatting must not overflow, underflow, or round a decimal.
+    // Unsafe payloads pass through verbatim without relying on the cache.
+    numbers_are_lossless(&value).then_some(value)
+}
+
+/// Keep one copy of a successful MCP result in model history. The original
+/// activity event has already been published. Preserve all other metadata.
+pub fn deduplicate_mcp(name: &str, content: &mut String) {
+    if !name.contains("__") || !content.contains(r#""structuredContent""#) {
+        return;
     }
-    if let Some(value) = decode(content.trim()) {
+    let Some(mut data) = lossless_json(content) else {
+        return;
+    };
+    let Some([part]) = data["content"].as_array().map(Vec::as_slice) else {
+        return;
+    };
+    if data.get("isError").is_none_or(|flag| flag == false)
+        && part.as_object().is_some_and(|m| m.len() == 2)
+        && part["type"] == "text"
+        && data["structuredContent"].is_object()
+        && let Some(text) = part["text"].as_str()
+        && let Some(other) = lossless_json(text)
+        && other == data["structuredContent"]
+    {
+        data.as_object_mut().unwrap().remove("content");
+        *content = data.to_string();
+    }
+}
+
+fn parsed(content: &str) -> Option<(Value, String, String)> {
+    if let Some(value) = lossless_json(content.trim()) {
         return Some((value, String::new(), String::new()));
     }
     // Rust regex deliberately has no backreferences; compare the closing tag explicitly.
@@ -430,12 +456,12 @@ fn parsed(content: &str) -> Option<(Value, String, String)> {
         LazyLock::new(|| Regex::new(r"(?is)^(\s*```(?:json)?\s*)(.*?)(\s*```\s*)$").unwrap());
     if let Some(c) = TAG.captures(content)
         && c[2] == c[5]
-        && let Some(value) = decode(c[3].trim())
+        && let Some(value) = lossless_json(c[3].trim())
     {
         return Some((value, c[1].into(), c[4].into()));
     }
     if let Some(c) = FENCE.captures(content)
-        && let Some(value) = decode(c[2].trim())
+        && let Some(value) = lossless_json(c[2].trim())
     {
         return Some((value, c[1].into(), c[3].into()));
     }
@@ -842,6 +868,46 @@ mod retrieval_tests {
             elapsed < Duration::from_secs(8),
             "excerpt ranking must stay linear: {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn duplicate_mcp_text_requires_exact_data_and_no_extra_metadata() {
+        let data = json!({"items":[{"label":"雪","score":5}],"next_offset":20});
+        let expected =
+            json!({"structuredContent":data,"isError":false,"_meta":{"source":"fixture"}});
+        let mut envelope = expected.clone();
+        envelope["content"] =
+            json!([{"type":"text","text":serde_json::to_string_pretty(&data).unwrap()}]);
+        let mut result = envelope.to_string();
+        deduplicate_mcp("espn_mcp_server__get_roster", &mut result);
+        assert_eq!(serde_json::from_str::<Value>(&result).unwrap(), expected);
+
+        for (path, change) in [
+            ("/structuredContent/items/0/score", json!(6)),
+            ("/isError", json!(true)),
+            ("/content/0/text", json!("Only in the text.")),
+            (
+                "/content/0",
+                json!({"type":"text","text":data.to_string(),"annotations":{}}),
+            ),
+            (
+                "/content",
+                json!([envelope["content"][0],{"type":"text","text":"second"}]),
+            ),
+            (
+                "/content/0/text",
+                json!(r#"{"items":[{"label":"雪","score":1,"score":5}],"next_offset":20}"#),
+            ),
+        ] {
+            let mut changed = envelope.clone();
+            *changed.pointer_mut(path).unwrap() = change;
+            let mut result = changed.to_string();
+            deduplicate_mcp("fixture__read", &mut result);
+            assert_eq!(result, changed.to_string(), "{path}");
+        }
+        let mut result = envelope.to_string();
+        deduplicate_mcp("native_tool", &mut result);
+        assert_eq!(result, envelope.to_string());
     }
 
     #[test]

@@ -284,8 +284,14 @@ a failed read or two weeks of results for one league still leave the second
 league open. The reminder stops after both attempts, on steering or when
 research ends. Only verified results belong on the scoreboard.
 
-The model sees one copy of matching structured and text data from Gmail,
-Calendar and ESPN. Large pages can use excerpts after the user-scoped
+In interactive chat and briefings with automatic tool choice, an MCP server
+can return the same object as text and as `structuredContent`. The Agent keeps
+both in the activity event and sends the model just the structured copy with
+its envelope metadata. This applies only to a successful result with one plain
+text block that parses to the same JSON object. Annotations, additional
+blocks, distinct text and ambiguous JSON keep the full result.
+
+Large briefing pages can use excerpts after the user-scoped
 archive accepts the original. Schedule excerpts prioritize nearby games
 using the skill’s local date. The retriever can reopen omitted content.
 A cache failure leaves the full page available.

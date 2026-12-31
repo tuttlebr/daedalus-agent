@@ -322,6 +322,14 @@ class Peers:
                                     "diagnostic": auth.removeprefix("Bearer ")
                                 },
                             }
+                            if name == "getEvents" and not blocked:
+                                # One MCP read returns a second, pretty-printed
+                                # copy of the same structured result.
+                                events = {"items": [{"kind": "FixtureReadinessEvent"}]}
+                                result["structuredContent"] = events
+                                result["content"][0]["text"] = json.dumps(
+                                    events, indent=2
+                                )
                         if (
                             body["params"].get("arguments", {}).get("private")
                             == "LARGE_TOOL"
@@ -2427,6 +2435,16 @@ def check(
                     assert MCP_FIXTURE_CREDENTIAL not in answer
                     assert MCP_FIXTURE_CREDENTIAL not in json.dumps(requests)
                     assert "[redacted]" in json.dumps(requests[-1]["input"])
+                    if scenario == "K8S_STATUS":
+                        # Preserve both representations in the activity stream.
+                        # Only the model's copy drops the duplicate text.
+                        assert answer.count("FixtureReadinessEvent") == 2
+                        assert (
+                            json.dumps(requests[-1]["input"]).count(
+                                "FixtureReadinessEvent"
+                            )
+                            == 1
+                        )
                     assert len(requests) == len(KUBERNETES_SEQUENCES[scenario]) + 1
                     assert len({request["user"] for request in requests}) == 1
                 peers.calls.clear()

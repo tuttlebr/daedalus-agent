@@ -942,14 +942,14 @@ impl Agent {
             // and between items. A healthy long response keeps streaming; the
             // whole-run deadline bounds total time.
             let inactivity = Duration::from_secs_f64(prepared.model.request_timeout.max(1.0));
-            // The local Responses provider can batch thousands of argument
-            // tokens between frames. Allow one extra interval after opening
-            // an evidence-bearing briefing, never on connection or fallback.
-            let can_recover_idle = interactive_briefing
-                && !briefing_text_fallback
-                && !successful_receipts.is_empty()
-                && !resume_text;
-            let stream_idle = if can_recover_idle {
+            // Responses can open immediately, then buffer private reasoning
+            // until the first answer after a tool call. Briefings can also
+            // batch large renderer arguments between later events.
+            let after_tools = !successful_receipts.is_empty() && !resume_text;
+            let can_recover_idle = interactive_briefing && !briefing_text_fallback && after_tools;
+            let buffered_start =
+                interactive_auto && after_tools && prepared.model.api_type == "responses";
+            let opened_idle = if can_recover_idle || buffered_start {
                 inactivity + inactivity.min(Duration::from_secs(60))
             } else {
                 inactivity
@@ -980,6 +980,7 @@ impl Agent {
                 model = label(&model_name),
                 tool_count,
                 timeout_seconds = prepared.model.request_timeout,
+                opened_timeout_seconds = opened_idle.as_secs_f64(),
                 total_timeout_seconds = total_timeout,
                 final_synthesis
             );
@@ -993,6 +994,7 @@ impl Agent {
             .with_call_id(&correlation_id);
             let model = rig_core::driver::Model::new(wire, model.transport);
             let mut stream = model.stream(request).context(Phase("model_request"))?;
+            let mut stream_idle = opened_idle;
             let idle = tokio::time::sleep(inactivity);
             tokio::pin!(idle);
             let total = async {
@@ -1030,7 +1032,6 @@ impl Agent {
                             max_gap=max_gap.max(last_item.elapsed());
                             last_item=Instant::now();
                             item_count+=1;
-                            idle.as_mut().reset(tokio::time::Instant::now() + stream_idle);
                             if !received_item {
                                 tracing::info!(event = "model_first_event", model_call,
                                     elapsed_ms = model_started.elapsed().as_millis() as u64);
@@ -1048,6 +1049,10 @@ impl Agent {
                                 Item::Event(StreamEvent::Text { text, .. }) if !accumulated_responses => Some((text.as_str(), false)),
                                 _ => None,
                             };
+                            if buffered_start && visible.is_some_and(|(text, _)| !text.is_empty()) {
+                                stream_idle = inactivity;
+                            }
+                            idle.as_mut().reset(tokio::time::Instant::now() + stream_idle);
                             if let Some((text, replace)) = visible {
                                 if replace { partial.clear(); }
                                 if withhold_text && partial.len().saturating_add(text.len()) > crate::response_policy::MAX_WITHHELD_BYTES {
@@ -1087,12 +1092,18 @@ impl Agent {
                     _ = self.events.sender.closed() => bail!("Client disconnected"),
                 }
             }
-            if interactive_briefing {
+            let max_gap = max_gap.max(last_item.elapsed());
+            if interactive_briefing || (buffered_start && (inactive || max_gap > inactivity)) {
                 tracing::info!(
-                    event = "briefing_stream_activity",
+                    event = if interactive_briefing {
+                        "briefing_stream_activity"
+                    } else {
+                        "post_tool_stream_activity"
+                    },
                     model_call,
                     item_count,
-                    max_gap_ms = max_gap.max(last_item.elapsed()).as_millis() as u64,
+                    max_gap_ms = max_gap.as_millis() as u64,
+                    opened_idle_ms = opened_idle.as_millis() as u64,
                     stream_idle_ms = stream_idle.as_millis() as u64,
                     inactive
                 );
@@ -2425,7 +2436,6 @@ impl Agent {
                     if name == "nws_weather_tool" && weather_backup.is_none() {
                         weather_backup = crate::briefing::forecast(&outcome.content);
                     }
-                    crate::briefing::deduplicate(&name, &mut outcome.content);
                     if name == "webscrape_tool"
                         && standard_edition
                         && self.revision == 0
@@ -2437,6 +2447,9 @@ impl Agent {
                     }
                 }
                 if !outcome.is_error && !outcome.terminal && outcome.loaded_skills.is_empty() {
+                    if interactive_auto || interactive_briefing {
+                        crate::output::deduplicate_mcp(&name, &mut outcome.content);
+                    }
                     successful_receipts.insert(history.len(), outcome.content.len());
                     if let Some(manager) = &mut evidence {
                         manager.register(
@@ -5232,6 +5245,92 @@ mod tests {
         assert_eq!(outcome.requests[5]["tool_choice"], "none");
         assert!(outcome.stream.contains("National Weather Service forecast"));
         assert!(outcome.stream.contains("Snow, 36°F"));
+    }
+
+    #[tokio::test]
+    async fn post_tool_responses_can_buffer_reasoning_before_the_answer() {
+        let mut delayed = completed(vec![text("The meeting starts at noon.")]).unwrap();
+        delayed.insert(
+            1,
+            json!({"type":"response.in_progress","response":delayed[0]["response"]}),
+        );
+        delayed.insert(2, json!({"__pause_ms":1400}));
+        let outcome = run_scripted(
+            clocks(),
+            json!({"tools":["clock"]}),
+            "Check the time and explain the schedule.",
+            vec![completed(vec![call("now", "clock", "{}")]), Some(delayed)],
+            json!({"request_timeout":1,"max_retries":0}),
+            None,
+            json!({}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 2);
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        assert_eq!(
+            outcome
+                .stream
+                .matches("The meeting starts at noon.")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn post_tool_grace_excludes_silent_start_and_visible_text() {
+        for pause_at in [0, 3] {
+            let mut events = completed(vec![text("First part.")]).unwrap();
+            events.insert(pause_at, json!({"__pause_ms":1500}));
+            let outcome = run_scripted(
+                clocks(),
+                json!({"tools":["clock"]}),
+                "Check the time and explain the schedule.",
+                vec![
+                    completed(vec![call("now", "clock", "{}")]),
+                    Some(events),
+                    completed(vec![text("Recovered.")]),
+                ],
+                json!({"request_timeout":1,"max_retries":1}),
+                None,
+                json!({}),
+            )
+            .await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 3);
+            assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+            assert_eq!(outcome.stream.contains("First part."), pause_at == 3);
+            assert!(outcome.stream.contains("Recovered."));
+        }
+    }
+
+    #[tokio::test]
+    async fn post_tool_open_stream_still_times_out_without_repeating_the_tool() {
+        let mut stalled = completed(vec![]).unwrap();
+        stalled.truncate(1);
+        stalled.push(json!({"__stall":true}));
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(6),
+            run_scripted(
+                clocks(),
+                json!({"tools":["clock"]}),
+                "Check the time and explain the schedule.",
+                vec![
+                    completed(vec![call("now", "clock", "{}")]),
+                    Some(stalled),
+                    completed(vec![text("Recovered.")]),
+                ],
+                json!({"request_timeout":1,"max_retries":1}),
+                None,
+                json!({}),
+            ),
+        )
+        .await
+        .expect("an open but stalled response must time out");
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 3);
+        assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        assert!(outcome.stream.contains("Recovered."));
     }
 
     #[tokio::test]

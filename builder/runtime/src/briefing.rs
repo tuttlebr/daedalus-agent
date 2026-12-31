@@ -273,36 +273,6 @@ fn blank(value: &Value) -> bool {
     value.as_str().is_none_or(|s| s.trim().is_empty())
 }
 
-/// An MCP server may send the identical object as both text and structured
-/// content. Drop only a proven duplicate, retaining all envelope metadata.
-pub fn deduplicate(name: &str, content: &mut String) {
-    if !matches!(
-        name.split_once("__"),
-        Some((
-            "espn_mcp_server" | "calendar_mcp_server" | "gmail_mcp_server",
-            _
-        ))
-    ) {
-        return;
-    }
-    let Ok(mut data) = serde_json::from_str::<Value>(content) else {
-        return;
-    };
-    let Some([part]) = data["content"].as_array().map(Vec::as_slice) else {
-        return;
-    };
-    if part.as_object().is_some_and(|m| m.len() == 2)
-        && part["type"] == "text"
-        && data["structuredContent"].is_object()
-        && let Some(text) = part["text"].as_str()
-        && let Ok(other) = serde_json::from_str::<Value>(text)
-        && other == data["structuredContent"]
-    {
-        data.as_object_mut().unwrap().remove("content");
-        *content = data.to_string();
-    }
-}
-
 /// Use contiguous, verbatim windows. Schedule pages often start with several
 /// screens of navigation. Rank game dates nearest the local edition day first.
 pub fn page_preview(content: &str, url: &str, day: NaiveDate, retriever: &str) -> String {
@@ -602,29 +572,6 @@ mod tests {
         ] {
             assert!(Discovery::default().batch(feeds, &auto, &cfg).is_none());
         }
-    }
-
-    #[test]
-    fn duplicate_mcp_text_requires_exact_data_and_no_extra_metadata() {
-        let mut content = json!({"content":[{"type":"text","text":"{ \"k\": 5 }"}],"structuredContent":{"k":5},"isError":false});
-        for expected in [5, 6] {
-            content["structuredContent"]["k"] = json!(expected);
-            let mut result = content.to_string();
-            deduplicate("calendar_mcp_server__list_events", &mut result);
-            if expected == 5 {
-                assert_eq!(
-                    serde_json::from_str::<Value>(&result).unwrap(),
-                    json!({"structuredContent":{"k":5},"isError":false})
-                );
-            } else {
-                assert_eq!(result, content.to_string())
-            }
-        }
-        content["structuredContent"]["k"] = json!(5);
-        content["content"][0]["annotations"] = json!({});
-        let mut result = content.to_string();
-        deduplicate("gmail_mcp_server__search_threads", &mut result);
-        assert_eq!(result, content.to_string());
     }
 
     #[test]

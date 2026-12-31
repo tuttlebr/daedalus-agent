@@ -321,7 +321,7 @@ and refresh locks remain compatible with the rollback image.
 ## Timeouts and tool concurrency
 
 `DAEDALUS_LLM_TIMEOUT` accepts 1 to 3600 seconds. It bounds the wait for
-the first model event and the gaps between subsequent events. The Agent
+the first model event and sets the usual gap between events. The Agent
 resets the timer on decoded events, including private reasoning and tool
 arguments. On retry it retains visible text, requests a continuation and
 discards tool proposals from the incomplete response. The entire run has a
@@ -331,6 +331,20 @@ The [home values](../custom-values.yaml) set `DAEDALUS_LLM_TIMEOUT=60` and
 `DAEDALUS_LLM_MAX_RETRIES=1` on the backend pod. These settings override
 the imported environment Secret. Two attempts without any model events take
 about two minutes including backoff.
+
+Some Responses providers send an opening event and then buffer private
+reasoning until the answer starts. In interactive chat with automatic tool
+choice, a successful tool result allows one extra interval per gap before
+the first text, capped at 60 additional seconds. With the home settings,
+the first event still has 60 seconds to arrive. The open stream can then
+wait up to 120 seconds between events. Text deltas and retries that resume
+an interrupted answer use the usual 60 seconds.
+
+For a long gap or timeout, compare `post_tool_stream_activity` with the
+same call in the serving logs. `opened_idle_ms` gives the initial allowance,
+`stream_idle_ms` the limit at the end of the attempt and `max_gap_ms` the
+longest gap. The Agent discards unfinished tool proposals and keeps the
+results of completed calls across retries.
 
 After a successful read, an interactive daily briefing allows up to 60
 additional seconds between events on an opened stream. With the home

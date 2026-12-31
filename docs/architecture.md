@@ -407,10 +407,11 @@ A failed run returns HTTP 502 with the streamed error message. Use streaming
 for interactive runs: a non-streaming caller sees an OAuth prompt only after
 the run ends.
 
-Hidden reasoning and tool-argument events send content-free SSE activity comments
-at most once every 15 seconds. These keep the frontend's stream idle watchdog
-from treating a working model as disconnected. A provider that stops emitting
-events sends no comments, and model and whole-run deadlines still apply.
+When the provider streams private reasoning or tool arguments, the Agent
+can send a content-free `model active` comment every 15 seconds. A quiet
+run can still send `run active` comments to keep the client connection open.
+Only decoded model events reset the [inactivity timer](operations.md#timeouts-and-tool-concurrency).
+The whole-run deadline applies throughout.
 
 Each model request includes an opaque `user` value for provider prompt-cache
 affinity. It is a SHA-256 digest scoped to the authenticated user and conversation,
