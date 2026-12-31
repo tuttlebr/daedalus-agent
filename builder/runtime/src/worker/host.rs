@@ -271,6 +271,12 @@ impl Host {
         // supply a previous target or change the prepared model.
         let mut headers = http::HeaderMap::new();
         self.task_route.apply(&mut headers);
+        if self.model.api_type == "responses" && crate::provider::progress_model(&model) {
+            headers.insert(
+                crate::provider::PROGRESS_HEADER,
+                http::HeaderValue::from_static("1"),
+            );
+        }
         request = request.headers(headers);
         tracing::info!(event="worker_model_call",correlation_id=%correlation,model_call=call);
         let response = request.send().await?;

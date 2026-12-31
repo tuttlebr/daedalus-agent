@@ -566,6 +566,7 @@ mod tests {
                         // A caller cannot choose the upstream correlation.
                         .header("x-request-id", "caller-supplied")
                         .header("x-daedalus-task-id", "shared-task")
+                        .header("x-daedalus-progress", "1")
                         .header("x-switchyard-previous-target", "max")
                         .body(Body::from(body.to_string()))
                         .unwrap(),
@@ -591,6 +592,7 @@ mod tests {
             assert!(request_id[3..].bytes().all(|b| b.is_ascii_hexdigit()));
             assert!(!headers.contains_key("x-switchyard-previous-target"));
             assert!(!headers.contains_key("x-daedalus-task-id"));
+            assert!(!headers.contains_key("x-daedalus-progress"));
         }
         assert_ne!(seen[0]["x-request-id"], seen[1]["x-request-id"]);
         assert_ne!(seen[1]["x-request-id"], seen[2]["x-request-id"]);

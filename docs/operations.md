@@ -334,6 +334,16 @@ renew that timer. Opening events, socket keepalives and activity on other
 requests cannot renew it. The shorter model inactivity limit still applies.
 Autonomous runs and isolated OpenShell workers keep their fixed deadline.
 
+For managed Responses streams using `daedalus` or a `daedalus/` alias,
+the Agent sends `x-daedalus-progress: 1` to Switchyard. If a provider
+buffers private reasoning, Switchyard can report a growing output count
+with a `daedalus.generation` event. Each attempt starts at zero. Only a
+strictly larger positive 32-bit unsigned integer in `output_tokens` renews
+the model timer and counts as generation for the interactive supervisor.
+The Agent keeps these events out of the answer, tool history and usage
+totals. Direct model requests omit the header. A gateway without progress
+support continues to use ordinary stream events.
+
 The [home values](../custom-values.yaml) set `DAEDALUS_LLM_TIMEOUT=60` and
 `DAEDALUS_LLM_MAX_RETRIES=1` on the backend pod. These settings override
 the imported environment Secret. Two attempts without any model events take

@@ -19,6 +19,14 @@ use sha2::{Digest, Sha256};
 
 pub mod responses;
 
+pub const PROGRESS_HEADER: &str = "x-daedalus-progress";
+const GENERATION: &str = "daedalus.generation";
+
+/// Managed requests can select a Switchyard alias for a profile or a workload.
+pub fn progress_model(model: &str) -> bool {
+    model == "daedalus" || model.starts_with("daedalus/")
+}
+
 /// Opaque OpenAI-compatible `user` value for provider prompt-cache affinity.
 /// Conversation IDs are scoped by authenticated user. Requests without a
 /// conversation use their run ID, so unrelated runs never share a fixed key.
@@ -324,6 +332,12 @@ pub fn model_call_id(run_id: &str, model_call: u64) -> String {
 }
 
 impl CompatibleOpenAi {
+    fn progress(&self) -> bool {
+        self.2.is_some()
+            && matches!(self.0, OpenAiWire::Responses(_))
+            && self.describe().model.is_some_and(progress_model)
+    }
+
     /// Routing affinity is scoped like provider cache affinity, but sent as a
     /// gateway header. Keep it on this run's wire rather than a shared client.
     pub fn for_session(wire: OpenAiWire, user: &str, conversation: &str, run_id: &str) -> Self {
@@ -356,6 +370,12 @@ impl Wire for CompatibleOpenAi {
 
     fn encode(&self, request: CompletionRequest, mode: Mode) -> Result<Encoded, EncodeError> {
         let mut encoded = self.0.encode(request, mode)?;
+        if mode == Mode::Streaming && self.progress() {
+            encoded
+                .request
+                .headers_mut()
+                .insert(PROGRESS_HEADER, http::HeaderValue::from_static("1"));
+        }
         if let Some(session) = &self.1 {
             encoded
                 .request
@@ -381,6 +401,7 @@ impl Wire for CompatibleOpenAi {
             metadata: RefCell::new(EnvelopeMetadata::default()),
             responses: matches!(self.0, OpenAiWire::Responses(_)),
             accumulator: responses::Accumulator::default(),
+            generated: self.progress().then_some(0),
         }
     }
 }
@@ -390,10 +411,20 @@ pub struct CompatibleDecoder<'id> {
     metadata: RefCell<EnvelopeMetadata>,
     responses: bool,
     accumulator: responses::Accumulator,
+    generated: Option<u32>,
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Rig already moves OpenAiEvent by value. Boxing it would allocate per streamed fragment."
+)]
+pub enum ManagedEvent {
+    Provider(OpenAiEvent),
+    Generation(u32),
 }
 
 impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
-    type Event = <<OpenAiWire as Wire>::Decoder<'id> as Decoder<'id, Completion>>::Event;
+    type Event = ManagedEvent;
 
     fn classify(&self, frame: WireFrame) -> WireEvent<Self::Event> {
         let frame = if self.responses {
@@ -401,6 +432,20 @@ impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
         } else {
             frame
         };
+        // Rig surfaces unrecognized events as stream items. Consume this
+        // extension here so rejected counters never reach the idle timer.
+        if self.metadata.borrow().event_type == GENERATION {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Progress {
+                #[serde(rename = "type")]
+                _kind: String,
+                output_tokens: u32,
+            }
+            let count =
+                serde_json::from_str::<Progress>(&frame.as_str()).map_or(0, |p| p.output_tokens);
+            return WireEvent::Known(ManagedEvent::Generation(count));
+        }
         let classified = self.inner.classify(frame);
         if let WireEvent::Corrupt(error) = &classified {
             let category = match error.classify() {
@@ -423,7 +468,7 @@ impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
                 column = error.column(),
             );
         }
-        classified
+        classified.map(ManagedEvent::Provider)
     }
 
     fn decode(
@@ -431,6 +476,22 @@ impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
         event: Self::Event,
         mut out: Out<'id, Completion>,
     ) -> Result<Flow, ProviderError> {
+        let event = match event {
+            ManagedEvent::Generation(count) => {
+                // Each attempt has its own decoder, including retries. Counts
+                // prove private progress but never contribute to billed usage.
+                if let Some(previous) = &mut self.generated
+                    && count > *previous
+                {
+                    *previous = count;
+                    out.unknown(
+                        json!({"type":"daedalus.responses_activity","generating":true}).into(),
+                    );
+                }
+                return Ok(Flow::More);
+            }
+            ManagedEvent::Provider(event) => event,
+        };
         let response_event = match &event {
             OpenAiEvent::Responses(ResponsesEvent::Frame { raw, .. }) => {
                 Some(serde_json::from_str::<Value>(raw)?)
@@ -508,6 +569,7 @@ impl EnvelopeMetadata {
         };
         // Select static strings; an upstream discriminator is untrusted text.
         self.event_type = match event.get("type").and_then(Value::as_str) {
+            Some(GENERATION) => GENERATION,
             Some("response.created") => "response.created",
             Some("response.in_progress") => "response.in_progress",
             Some("response.completed") => "response.completed",
@@ -611,6 +673,41 @@ mod tests {
             None,
             None,
         )
+    }
+
+    #[test]
+    fn generation_progress_is_requested_only_for_managed_responses_streams() {
+        for (name, managed) in [
+            ("daedalus", true),
+            ("daedalus/low", true),
+            ("daedalus-model", false),
+            ("fixture", false),
+        ] {
+            for route in [Route::Responses, Route::Chat] {
+                let wire = CompatibleOpenAi::for_session(
+                    OpenAiWire::new(OpenAIConfig::new("fixture").with_route(route), name),
+                    "alice",
+                    "thread",
+                    "run",
+                )
+                .with_call_id(&model_call_id("run", 1));
+                for mode in [Mode::Streaming, Mode::Unary] {
+                    let encoded = wire
+                        .encode(CompletionRequest::new("fixture"), mode)
+                        .unwrap();
+                    let enabled =
+                        managed && matches!(route, Route::Responses) && mode == Mode::Streaming;
+                    assert_eq!(
+                        encoded
+                            .request
+                            .headers()
+                            .get("x-daedalus-progress")
+                            .map(|v| v.as_bytes()),
+                        enabled.then_some(b"1".as_slice())
+                    );
+                }
+            }
+        }
     }
 
     #[test]

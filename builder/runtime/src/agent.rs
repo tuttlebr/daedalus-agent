@@ -5554,6 +5554,95 @@ mod tests {
         assert!(!outcome.stream.contains("event: error"));
     }
 
+    fn usage_event(stream: &str) -> Value {
+        let payload = stream
+            .split("\n\n")
+            .find_map(|frame| frame.strip_prefix("event: usage\ndata: "))
+            .expect("missing usage event");
+        serde_json::from_str(payload).unwrap()
+    }
+
+    #[tokio::test]
+    async fn generation_progress_renews_idle_without_reporting_tokens_or_answer_text() {
+        let mut events = completed(vec![text("Final answer.")]).unwrap();
+        events.splice(
+            1..1,
+            [
+                json!({"__pause_ms":650}),
+                json!({"type":"daedalus.generation","output_tokens":15}),
+                json!({"__pause_ms":650}),
+                json!({"type":"daedalus.generation","output_tokens":24}),
+                json!({"__pause_ms":650}),
+            ],
+        );
+        let outcome = run_scripted(
+            clocks(),
+            json!({"tools":["clock"]}),
+            "Write a reply.",
+            vec![Some(events)],
+            json!({"model_name":"daedalus","request_timeout":1}),
+            None,
+            json!({}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 1);
+        assert_eq!(outcome.headers[0]["x-daedalus-progress"], "1");
+        assert_eq!(visible_content(&outcome.stream), "Final answer.");
+        assert!(!outcome.stream.contains("daedalus.generation"));
+        let usage = usage_event(&outcome.stream);
+        assert_eq!(usage["reported_output_tokens"], 1);
+        assert_eq!(usage["output_tokens"], 1);
+    }
+
+    #[tokio::test]
+    async fn generation_progress_ignores_stale_counters_and_restarts_on_retry() {
+        let mut stale = completed(vec![text("Should time out.")]).unwrap();
+        stale.splice(
+            1..1,
+            [
+                json!({"type":"daedalus.generation","output_tokens":100}),
+                json!({"__pause_ms":650}),
+                json!({"type":"daedalus.generation","output_tokens":100}),
+                json!({"type":"daedalus.generation","output_tokens":99}),
+                json!({"type":"daedalus.generation","output_tokens":0}),
+                json!({"type":"daedalus.generation","output_tokens":-1}),
+                json!({"type":"daedalus.generation","output_tokens":null}),
+                json!({"type":"daedalus.generation","output_tokens":"101"}),
+                json!({"type":"daedalus.generation","output_tokens":102.0}),
+                json!({"type":"daedalus.generation","output_tokens":103,"extra":true}),
+                json!({"type":"daedalus.generation","output_tokens":4294967296_u64}),
+                json!({"__pause_ms":650}),
+            ],
+        );
+        let mut retry = completed(vec![text("Recovered.")]).unwrap();
+        retry.splice(
+            1..1,
+            [
+                json!({"__pause_ms":650}),
+                json!({"type":"daedalus.generation","output_tokens":1}),
+                json!({"__pause_ms":650}),
+            ],
+        );
+        let outcome = run_scripted(
+            clocks(),
+            json!({"tools":["clock"],"model_profiles":["low"]}),
+            "Write a reply.",
+            vec![Some(stale), Some(retry)],
+            json!({"model_name":"daedalus","request_timeout":1,"max_retries":1}),
+            None,
+            json!({"additional_props":{"model_profile":"low"}}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.requests.len(), 2);
+        assert_eq!(visible_content(&outcome.stream), "Recovered.");
+        let usage = usage_event(&outcome.stream);
+        assert_eq!(usage["reported_output_tokens"], 1);
+        assert_eq!(usage["reported_output_usage_calls"], 1);
+        assert!(usage["output_tokens"].is_null());
+    }
+
     #[tokio::test]
     async fn model_timeout_resets_while_the_response_keeps_streaming() {
         let parts = [
