@@ -161,8 +161,8 @@ backend:
         drop: [ALL]
     env:
       # Name of an existing Secret to load via envFrom (external secret)
-      # Optional AUTONOMOUS_LLM_MODEL_{BASE_URL,API_KEY,MODEL} belong here on
-      # the backend. Set the complete trio to isolate autonomous model calls.
+      # Kubernetes MCP also consumes AUTONOMOUS_LLM_MODEL_BASE_URL and
+      # AUTONOMOUS_LLM_MODEL_API_KEY from the shared backend Secret.
       fromSecret: ''
       # If you prefer Helm to create the Secret, set createSecret=true and provide key/value pairs under data
       createSecret: false
@@ -438,9 +438,7 @@ compatibilityApi:
   # structured output and token limits to the configured model provider.
   modelEndpoint:
     enabled: true
-    # Empty uses llms[workflow.llm_name].model_name. The provider must support
-    # both /chat/completions and /responses with the required controls.
-    model: ''
+    # Uses the workflow model. The provider must support both APIs.
   # Browser origin used in API responses for approval, connection and
   # generated-file links, e.g. https://daedalus.example. Empty derives it from
   # the request's forwarded host.

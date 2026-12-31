@@ -181,25 +181,27 @@ not require a caller bearer key; a non-secret placeholder can satisfy a client
 configuration that requires a nonempty value. When calling a provider directly,
 use its actual model name and credential instead.
 
-Omitting `model_profile` selects this main model. Explicit profiles resolve
-through `workflow.model_routes`, so check that each configured alias exists in
-the selected gateway profile. The full workflow configures `low`, `high` and
-`max`. Move callers of `daedalus/instant` to `daedalus/low` or automatic
-routing before upgrading Switchyard. The minimal local workflow starts with
-one model and no explicit profile map.
+Switchyard owns routing policy. The full workflow lists `low`, `high` and
+`max` under `workflow.model_profiles` as valid client choices. Omit
+`model_profile` for automatic routing. The minimal local workflow accepts no
+explicit profiles. A direct provider continues to use its configured model.
 
-On the blended profile, automatic requests start on the local `low` target
-with the `inkling-codex` adapter. Use `high` to start on the base
-`thinkingmachines/Inkling-2-Mini` model. Both default to high reasoning effort.
-Only an explicit `max` profile selects Together. Other gateway profiles have
-their own policies.
+On the blended profile, automatic requests start on the local
+`thinkingmachines/Inkling-2-Mini` model. Repeated tool timeouts or a local
+availability failure can send conversation history and tool results to
+OpenRouter. Check the selected gateway profile before sending protected data.
 
-For predictable worker runs, set `AUTONOMOUS_LLM_MODEL_BASE_URL` and
-`AUTONOMOUS_LLM_MODEL_API_KEY` to the gateway connection on the backend and
-`AUTONOMOUS_LLM_MODEL_MODEL=daedalus/low`. This selects a fixed model for the
-whole worker run. Leave all three blank to inherit chat routing. Plan previews
-use the main model. Check both the backend Secret and Helm environment
-overrides when changing a worker's model.
+Scheduled runs use the main connection and identify themselves as
+`daedalus/autonomy`. Planning previews and direct compatibility requests use
+the main model. Change the scheduled target in Switchyard's
+`config/routing/workloads.toml`. Publish the new gateway configuration on
+every replica before upgrading callers. Roll back callers first.
+
+Remove request and skill profile mappings, per-profile environment overrides,
+`AUTONOMOUS_LLM_MODEL_MODEL` and `DAEDALUS_COMPAT_MODEL_NAME`. Preserve
+`AUTONOMOUS_LLM_MODEL_BASE_URL` and `AUTONOMOUS_LLM_MODEL_API_KEY` in the
+shared backend Secret for Kubernetes MCP. The Agent ignores those two keys.
+See [client profile compatibility](../protocol/README.md) for older workflows.
 
 Switchyard generates SSE even if a direct caller omits `stream` or sends false.
 The backend's direct model forwarding and automation planning paths consume that

@@ -266,12 +266,9 @@ def environment(
             },
         }
         # The retained SDK rejects current route names at startup. Only checks
-        # that exercise profile selection need routes in their fixture.
+        # that exercise profile selection need public choices in their fixture.
         if profiles:
-            config["workflow"]["model_routes"] = {
-                "high": "fixture/high",
-                "max": "fixture/max",
-            }
+            config["workflow"]["model_profiles"] = ["high", "max"]
         config["llms"]["main"]["api_type"] = api_type
         if configure:
             configure(config, server.server_port, runtime_port)

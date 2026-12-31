@@ -1182,7 +1182,7 @@ class Peers:
                         )
                         assert "Loaded skill evidence 雪🌲" in text
                         assert "resource.txt" in text
-                        assert body["model"] == "fixture/high"
+                        assert body["model"] == "fixture"
                     if scenario.startswith("SANDBOX_"):
                         result = next(
                             item["output"]
@@ -1529,7 +1529,7 @@ def check(
                 "api_type": "responses",
                 "api_key": "PRIVATE_MODEL_CREDENTIAL",
                 "base_url": f"http://127.0.0.1:{model_port}/v1",
-                "model_name": "fixture",
+                "model_name": "daedalus",
                 # Existing deployments configure a one-hour model timeout.
                 # Exercise actual service startup with that configuration.
                 "request_timeout": 3600,
@@ -1619,16 +1619,14 @@ def check(
         ]
         config["workflow"]["daily_summary_final_tools"] = ["briefing_renderer_tool"]
         levels = ("max", "xhigh", "high", "medium", "low", "instant")
-        config["workflow"]["model_routes"] = {
-            level: f"fixture/{level}" for level in levels
-        }
-        config["workflow"]["skill_model_profiles"] = {"fixture-skill": "high"}
+        config["workflow"]["model_profiles"] = list(levels)
         path = root / "config.yaml"
         path.write_text(yaml.safe_dump(config))
         path.chmod(0o644)
         env = {
             "DAEDALUS_COMPAT_MODEL_ENABLED": "false" if autonomy_plan_only else "true",
-            "DAEDALUS_COMPAT_MODEL_NAME": "",
+            # Stale overrides must not change the prepared model or connection.
+            "DAEDALUS_COMPAT_MODEL_NAME": "daedalus/max",
             "DAEDALUS_PREPARATION": preparation,
             "DAEDALUS_AUTHORIZATION": "rust" if preparation == "rust" else "python",
             "DAEDALUS_INTERNAL_API_TOKEN": f"  {token}  ",
@@ -1636,9 +1634,9 @@ def check(
             "DAEDALUS_PORT": str(runtime_port),
             "DAEDALUS_TOOLS_PORT": str(tools_port),
             "REDIS_URL": "redis://127.0.0.1:1",
-            "AUTONOMOUS_LLM_MODEL_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
+            "AUTONOMOUS_LLM_MODEL_BASE_URL": "http://127.0.0.1:1/v1",
             "AUTONOMOUS_LLM_MODEL_API_KEY": "PRIVATE_AUTONOMOUS_CREDENTIAL",
-            "AUTONOMOUS_LLM_MODEL_MODEL": "fixture/autonomy",
+            "AUTONOMOUS_LLM_MODEL_MODEL": "daedalus/max",
             "IMAGE_GENERATION_API_KEY": "PRIVATE_IMAGE_CREDENTIAL",
             "IMAGE_GENERATION_MODEL": "gpt-image-2.6-sunburst",
             "IMAGE_GENERATION_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
@@ -1830,7 +1828,7 @@ def check(
                     assert "current_datetime_tool" in available.json()["tools"]
                     assert "tools" not in sent and "tool_choice" not in sent
                     assert sent["stream"] is True and sent["store"] is False
-                    assert sent["model"] == "fixture"
+                    assert sent["model"] == "daedalus"
                     assert len(peers.calls) == before, "Preview executed a tool"
                     # A personal scope can remove capabilities, never introduce one.
                     personal = {
@@ -2315,8 +2313,8 @@ def check(
                     assert "Function Start:" not in rejected
                     assert len(peers.requests) == before
                 for profile, expected in [
-                    (None, ["fixture", "fixture/high"]),
-                    *[(level, [f"fixture/{level}"] * 2) for level in levels],
+                    (None, ["daedalus"] * 2),
+                    *[(level, [f"daedalus/{level}"] * 2) for level in levels],
                 ]:
                     before = len(peers.requests)
                     assert "The real datetime tool completed" in chat(
@@ -2338,7 +2336,7 @@ def check(
                     assert "The real datetime tool completed" in response
                     assert [
                         request["model"] for request in peers.requests[before:]
-                    ] == ["fixture/autonomy", "fixture/autonomy"]
+                    ] == ["daedalus/autonomy"] * 2
                 output_schema = {
                     "type": "object",
                     "properties": {

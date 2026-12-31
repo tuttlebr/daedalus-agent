@@ -38,68 +38,6 @@ pub struct Preparation {
     pub mcp: Option<Arc<crate::mcp::Mcp>>,
 }
 
-pub struct ModelSelection {
-    pub requested: Option<String>,
-    pub effective: Option<String>,
-    pub source: &'static str,
-    pub promotion_count: i64,
-    pub triggering_skill: Option<String>,
-}
-impl ModelSelection {
-    pub fn new(config: &Config, body: &Value, daily: bool, autonomy: bool) -> Self {
-        // A complete autonomous provider override resolves to the baseline's
-        // fixed autonomous selection, including telemetry and disabled promotions.
-        if autonomy
-            && !config
-                .variable("AUTONOMOUS_LLM_MODEL_MODEL", "")
-                .trim()
-                .is_empty()
-        {
-            return Self {
-                requested: None,
-                effective: None,
-                source: "autonomous",
-                promotion_count: 0,
-                triggering_skill: None,
-            };
-        }
-        let requested = body["additional_props"]["model_profile"]
-            .as_str()
-            .map(str::to_owned);
-        let mapped = config.workflow()["request_model_profiles"]
-            [if daily { "daily_summary" } else { "default" }]
-        .as_str();
-        Self {
-            effective: requested.as_deref().or(mapped).map(str::to_owned),
-            source: if requested.is_some() {
-                "explicit"
-            } else if mapped.is_some() {
-                "request_profile"
-            } else {
-                "automatic"
-            },
-            requested,
-            promotion_count: 0,
-            triggering_skill: None,
-        }
-    }
-    pub fn skill_loaded(&mut self, config: &Config, skills: &[String]) -> Option<String> {
-        if self.requested.is_some() || self.effective.is_some() || self.source == "autonomous" {
-            return None;
-        }
-        let (skill, mapped) = skills.iter().find_map(|skill| {
-            config.workflow()["skill_model_profiles"][skill.as_str()]
-                .as_str()
-                .map(|profile| (skill, profile))
-        })?;
-        self.effective = Some(mapped.into());
-        self.source = "skill_load";
-        self.promotion_count += 1;
-        self.triggering_skill = Some(skill.clone());
-        self.effective.clone()
-    }
-}
-
 pub fn history(messages: &[Value], max_messages: usize, max_tokens: usize) -> Vec<Value> {
     let candidates = &messages[messages.len().saturating_sub(max_messages)..];
     let mut result = Vec::new();
@@ -209,57 +147,32 @@ pub fn base_prepare(
     }) {
         bail!("Invalid model_profile");
     }
-    let routes: HashMap<String, String> = workflow
-        .get("model_routes")
-        .and_then(Value::as_object)
-        .map(|m| {
-            m.iter()
-                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").trim().to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let effective = requested
-        .and_then(Value::as_str)
-        .or_else(|| workflow["request_model_profiles"][request_profile].as_str());
-    if effective.is_some_and(|profile| !routes.contains_key(profile)) {
+    let profile = requested.and_then(Value::as_str);
+    if let Some(name) = profile
+        && !config.client_profiles()?.iter().any(|p| p == name)
+    {
         bail!("Requested model profile is not configured");
     }
-    let mut model = config.main_model().clone();
-    let mut explicit = requested.is_some();
-    let mut autonomous_model = false;
-    if autonomy {
-        let values = [
-            "AUTONOMOUS_LLM_MODEL_BASE_URL",
-            "AUTONOMOUS_LLM_MODEL_API_KEY",
-            "AUTONOMOUS_LLM_MODEL_MODEL",
-        ]
-        .map(|key| config.variable(key, "").trim().to_owned());
-        if values.iter().any(|s| !s.is_empty()) {
-            if values.iter().any(String::is_empty) {
-                bail!("Incomplete autonomous model configuration");
-            }
-            let url = reqwest::Url::parse(&values[0])
-                .map_err(|_| anyhow!("Invalid autonomous model URL"))?;
-            if url.query().is_some() || url.fragment().is_some() {
-                bail!("Invalid autonomous model URL");
-            }
-            model["base_url"] = json!(values[0]);
-            model["api_key"] = json!(values[1]);
-            model["model_name"] = json!(values[2]);
-            model["api_type"] = json!("responses");
-            crate::config::validate_model(&model)?;
-            explicit = true;
-            autonomous_model = true;
+    let model = config.main_model();
+    let main = model["model_name"].as_str().unwrap_or_default();
+    // An authenticated job identifies its workload on the same connection.
+    // Only Switchyard knows the target behind that name.
+    let model_name = if autonomy {
+        if main == "daedalus" {
+            "daedalus/autonomy".into()
+        } else {
+            main.into()
         }
-    }
-    if !autonomous_model && let Some(profile) = effective {
-        model["model_name"] = json!(routes[profile]);
-    }
+    } else if let Some(name) = profile {
+        format!("{main}/{name}")
+    } else {
+        main.into()
+    };
     let prepared = PreparedRun {
         model: ModelConfig {
             base_url: model["base_url"].as_str().unwrap_or("").into(),
             api_key: model["api_key"].as_str().unwrap_or("").into(),
-            model_name: model["model_name"].as_str().unwrap_or("").into(),
+            model_name,
             api_type: model
                 .get("api_type")
                 .and_then(Value::as_str)
@@ -287,8 +200,6 @@ pub fn base_prepare(
             .collect::<Result<Vec<ChatMessage>, _>>()?,
         tools: Vec::new(),
         max_iterations: config.integer_limit("max_iterations", 128)?,
-        model_routes: routes,
-        explicit_model_profile: explicit,
         daily_summary: request_profile == "daily_summary",
         final_tools: names(workflow.get("daily_summary_final_tools"))?,
         research_budget_seconds: config.limit("daily_summary_research_budget_seconds", 300.),
@@ -376,29 +287,6 @@ impl Preparation {
                         )?),
                     );
                 }
-            }
-        }
-        if let Some(mappings) = config.workflow()["skill_model_profiles"].as_object()
-            && !mappings.is_empty()
-        {
-            let selected = names(config.workflow().get("tools"))?;
-            let available = skill_tools
-                .iter()
-                .filter(|(name, tool)| selected.contains(name) && tool.settings.exposes_loading())
-                .map(|(_, tool)| {
-                    // Validation uses a separate configuration/parser in the retained
-                    // registry. Do not initialize the tool's lazy catalog here.
-                    crate::agent_skills::Parser::discover(std::path::Path::new(
-                        tool.settings.values["skills_directory"].as_str().unwrap(),
-                    ))
-                    .map(|parser| parser.names())
-                })
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
-            if mappings.keys().any(|name| !available.contains(name)) {
-                bail!("Unknown or unavailable skill_model_profiles");
             }
         }
         Ok(Arc::new(Self {
@@ -689,106 +577,97 @@ mod tests {
     }
 
     #[test]
-    fn canonical_efforts_preserve_explicit_selection() {
+    fn only_client_profiles_can_request_an_effort() {
         let levels = ["max", "xhigh", "high", "medium", "low", "instant"];
-        let routes: serde_json::Map<String, Value> = levels
-            .iter()
-            .map(|level| (level.to_string(), json!(format!("fixture/{level}"))))
-            .collect();
-        let config = routing_config(json!({
-            "model_routes":routes,
-            "request_model_profiles":{"daily_summary":"high"},
-            "skill_model_profiles":{"mapped":"max"}
-        }))
-        .unwrap();
-        for level in levels {
-            let body = json!({"messages":[{"role":"user","content":"daily summary"}],
-                "additional_props":{"model_profile":level}});
-            let (prepared, _) = base_prepare(&config, &body, false).unwrap();
-            assert_eq!(prepared.model.model_name, format!("fixture/{level}"));
-            assert!(prepared.explicit_model_profile);
-            let mut selection = ModelSelection::new(&config, &body, true, false);
-            assert_eq!(selection.effective.as_deref(), Some(level));
-            assert!(
-                selection
-                    .skill_loaded(&config, &["mapped".into()])
-                    .is_none()
-            );
-        }
-        for retired in ["default", "deep", "deep_max", "none"] {
-            let body = json!({"messages":[{"role":"user","content":"hello"}],
-                "additional_props":{"model_profile":retired}});
-            assert!(base_prepare(&config, &body, false).is_err());
-            assert!(routing_config(json!({"model_routes":{retired:"fixture"}})).is_err());
-            assert!(
-                routing_config(json!({"request_model_profiles":{"daily_summary":retired}}))
-                    .is_err()
-            );
-            assert!(routing_config(json!({"skill_model_profiles":{"mapped":retired}})).is_err());
-        }
-    }
-
-    #[test]
-    fn omission_uses_main_route_and_unconfigured_efforts_fail_before_invocation() {
-        let config = routing_config(json!({})).unwrap();
-        let body = json!({"messages":[{"role":"user","content":"daily summary"}]});
-        let (prepared, _) = base_prepare(&config, &body, false).unwrap();
-        assert_eq!(prepared.model.model_name, "daedalus");
-        assert!(!prepared.explicit_model_profile);
-        let mut selection = ModelSelection::new(&config, &body, true, false);
-        assert!(selection.effective.is_none());
-        assert_eq!(selection.source, "automatic");
-        assert!(
-            selection
-                .skill_loaded(&config, &["mapped".into()])
-                .is_none()
-        );
-        for level in ["max", "xhigh", "high", "medium", "low", "instant"] {
-            let mut explicit = body.clone();
-            explicit["additional_props"] = json!({"model_profile":level});
-            assert!(base_prepare(&config, &explicit, false).is_err());
-            assert!(routing_config(json!({"skill_model_profiles":{"mapped":level}})).is_err());
-        }
-    }
-
-    #[test]
-    fn configured_skill_selection_is_once_per_run_and_autonomy_stays_fixed() {
-        let mut config = routing_config(json!({
-            "model_routes":{"medium":"fixture/medium", "max":"fixture/max"},
-            "skill_model_profiles":{"mapped":"medium", "later":"max"}
-        }))
-        .unwrap();
-        let body = json!({"messages":[{"role":"user","content":"hello"}]});
-        let mut selection = ModelSelection::new(&config, &body, false, false);
+        let config = routing_config(json!({"model_profiles": levels})).unwrap();
+        let mut body = json!({"messages":[{"role":"user","content":"daily summary"}]});
         assert_eq!(
-            selection
-                .skill_loaded(&config, &["mapped".into()])
-                .as_deref(),
-            Some("medium")
+            base_prepare(&config, &body, false)
+                .unwrap()
+                .0
+                .model
+                .model_name,
+            "daedalus"
         );
-        assert!(selection.skill_loaded(&config, &["later".into()]).is_none());
-        assert_eq!(selection.promotion_count, 1);
-        config.env.insert(
-            "AUTONOMOUS_LLM_MODEL_MODEL".into(),
-            "fixture/autonomy".into(),
+        for level in levels {
+            body["additional_props"] = json!({"model_profile":level});
+            let (prepared, _) = base_prepare(&config, &body, false).unwrap();
+            assert_eq!(prepared.model.model_name, format!("daedalus/{level}"));
+            assert!(base_prepare(&routing_config(json!({})).unwrap(), &body, false).is_err());
+        }
+        for retired in [
+            "default",
+            "deep",
+            "deep_max",
+            "none",
+            "autonomy",
+            "hindsight_retain",
+        ] {
+            body["additional_props"] = json!({"model_profile": retired});
+            assert!(base_prepare(&config, &body, false).is_err());
+            assert!(routing_config(json!({"model_profiles": [retired]})).is_err());
+        }
+    }
+
+    #[test]
+    fn caller_policy_is_rejected_even_when_a_profile_exists() {
+        let legacy = json!({"high": "daedalus/high"});
+        for workflow in [
+            json!({"model_routes":legacy,"request_model_profiles":{"daily_summary":"high"}}),
+            json!({"model_routes":legacy,"skill_model_profiles":{"loaded":"high"}}),
+            json!({"model_routes":{"high":"daedalus/max"}}),
+            json!({"model_routes":legacy,"model_profiles":["low"]}),
+            json!({"model_profiles":["high","high"]}),
+        ] {
+            assert!(routing_config(workflow).is_err());
+        }
+        // An existing identity map can still advertise public client choices.
+        let config = routing_config(json!({"model_routes":legacy})).unwrap();
+        let body = json!({"messages":[{"role":"user","content":"hello"}],
+            "additional_props":{"model_profile":"high"}});
+        assert_eq!(
+            base_prepare(&config, &body, false)
+                .unwrap()
+                .0
+                .model
+                .model_name,
+            "daedalus/high"
         );
-        config.env.insert(
-            "AUTONOMOUS_LLM_MODEL_BASE_URL".into(),
-            "http://model.invalid/v1".into(),
+        let mut pinned = config.raw.clone();
+        pinned["llms"]["main"]["model_name"] = json!("daedalus/max");
+        pinned["workflow"]
+            .as_object_mut()
+            .unwrap()
+            .remove("model_routes");
+        assert!(Config::new(pinned, Default::default()).is_err());
+    }
+
+    #[test]
+    fn only_authenticated_autonomy_identifies_the_workload_on_the_main_connection() {
+        let mut config = routing_config(json!({"model_profiles":["max"]})).unwrap();
+        config.env.extend([
+            ("AUTONOMOUS_LLM_MODEL_MODEL".into(), "daedalus/max".into()),
+            (
+                "AUTONOMOUS_LLM_MODEL_BASE_URL".into(),
+                "http://other.invalid/v1".into(),
+            ),
+            ("AUTONOMOUS_LLM_MODEL_API_KEY".into(), "synthetic".into()),
+        ]);
+        let mut body = json!({"messages":[{"role":"user","content":"hello"}],
+            "additional_props":{"autonomy":true}});
+        assert_eq!(
+            base_prepare(&config, &body, false)
+                .unwrap()
+                .0
+                .model
+                .model_name,
+            "daedalus"
         );
-        config
-            .env
-            .insert("AUTONOMOUS_LLM_MODEL_API_KEY".into(), "synthetic".into());
+        body["additional_props"]["model_profile"] = json!("max");
         let (prepared, _) = base_prepare(&config, &body, true).unwrap();
-        assert_eq!(prepared.model.model_name, "fixture/autonomy");
-        assert!(prepared.explicit_model_profile);
-        let mut selection = ModelSelection::new(&config, &body, false, true);
-        assert_eq!(selection.source, "autonomous");
-        assert!(
-            selection
-                .skill_loaded(&config, &["mapped".into()])
-                .is_none()
-        );
+        assert_eq!(prepared.model.model_name, "daedalus/autonomy");
+        assert_eq!(prepared.model.base_url, "http://model.invalid/v1");
+        assert!(prepared.model.api_key.is_empty());
     }
 
     #[tokio::test]

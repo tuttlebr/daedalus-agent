@@ -249,7 +249,7 @@ if __name__ == "__main__":
     parser.add_argument("--redis-image", required=True)
     parser.add_argument("--source-revision", required=True)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--model", default="daedalus/high")
+    parser.add_argument("--model", default="daedalus")
     parser.add_argument(
         "--route-configmap", nargs=3, metavar=("CONTEXT", "NAMESPACE", "NAME")
     )

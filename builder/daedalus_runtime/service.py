@@ -12,7 +12,6 @@ import re
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Literal
 
 import httpx
@@ -33,7 +32,7 @@ from nat_helpers.agent_loop_guard import AgentRun, agent_run_scope, tool_outcome
 from nat_helpers.approval_context import approval_marker_scope
 from nat_helpers.history_budget import _select_history_payloads
 from nat_helpers.identity import authenticated_user_id_from_context
-from nat_helpers.model_routing import ModelRoutingConfig, ModelSelection
+from nat_helpers.model_routing import ModelRequest, client_profiles
 from nat_helpers.redis_url import redis_url_from_env
 from nat_helpers.tool_output_compaction import (
     CompactionSettings,
@@ -51,7 +50,6 @@ class RunContext:
     query: str
     tools: set[str]
     groups: set[str]
-    selection: ModelSelection
     created: float
     artifacts: AgentRun = field(default_factory=AgentRun)
     span: object = None
@@ -94,16 +92,8 @@ class ToolService:
     def __init__(self, config: dict, registry: ToolRegistry, mcp: MCPManager):
         self.config, self.registry, self.mcp = config, registry, mcp
         self.workflow = config["workflow"]
-        self.routing = ModelRoutingConfig.model_validate(
-            {
-                key: self.workflow[key]
-                for key in (
-                    "model_routes",
-                    "request_model_profiles",
-                    "skill_model_profiles",
-                )
-                if key in self.workflow
-            }
+        self.profiles = client_profiles(
+            self.workflow, config["llms"][self.workflow["llm_name"]]["model_name"]
         )
         self.runs: dict[str, RunContext] = {}
         self.released: dict[tuple[str, str], float] = {}
@@ -125,10 +115,7 @@ class ToolService:
         self.outputs = ToolOutputStore(ttl_seconds=self.compaction.cache_ttl_seconds)
 
     async def prepare(self, body: dict, request: Request) -> dict:
-        from nat_helpers.autonomous_llm import (
-            autonomous_llm_config,
-            is_authenticated_autonomy_request,
-        )
+        from nat_helpers.autonomous_llm import is_authenticated_autonomy_request
         from nat_helpers.daily_summary_runtime import request_profile
 
         user = authenticated_user_id_from_context()
@@ -169,23 +156,15 @@ class ToolService:
         )
         autonomy = is_authenticated_autonomy_request()
         profile = request_profile(query, autonomous=autonomy)
-        selection = ModelSelection.resolve(
-            self.routing, body.get("additional_props"), profile
-        )
         model = dict(self.config["llms"][self.workflow["llm_name"]])
         model.pop("_type", None)
-        if autonomy:
-            autonomous = autonomous_llm_config(
-                SimpleNamespace(
-                    max_retries=int(model.get("max_retries", 3)),
-                    request_timeout=float(model.get("request_timeout", 60)),
-                )
-            )
-            if autonomous:
-                model = autonomous.model_dump()
-                model["api_key"] = autonomous.api_key.get_secret_value()
-                selection = ModelSelection(source="autonomous")
-        model["model_name"] = selection.alias(self.routing, model["model_name"])
+        intent = ModelRequest.from_request(
+            model["model_name"],
+            self.profiles,
+            body.get("additional_props"),
+            autonomy=autonomy,
+        )
+        model["model_name"] = intent.name
         model["request_timeout"] = float(model.get("request_timeout", 60))
         model["max_retries"] = int(model.get("max_retries", 3))
         tool_names = self.workflow.get("tools", [])
@@ -272,7 +251,6 @@ class ToolService:
             query,
             {tool["name"] for tool in tools},
             set(group_names),
-            selection,
             now,
         )
         self.runs[run_id].span = trace.get_tracer("daedalus.agent").start_span(
@@ -281,11 +259,7 @@ class ToolService:
                 "openinference.span.kind": "AGENT",
                 "request_profile": profile,
                 "requested_route_alias": model["model_name"],
-                **{
-                    key: value
-                    for key, value in selection.metadata().items()
-                    if value is not None
-                },
+                **intent.metadata(),
             },
         )
         return {
@@ -294,8 +268,6 @@ class ToolService:
             "messages": messages,
             "tools": tools,
             "max_iterations": int(self.workflow.get("max_iterations", 128)),
-            "model_routes": self.routing.model_routes,
-            "explicit_model_profile": selection.explicit,
             "daily_summary": profile == "daily_summary",
             "final_tools": self.workflow.get("daily_summary_final_tools", []),
             "research_budget_seconds": float(
@@ -327,11 +299,9 @@ class ToolService:
 
         def skill_loaded(event):
             # The Agent reads the trusted briefing clock only on a confirmed
-            # daily skill load. Python preparation still owns model selection.
+            # daily skill load. This event never changes the model.
             if explicit or event.skill_name == "daily-summary":
                 loaded_skills.append(event.skill_name)
-            if not explicit:
-                run.selection.skill_loaded(event, self.routing)
 
         with trace.use_span(
             run.span,
@@ -395,8 +365,6 @@ class ToolService:
                     settings=self.compaction,
                 )
                 result["content"] = optimized.content
-            if not explicit and run.selection.source == "skill_load":
-                result["model_profile"] = run.selection.effective
             if explicit or loaded_skills:
                 result["loaded_skills"] = loaded_skills
             if explicit:
@@ -847,7 +815,6 @@ def create_app(config_path: str | None = None) -> FastAPI:
             body.context.query,
             set(body.context.available_tools),
             set(service.mcp.groups),
-            ModelSelection(),
             time.monotonic(),
             artifacts=artifacts,
             span=trace.get_current_span(extract(dict(request.headers))),

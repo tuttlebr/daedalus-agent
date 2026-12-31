@@ -1549,7 +1549,8 @@ def test_backend_secret_allowlist_tracks_active_model_credentials():
         "TOOL_CALLING_LLM_MODEL_API_KEY",
         "AUTONOMOUS_LLM_MODEL_BASE_URL",
         "AUTONOMOUS_LLM_MODEL_API_KEY",
-        "AUTONOMOUS_LLM_MODEL_MODEL",
+        "DAEDALUS_LLM_TIMEOUT",
+        "DAEDALUS_LLM_MAX_RETRIES",
     ):
         assert allowlist.fullmatch(active_name), active_name
     # Every credential the shipped workflow interpolates must be storable in a
@@ -1563,6 +1564,9 @@ def test_backend_secret_allowlist_tracks_active_model_credentials():
     assert {name for name in credentials if not allowlist.fullmatch(name)} == set()
 
     for stale_name in (
+        "DAEDALUS_LLM_HIGH_MODEL",
+        "DAEDALUS_COMPAT_MODEL_NAME",
+        "AUTONOMOUS_LLM_MODEL_MODEL",
         "REASONING_LLM_MODEL_API_KEY",
         "REACT_LLM_MODEL_API_KEY",
         "DISTILL_LLM_MODEL_API_KEY",

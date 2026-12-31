@@ -166,16 +166,15 @@ compatibilityApi:
   enabled: true
   modelEndpoint:
     enabled: true
-    model: '' # Empty uses llms[workflow.llm_name].model_name.
 ```
 
 The Helm chart enables this alias with the compatibility API by default;
 `modelEndpoint.enabled: false` disables only direct inference. For local runs,
 set `DAEDALUS_COMPAT_API_ENABLED=true` on the frontend and
 `DAEDALUS_COMPAT_MODEL_ENABLED=true` on both frontend and Rust backend.
-`DAEDALUS_COMPAT_MODEL_NAME` is an optional backend-only model override. The
-provider URL and credential come from the workflow's configured LLM and remain
-in the backend. Rust preparation is required. No ports or ingress paths change.
+Direct inference uses the workflow's model, URL and credential. The backend
+keeps the credential private. Rust preparation is required. No ports or
+ingress paths change.
 
 The configured provider must implement **both** OpenAI create endpoints and
 support the selected model's requested controls. The adapter forwards the

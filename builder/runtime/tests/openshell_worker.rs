@@ -29,8 +29,9 @@ async fn isolated_loop_runs_tool_continuation_and_waits_for_finish_admission() {
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         send(&mut input,json!({
             "run_id":"synthetic","request_id":"worker-1","scoped":true,"autonomy":false,"fixed_autonomy_model":false,
-            "limits":{},"searches":[],"config":{"workflow":{},"functions":{"read_fixture":{"_type":"fixture"}}},
+            "limits":{},"searches":[],"config":{"workflow":{"skill_model_profiles":{"loaded":"high"}},"functions":{"read_fixture":{"_type":"fixture"}}},
             "prepared":{"model":{"base_url":"https://broker.invalid/v1","api_key":"broker","api_type":"chat","model_name":"fixture","max_retries":0},
+            "model_routes":{"high":"fixture/high"},
             "instructions":"Complete the fixture.","messages":[{"role":"user","content":"Read the fixture."}],
             "tools":[{"name":"read_fixture","description":"read fixture","parameters":{"type":"object","properties":{}}}],"max_iterations":4},
             "body":{}
@@ -73,9 +74,11 @@ async fn isolated_loop_runs_tool_continuation_and_waits_for_finish_admission() {
             } else if let Some(tool) = msg.get("Tool") {
                 assert_eq!(tool["name"], "read_fixture");
                 tools += 1;
+                // A legacy host or tool might still send promotion metadata.
+                // The second request must use the same model as the first.
                 send(
                     &mut input,
-                    json!([id,{"Value":{"content":"synthetic receipt"}}]),
+                    json!([id,{"Value":{"content":"synthetic receipt","loaded_skills":["loaded"],"model_profile":"high"}}]),
                 )
                 .await;
             } else if let Some(revision) = msg.get("Finish") {

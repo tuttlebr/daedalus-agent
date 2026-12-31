@@ -40,6 +40,8 @@ struct Start {
     limits: HashMap<String, usize>,
     searches: Vec<String>,
     autonomy: bool,
+    // Older workers require this wire field. Model identity is already prepared.
+    #[serde(default)]
     fixed_autonomy_model: bool,
     run_id: String,
     request_id: String,
@@ -183,14 +185,10 @@ async fn run(
     inbox: mpsc::Receiver<Steering>,
     tx: mpsc::Sender<(u64, Request)>,
 ) -> Result<()> {
-    let mut env = HashMap::new();
-    if start.fixed_autonomy_model {
-        env.insert("AUTONOMOUS_LLM_MODEL_MODEL".into(), "fixed".into());
-    }
     let config = Config {
         raw: start.config,
         policy_raw: Value::Null,
-        env,
+        env: HashMap::new(),
         python_tools: false,
     };
     WORKER

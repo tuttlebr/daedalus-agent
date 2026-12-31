@@ -536,7 +536,7 @@ if __name__ == "__main__":
     parser.add_argument("--redis-image", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--live-base-url")
-    parser.add_argument("--model", default="daedalus/high")
+    parser.add_argument("--model", default="daedalus")
     args = parser.parse_args()
     if args.live_base_url:
         live_check(

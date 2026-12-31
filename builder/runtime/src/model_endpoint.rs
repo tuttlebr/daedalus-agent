@@ -252,16 +252,7 @@ async fn forward(
         );
     }
     let model = config.main_model();
-    let configured_name = if require_compat_enabled {
-        config.variable("DAEDALUS_COMPAT_MODEL_NAME", "")
-    } else {
-        String::new()
-    };
-    body["model"] = json!(if configured_name.trim().is_empty() {
-        model["model_name"].as_str().unwrap_or("")
-    } else {
-        &configured_name
-    });
+    body["model"] = model["model_name"].clone();
     let task_id = if require_compat_enabled && let Some(id) = headers.get("x-daedalus-task-id") {
         let Ok(id) = id.to_str() else {
             return error(400, "Invalid routing task ID");

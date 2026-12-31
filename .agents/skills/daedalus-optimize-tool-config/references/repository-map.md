@@ -42,9 +42,9 @@ and discovers only `find_places` and `reverse_geocode`. Both are read-only.
 When testing a round trip, pass GeoJSON coordinates in longitude, latitude
 order to the matching named arguments. A nearby match can be approximate.
 
-For background routing, check the backend's complete
-`AUTONOMOUS_LLM_MODEL_{BASE_URL,API_KEY,MODEL}` override in
-`builder/runtime/src/preparation.rs`. A fixed alias bypasses automatic routing.
+Scheduled jobs identify themselves as daedalus/autonomy in
+`builder/runtime/src/preparation.rs` and use the main connection. Change
+workload destinations in Switchyard's config/routing/workloads.toml.
 Plan previews in `builder/runtime/src/model_endpoint.rs` use the main model.
 When evaluating recovery, include real tool receipts. In particular, the stage
 router can treat a negated timeout line as a failure.

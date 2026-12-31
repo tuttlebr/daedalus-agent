@@ -60,6 +60,20 @@ def _provisional_brief():
     )
 
 
+@pytest.mark.parametrize(
+    "variable", ["IMAGE_PROMPT_MODEL", "TOOL_CALLING_LLM_MODEL_MODEL"]
+)
+def test_image_planner_never_requests_a_configured_switchyard_tier(
+    monkeypatch, variable
+):
+    client = _planner_stream(monkeypatch)
+    monkeypatch.delenv("IMAGE_PROMPT_MODEL")
+    monkeypatch.setenv(variable, "daedalus/high")
+    result = prepare(use_model=True)
+    assert result.guidance == "fallback"
+    client.responses.create.assert_not_called()
+
+
 def test_planner_sends_descriptive_style_without_rewriting_requested_lettering(
     monkeypatch,
 ):

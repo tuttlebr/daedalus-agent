@@ -7,7 +7,6 @@ import math
 import os
 import re
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -105,7 +104,7 @@ MAX_REPEATED_ERROR_LIMIT = 100
 
 def validate_config(config: dict, registry) -> None:
     """Reject unsupported or unbounded runtime settings before accepting work."""
-    from nat_helpers.model_routing import ModelRoutingConfig, validate_skill_mappings
+    from nat_helpers.model_routing import client_profiles
 
     workflow = config["workflow"]
     if workflow.get("_type") != "daedalus_rust_agent":
@@ -248,11 +247,7 @@ def validate_config(config: dict, registry) -> None:
             raise ConfigValidationError(
                 f"llms.{name}.request_timeout must be between one and {MAX_MODEL_REQUEST_TIMEOUT_SECONDS} seconds"
             )
-    routing = ModelRoutingConfig.model_validate(workflow)
-    validate_skill_mappings(
-        SimpleNamespace(
-            tools=workflow.get("tools", []),
-            skill_model_profiles=routing.skill_model_profiles,
-        ),
-        registry,
-    )
+    try:
+        client_profiles(workflow, config["llms"][workflow["llm_name"]]["model_name"])
+    except ValueError as exc:
+        raise ConfigValidationError(str(exc)) from exc

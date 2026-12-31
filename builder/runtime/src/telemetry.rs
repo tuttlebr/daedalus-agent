@@ -19,7 +19,6 @@ pub struct Telemetry {
 }
 pub struct RunSpan {
     span: opentelemetry_sdk::trace::Span,
-    routing: Vec<KeyValue>,
 }
 impl RunSpan {
     pub fn boundary(&mut self, request_id: &str) {
@@ -59,7 +58,6 @@ impl Telemetry {
         let relay = Self::new(&config).ok()??;
         let mut span = RunSpan {
             span: relay.tracer.start("daedalus.worker"),
-            routing: vec![],
         };
         span.boundary(request_id);
         Some((relay, span))
@@ -124,11 +122,7 @@ impl Telemetry {
         let tracer = provider.tracer("daedalus.agent");
         Ok(Some(Self { provider, tracer }))
     }
-    pub fn start(
-        &self,
-        prepared: &PreparedRun,
-        selection: &crate::preparation::ModelSelection,
-    ) -> RunSpan {
+    pub fn start(&self, prepared: &PreparedRun, body: &Value, autonomy: bool) -> RunSpan {
         let mut span = self.tracer.start("daedalus.agent");
         span.set_attributes([
             KeyValue::new("openinference.span.kind", "AGENT"),
@@ -145,12 +139,27 @@ impl Telemetry {
                 crate::logging::label(&prepared.model.model_name).to_owned(),
             ),
         ]);
-        let mut span = RunSpan {
-            span,
-            routing: Vec::new(),
+        // Record caller intent once. Only the gateway observes the destination.
+        let requested = body["additional_props"]["model_profile"]
+            .as_str()
+            .unwrap_or("automatic");
+        let source = if autonomy {
+            "autonomous"
+        } else if requested == "automatic" {
+            "automatic"
+        } else {
+            "explicit"
         };
-        routing(&mut span, selection);
-        span
+        span.set_attributes([
+            KeyValue::new("requested_model_profile", requested.to_owned()),
+            KeyValue::new(
+                "effective_model_profile",
+                if autonomy { "automatic" } else { requested }.to_owned(),
+            ),
+            KeyValue::new("model_selection_source", source),
+            KeyValue::new("model_promotion_count", 0_i64),
+        ]);
+        RunSpan { span }
     }
     pub async fn shutdown(&self) {
         let provider = self.provider.clone();
@@ -163,37 +172,8 @@ impl Telemetry {
         .await;
     }
 }
-pub fn routing(span: &mut RunSpan, selection: &crate::preparation::ModelSelection) {
-    // The SDK appends repeated keys and counts them toward the attribute limit.
-    // Keep only the latest routing state and export it once at termination.
-    span.routing = vec![
-        KeyValue::new(
-            "requested_model_profile",
-            selection
-                .requested
-                .clone()
-                .unwrap_or_else(|| "automatic".into()),
-        ),
-        KeyValue::new(
-            "effective_model_profile",
-            selection
-                .effective
-                .clone()
-                .unwrap_or_else(|| "automatic".into()),
-        ),
-        KeyValue::new("model_selection_source", selection.source),
-        KeyValue::new("model_promotion_count", selection.promotion_count),
-    ];
-    if let Some(skill) = &selection.triggering_skill {
-        span.routing.push(KeyValue::new(
-            "model_triggering_skill",
-            crate::logging::label(skill).to_owned(),
-        ));
-    }
-}
 pub fn finish(run: &mut RunSpan, outcome: &str, metrics: &Value) {
     let span = &mut run.span;
-    span.set_attributes(std::mem::take(&mut run.routing));
     span.set_attribute(KeyValue::new("outcome", outcome.to_string()));
     for name in [
         "model_calls",
@@ -252,8 +232,7 @@ mod tests {
         let body = json!({"messages":[{"role":"user","content":"PRIVATE-CONTEXT"}]});
         let (prepared, _) = crate::preparation::base_prepare(&config, &body, false).unwrap();
         let telemetry = super::Telemetry::new(&config).unwrap().unwrap();
-        let selection = crate::preparation::ModelSelection::new(&config, &body, false, false);
-        let mut span = telemetry.start(&prepared, &selection);
+        let mut span = telemetry.start(&prepared, &body, false);
         let metrics = crate::control::Metrics::default();
         metrics.model_calls.fetch_add(3, Ordering::Relaxed);
         metrics.record_usage(Some(100), Some(20), Some(10));
@@ -330,9 +309,7 @@ mod tests {
         let telemetry = crate::telemetry::Telemetry::new(&config).unwrap().unwrap();
         let mut trace_ids = Vec::new();
         for outcome in ["completed", "cancelled", "failed"] {
-            let mut selection =
-                crate::preparation::ModelSelection::new(&config, &body, false, false);
-            let mut span = telemetry.start(&prepared, &selection);
+            let mut span = telemetry.start(&prepared, &body, false);
             let trace_id = span.trace_id();
             assert!(
                 crate::telemetry::traceparent(&span)
@@ -341,17 +318,6 @@ mod tests {
                     .contains(&trace_id.to_string())
             );
             trace_ids.push(trace_id.to_bytes().to_vec());
-            // Long tool-heavy runs used to fill the SDK's 128 attribute slots with
-            // duplicate routing keys and silently lose every terminal metric.
-            for call in 0..100 {
-                if call == 50 {
-                    selection.effective = Some("high".into());
-                    selection.source = "skill_load";
-                    selection.promotion_count = 1;
-                    selection.triggering_skill = Some("research".into());
-                }
-                crate::telemetry::routing(&mut span, &selection);
-            }
             crate::telemetry::finish(
                 &mut span,
                 outcome,
@@ -389,16 +355,15 @@ mod tests {
                             ("input_tokens", Value::IntValue(1201211)),
                             ("output_tokens", Value::IntValue(72607)),
                             ("reported_usage_calls", Value::IntValue(9)),
-                            ("effective_model_profile", Value::StringValue("high".into())),
+                            (
+                                "effective_model_profile",
+                                Value::StringValue("automatic".into()),
+                            ),
                             (
                                 "model_selection_source",
-                                Value::StringValue("skill_load".into()),
+                                Value::StringValue("automatic".into()),
                             ),
-                            ("model_promotion_count", Value::IntValue(1)),
-                            (
-                                "model_triggering_skill",
-                                Value::StringValue("research".into()),
-                            ),
+                            ("model_promotion_count", Value::IntValue(0)),
                         ] {
                             assert_eq!(attributes.get(key), Some(&expected), "{key}");
                         }

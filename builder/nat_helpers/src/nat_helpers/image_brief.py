@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from nat_helpers.communication_style import PROSE_STYLE_GUIDANCE
+from nat_helpers.model_routing import validate_automatic_model
 from nat_helpers.response_text import completed_response_text
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -224,6 +225,7 @@ async def _plan_brief(
     base_url = os.getenv("IMAGE_PROMPT_BASE_URL") or os.getenv(f"{prefix}_BASE_URL")
     if not model or not key or key.startswith("${"):
         raise ValueError("Image prompt model is not configured")
+    validate_automatic_model(model)
     instructions = (
         "Prepare an image brief as JSON matching the supplied schema. Follow the photography skill selectively. "
         "The current user request overrides prior context and skill defaults. Preserve quoted text exactly. "

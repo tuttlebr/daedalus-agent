@@ -2,7 +2,6 @@
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -14,21 +13,11 @@ from agent_skills.agent_skills_function import (
 from agent_skills.load_events import SkillLoadEvent, skill_load_scope
 from nat_helpers.agent_loop_guard import agent_run_scope, current_agent_run
 from nat_helpers.model_profile_types import MODEL_PROFILES
-from nat_helpers.model_routing import (
-    ModelRoutingConfig,
-    ModelSelection,
-    validate_skill_mappings,
-)
-from pydantic import ValidationError
+from nat_helpers.model_routing import ModelRequest, client_profiles
 
 
-def policy(**kwargs):
-    return ModelRoutingConfig(
-        model_routes={profile: f"test/{profile}" for profile in MODEL_PROFILES},
-        request_model_profiles={"daily_summary": "high"},
-        skill_model_profiles={"heavy": "high"},
-        **kwargs,
-    )
+def request(props, profiles=frozenset(MODEL_PROFILES)):
+    return ModelRequest.from_request("daedalus", profiles, props, autonomy=False)
 
 
 @pytest.mark.parametrize(
@@ -42,6 +31,8 @@ def policy(**kwargs):
         "none",
         "automatic",
         "daedalus/max",
+        "autonomy",
+        "hindsight_retain",
         "HIGH",
         " high",
         1,
@@ -52,40 +43,34 @@ def policy(**kwargs):
 )
 def test_explicit_selection_rejects_invalid_json(bad):
     with pytest.raises(ValueError, match="model_profile"):
-        ModelSelection.resolve(policy(), {"model_profile": bad}, "default")
+        request({"model_profile": bad})
 
 
-@pytest.mark.parametrize(
-    "profile,alias",
-    [(profile, f"test/{profile}") for profile in MODEL_PROFILES],
-)
-def test_explicit_profile_wins_over_request_and_skill_policy(profile, alias):
-    config = policy()
-    selection = ModelSelection.resolve(
-        config, {"model_profile": profile, "unrelated": 7}, "daily_summary"
-    )
-    selection.skill_loaded(SkillLoadEvent("heavy"), config)
-    assert selection.alias(config, "original") == alias
-    assert selection.explicit
-    assert selection.source == "explicit"
-    assert selection.promotion_count == 0
+@pytest.mark.parametrize("profile", MODEL_PROFILES)
+def test_client_choice_is_forwarded_verbatim(profile):
+    intent = request({"model_profile": profile, "unrelated": 7})
+    assert intent.name == f"daedalus/{profile}"
+    assert intent.metadata()["model_selection_source"] == "explicit"
+    assert intent.metadata()["model_promotion_count"] == 0
 
 
-def test_optional_configuration_and_unconfigured_explicit_profile():
-    config = ModelRoutingConfig()
-    for props in (None, {}, {"enableIntermediateSteps": True}):
-        selected = ModelSelection.resolve(config, props, "daily_summary")
-        assert (
-            selected.alias(config, "any-compatible-gateway") == "any-compatible-gateway"
-        )
+def test_no_profile_configuration_allows_only_automatic_requests():
+    profiles = client_profiles({}, "daedalus")
+    for props in (None, {}, {"autonomy": True, "skill": "heavy"}):
+        assert request(props, profiles).name == "daedalus"
     for profile in MODEL_PROFILES:
         with pytest.raises(ValueError, match="not configured"):
-            ModelSelection.resolve(config, {"model_profile": profile}, "default")
+            request({"model_profile": profile}, profiles)
 
 
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"model_profiles": ["high", "high"]},
+        {"model_profiles": ["none"]},
+        {"model_profiles": ["autonomy"]},
+        {"model_routes": {"high": "daedalus/max"}},
+        {"model_profiles": ["high"], "model_routes": {"high": "daedalus/high"}},
         {"model_routes": {"default": "alias"}},
         {"model_routes": {"unknown": "alias"}},
         {"model_routes": {"deep": "alias"}},
@@ -105,53 +90,32 @@ def test_optional_configuration_and_unconfigured_explicit_profile():
     ],
 )
 def test_invalid_configuration_fails(kwargs):
-    with pytest.raises(ValidationError):
-        ModelRoutingConfig(**kwargs)
+    with pytest.raises(ValueError):
+        client_profiles(kwargs, "daedalus")
 
 
-def test_initial_mapping_is_independent_of_monotonic_skill_promotion():
-    config = policy()
-    summary = ModelSelection.resolve(config, {}, "daily_summary")
-    assert (summary.effective, summary.source) == ("high", "request_profile")
-    selection = ModelSelection.resolve(config, {}, "default")
-    selection.skill_loaded(SkillLoadEvent("unmapped"), config)
-    assert selection.effective is None
-    for name in ("heavy", "light", "heavy"):
-        selection.skill_loaded(SkillLoadEvent(name), config)
-    assert (selection.effective, selection.source, selection.promotion_count) == (
-        "high",
-        "skill_load",
-        1,
-    )
-    assert selection.triggering_skill == "heavy"
-    assert ModelSelection.resolve(config, {}, "default").effective is None
+def test_legacy_identity_maps_preserve_choices_but_never_set_policy():
+    legacy = {"model_routes": {"high": "daedalus/high"}}
+    assert client_profiles(legacy, "daedalus") == {"high"}
+    for field in ("request_model_profiles", "skill_model_profiles"):
+        with pytest.raises(ValueError, match="Switchyard"):
+            client_profiles({**legacy, field: {"daily_summary": "high"}}, "daedalus")
+    with pytest.raises(ValueError, match="Switchyard"):
+        client_profiles({}, "daedalus/high")
 
 
-def test_parallel_loads_share_only_their_invocation():
+def test_concurrent_requests_do_not_share_choices():
     async def scenario():
-        config = policy()
-
-        async def request(explicit):
+        async def one(props):
             with agent_run_scope() as run:
-                run.model_selection = ModelSelection.resolve(
-                    config, explicit, "default"
-                )
+                intent = request(props)
+                await asyncio.sleep(0)
+                assert current_agent_run() is run
+                return intent.name
 
-                async def load(name):
-                    await asyncio.sleep(0)
-                    assert current_agent_run() is run
-                    run.model_selection.skill_loaded(SkillLoadEvent(name), config)
-
-                await asyncio.gather(load("heavy"), load("light"), load("heavy"))
-                return run.model_selection
-
-        selected = await asyncio.gather(
-            request({}),
-            request({"model_profile": "low"}),
-            request({"model_profile": "max"}),
-        )
-        assert [s.effective for s in selected] == ["high", "low", "max"]
-        assert [s.promotion_count for s in selected] == [1, 0, 0]
+        assert await asyncio.gather(
+            one({}), one({"model_profile": "low"}), one({"model_profile": "max"})
+        ) == ["daedalus", "daedalus/low", "daedalus/max"]
         assert current_agent_run() is None
 
     asyncio.run(scenario())
@@ -192,58 +156,16 @@ def test_only_successful_main_load_notifies_and_output_is_preserved(
     asyncio.run(scenario())
 
 
-def test_skill_mappings_validate_against_dispatcher_catalog(tmp_path):
-    skills = AgentSkillsConfig(skills_directory=str(tmp_path))
-    config = SimpleNamespace(tools=["skills"], skill_model_profiles={"typo": "high"})
-    builder = SimpleNamespace(get_function_config=lambda _: skills)
-    with pytest.raises(ValueError, match="typo"):
-        validate_skill_mappings(config, builder)
-
-
-def test_autonomous_override_and_unmapped_skills_keep_the_main_model():
-    config = policy()
-    selection = ModelSelection(source="autonomous")
-    selection.skill_loaded(SkillLoadEvent("heavy"), config)
-    assert selection.explicit
-    assert selection.alias(config, "autonomous-model") == "autonomous-model"
-    assert selection.metadata()["effective_model_profile"] == "automatic"
-
-
-@pytest.mark.parametrize("profile", MODEL_PROFILES)
-def test_request_and_skill_mappings_accept_every_configured_level(profile):
-    config = ModelRoutingConfig(
-        model_routes={profile: f"test/{profile}"},
-        request_model_profiles={"daily_summary": profile},
-        skill_model_profiles={"mapped": profile},
-    )
-    assert ModelSelection.resolve(config, {}, "daily_summary").effective == profile
-    selection = ModelSelection.resolve(config, {}, "default")
-    selection.skill_loaded(SkillLoadEvent("mapped"), config)
-    assert selection.effective == profile
-
-
 def test_shipped_workflow_leaves_automatic_routing_to_gateway():
     path = Path(__file__).resolve().parents[2] / "backend/tool-calling-config.yaml"
     workflow = yaml.safe_load(path.read_text())["workflow"]
-    config = ModelRoutingConfig(
-        **{
-            key: workflow[key]
-            for key in (
-                "model_routes",
-                "request_model_profiles",
-                "skill_model_profiles",
-            )
-            if key in workflow
-        }
+    assert (
+        not {"model_routes", "request_model_profiles", "skill_model_profiles"}
+        & workflow.keys()
     )
-    assert set(config.model_routes) == {"low", "high", "max"}
+    profiles = client_profiles(workflow, "daedalus")
+    assert profiles == {"low", "high", "max"}
     for unavailable in ("instant", "medium", "xhigh"):
         with pytest.raises(ValueError, match="not configured"):
-            ModelSelection.resolve(config, {"model_profile": unavailable}, "default")
-    assert not config.request_model_profiles
-    assert not config.skill_model_profiles
-    selection = ModelSelection.resolve(config, {}, "daily_summary")
-    for name in ("daily-summary", "image-creation", "network-health-check"):
-        selection.skill_loaded(SkillLoadEvent(name), config)
-    assert selection.alias(config, "daedalus") == "daedalus"
-    assert selection.effective is None
+            request({"model_profile": unavailable}, profiles)
+    assert request({}, profiles).name == "daedalus"

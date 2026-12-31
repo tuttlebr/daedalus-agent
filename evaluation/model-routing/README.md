@@ -53,11 +53,14 @@ main-agent calls therefore cover all model costs in this controlled workload.
 
 ## Provider compatibility
 
-The compatibility probe uses only the Python standard library:
+Set `HIGH_ALIAS` and `MAX_ALIAS` to the explicit user aliases you intend to
+probe from the selected Switchyard profile. The compatibility probe uses
+only the Python standard library.
 
 ```bash
 python3 scripts/smoke_model_routing.py \
-  --base-url http://127.0.0.1:14001/v1 --output /tmp/routing-smoke.json
+  --base-url http://127.0.0.1:14001/v1 --high "$HIGH_ALIAS" \
+  --maximum "$MAX_ALIAS" --output /tmp/routing-smoke.json
 ```
 
 Set `OPENAI_API_KEY` in the environment if the gateway requires authentication.

@@ -73,27 +73,15 @@ pub struct TaskRoute {
 #[derive(Default)]
 struct RoutingState {
     target: Option<http::HeaderValue>,
-    header_received: bool,
     window: Option<(String, usize)>,
 }
 
 impl TaskRoute {
-    pub fn new(user: &str, conversation: &str, run_id: &str) -> Self {
+    pub fn new(model: &str, user: &str, conversation: &str, run_id: &str) -> Self {
         Self {
             id: routing_task_id(user, conversation, run_id),
             state: Default::default(),
-            automatic: true,
-        }
-    }
-
-    pub fn pinned(&self) -> bool {
-        self.state.lock().unwrap().target.is_some()
-    }
-
-    pub fn explicit(&self) -> Self {
-        Self {
-            automatic: false,
-            ..self.clone()
+            automatic: model == "daedalus",
         }
     }
 
@@ -101,11 +89,7 @@ impl TaskRoute {
         self.state.lock().unwrap().window.clone()
     }
 
-    pub fn completed(&self, model: Option<&str>) {
-        self.observe(model, false);
-    }
-
-    fn observe(&self, model: Option<&str>, from_header: bool) {
+    fn observe(&self, model: Option<&str>) {
         // The inbound automatic alias is never an answering target. Ignore it
         // and malformed metadata rather than replacing an established choice.
         if let Some(model) = model
@@ -115,41 +99,24 @@ impl TaskRoute {
             && model.bytes().all(|b| b.is_ascii_graphic())
             && let Ok(value) = http::HeaderValue::from_str(model)
         {
-            let mut state = self.state.lock().unwrap();
-            if from_header || !state.header_received {
-                state.target = Some(value);
-                state.header_received = from_header;
-            }
+            self.state.lock().unwrap().target = Some(value);
         }
     }
-}
 
-impl rig_core::http_client::HttpMiddleware for TaskRoute {
-    fn before_request_headers<'a>(
-        &'a self,
-        _: &'a http::Method,
-        _: &'a http::Uri,
-        headers: &'a mut http::HeaderMap,
-    ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+    pub fn apply(&self, headers: &mut http::HeaderMap) {
+        headers.remove("x-switchyard-previous-target");
+        headers.remove("x-switchyard-task-id");
         if !self.automatic {
-            return Box::pin(std::future::ready(Ok(())));
+            return;
         }
         headers.insert("x-switchyard-task-id", self.id.clone());
-        let mut state = self.state.lock().unwrap();
-        state.header_received = false;
+        let state = self.state.lock().unwrap();
         if let Some(target) = state.target.as_ref() {
             headers.insert("x-switchyard-previous-target", target.clone());
         }
-        Box::pin(std::future::ready(Ok(())))
     }
 
-    fn after_response<'a>(
-        &'a self,
-        _: &'a http::Method,
-        _: &'a http::Uri,
-        status: http::StatusCode,
-        headers: &'a http::HeaderMap,
-    ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+    pub fn record(&self, status: http::StatusCode, headers: &http::HeaderMap) {
         // Switchyard owns this header and stamps it before the first SSE frame,
         // including when a fallback served the request.
         let target = headers
@@ -167,8 +134,30 @@ impl rig_core::http_client::HttpMiddleware for TaskRoute {
             None
         };
         if self.automatic && status.is_success() {
-            self.observe(target, true);
+            self.observe(target);
         }
+    }
+}
+
+impl rig_core::http_client::HttpMiddleware for TaskRoute {
+    fn before_request_headers<'a>(
+        &'a self,
+        _: &'a http::Method,
+        _: &'a http::Uri,
+        headers: &'a mut http::HeaderMap,
+    ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+        self.apply(headers);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn after_response<'a>(
+        &'a self,
+        _: &'a http::Method,
+        _: &'a http::Uri,
+        status: http::StatusCode,
+        headers: &'a http::HeaderMap,
+    ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+        self.record(status, headers);
         Box::pin(std::future::ready(Ok(())))
     }
 }
@@ -665,11 +654,18 @@ mod tests {
             direct_task_id("alice", "key").as_str()
         );
         assert_ne!(direct_task_id("alice", "key"), direct_task_id("bob", "key"));
-        let route = TaskRoute::new("user", "thread", "run");
-        route.completed(Some("daedalus"));
-        route.completed(Some("invalid\r\nheader"));
-        assert!(!route.pinned());
-        route.completed(Some("custom/tier"));
+        let route = TaskRoute::new("daedalus", "user", "thread", "run");
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-switchyard-previous-target",
+            http::HeaderValue::from_static("injected"),
+        );
+        route.apply(&mut headers);
+        assert!(!headers.contains_key("x-switchyard-previous-target"));
+        route.observe(Some("daedalus"));
+        route.observe(Some("invalid\r\nheader"));
+        assert!(route.state.lock().unwrap().target.is_none());
+        route.observe(Some("custom/tier"));
         assert_eq!(
             route.state.lock().unwrap().target.as_ref().unwrap(),
             "custom/tier"

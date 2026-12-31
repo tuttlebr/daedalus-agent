@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify skill schemas, model promotion, scripts and Stop through built images."""
+"""Verify skill schemas, model continuity, scripts and Stop through built images."""
 
 import argparse
 import concurrent.futures
@@ -222,7 +222,12 @@ def stop_script(env, peer, port):
 def startup_checks(args, profiles, root, skills):
     observations = []
     for label, image, minimal, preparation, authorization in profiles:
-        for case in ["unknown-skill", "loading-disabled", "unselected-tool"]:
+        for case in [
+            "configured-skill",
+            "unknown-skill",
+            "loading-disabled",
+            "unselected-tool",
+        ]:
 
             def configure(config, *_):
                 config["functions"]["skills"] = {
@@ -263,8 +268,8 @@ def startup_checks(args, profiles, root, skills):
             except RuntimeError as error:
                 require(
                     (
-                        "Unknown or unavailable skill_model_profiles" in str(error)
-                        or "Invalid Daedalus runtime configuration: ValueError"
+                        "workflow.skill_model_profiles" in str(error)
+                        or "Invalid Daedalus runtime configuration: ConfigValidationError"
                         in str(error)
                     ),
                     f"Unexpected startup failure: {error}",
@@ -387,10 +392,10 @@ def main(args):
         add("cached-list")
         add("query", query="SYNTHETIC")
         add("whitespace-query", query=" \u001c")
-        add("load-and-promote", "load_skill", skill_name="synthetic")
+        add("load-main", "load_skill", skill_name="synthetic")
         add("load-cached", "load_skill", skill_name="synthetic")
         add(
-            "resource-no-promotion",
+            "load-resource",
             "load_skill",
             skill_name="synthetic",
             resource="resource.txt",
@@ -480,7 +485,6 @@ def main(args):
                         "bundled": {"_type": "agent_skills"},
                     }
                     config["workflow"]["tools"] = list(config["functions"])
-                    config["workflow"]["skill_model_profiles"] = {"synthetic": "high"}
                     config["workflow"]["tool_output_compaction_enabled"] = False
 
                 with environment(
@@ -552,15 +556,14 @@ def main(args):
                         result["models"] = [
                             item["model"] for item in peer.requests[before:]
                         ]
-                        if case["name"] in {"load-and-promote", "load-cached"}:
+                        require(
+                            result["models"]
+                            and all(model == "fixture" for model in result["models"]),
+                            "A skill operation changed the requested model",
+                        )
+                        if case["name"] in {"load-main", "load-cached"}:
                             require(
-                                result["models"] == ["fixture", "fixture/high"],
-                                "Main instructions did not promote the model exactly once",
-                            )
-                        else:
-                            require(
-                                all(model == "fixture" for model in result["models"]),
-                                "Resource or failed load promoted the model",
+                                len(result["models"]) == 2, "Missing skill continuation"
                             )
                         schemas = [
                             tool.get("function", tool)

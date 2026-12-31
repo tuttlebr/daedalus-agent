@@ -60,9 +60,6 @@ pub struct Settings {
     mask: usize,
 }
 impl Settings {
-    pub fn exposes_loading(&self) -> bool {
-        self.mask & 2 != 0
-    }
     pub fn new(raw: &Value) -> Result<Self> {
         let mut values = CONTRACT["defaults"].clone();
         let properties = CONTRACT["configuration_schema"]["properties"]

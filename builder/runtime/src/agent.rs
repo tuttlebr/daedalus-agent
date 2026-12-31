@@ -56,10 +56,6 @@ pub struct PreparedRun {
     pub tools: Vec<ToolDefinition>,
     pub max_iterations: usize,
     #[serde(default)]
-    pub model_routes: HashMap<String, String>,
-    #[serde(default)]
-    pub explicit_model_profile: bool,
-    #[serde(default)]
     pub daily_summary: bool,
     #[serde(default)]
     pub final_tools: Vec<String>,
@@ -139,8 +135,6 @@ pub struct ToolOutcome {
     pub terminal: bool,
     #[serde(default)]
     pub terminal_reason: String,
-    #[serde(default)]
-    pub model_profile: Option<String>,
     #[serde(default)]
     pub tools: Vec<ToolDefinition>,
     #[serde(default)]
@@ -476,18 +470,10 @@ impl Agent {
             max_iterations = prepared.max_iterations,
             parallel_tool_calls = prepared.parallel_tool_calls
         );
-        let mut selection = config.map(|cfg| {
-            crate::preparation::ModelSelection::new(
-                cfg,
-                &body,
-                prepared.daily_summary,
-                self.handle.autonomy,
-            )
-        });
         if let Some(preparation) = &preparation
             && let Some(telemetry) = &preparation.telemetry
         {
-            let span = telemetry.start(&prepared, selection.as_ref().unwrap());
+            let span = telemetry.start(&prepared, &body, self.handle.autonomy);
             tracing::info!(event = "telemetry_started", trace_id = %span.trace_id());
             self.headers
                 .insert("traceparent", crate::telemetry::traceparent(&span));
@@ -506,17 +492,15 @@ impl Agent {
             .with_base_url(&prepared.model.base_url)
             .with_route(route)
             .client();
-        let mut model_name = prepared.model.model_name.clone();
+        let model_name = prepared.model.model_name.clone();
         let task_route = crate::provider::TaskRoute::new(
+            &model_name,
             &self.handle.user,
             &self.handle.conversation,
             &self.events.run_id,
         );
-        let automatic_provider = provider
-            .clone()
-            .with_http(crate::worker::transport().with_middleware(task_route.clone()));
         let provider =
-            provider.with_http(crate::worker::transport().with_middleware(task_route.explicit()));
+            provider.with_http(crate::worker::transport().with_middleware(task_route.clone()));
         // Python preparation uses the same configured tools and user-scoped archive.
         let legacy_context = if let Some(worker) = worker {
             let cfg = worker.config.clone();
@@ -553,7 +537,6 @@ impl Agent {
                     &prepared.tools,
                 )
             });
-        let mut previous_alias = String::new();
         let mut catalog = crate::tool_contracts::Catalog::default();
         if evidence.is_some() {
             catalog.add(&crate::context_management::definition())?;
@@ -868,9 +851,7 @@ impl Agent {
             }
             let mut pressure_hint = None;
             if let Some(context) = &mut evidence {
-                let serving = (model_name == previous_alias)
-                    .then(|| task_route.window())
-                    .flatten();
+                let serving = task_route.window();
                 let allow_edit = matches!(requirement, crate::tool_contracts::Requirement::Auto)
                     && !text_only
                     && !final_synthesis
@@ -949,7 +930,6 @@ impl Agent {
             let context_input_bytes = evidence.as_ref().map(|_| {
                 crate::context_management::Evidence::input_bytes(&request.chat_history, &tools)
             });
-            previous_alias.clone_from(&model_name);
             let model_call = self
                 .handle
                 .metrics
@@ -1003,11 +983,7 @@ impl Agent {
                 total_timeout_seconds = total_timeout,
                 final_synthesis
             );
-            let model = if model_name == "daedalus" {
-                automatic_provider.completion(&model_name)
-            } else {
-                provider.completion(&model_name)
-            };
+            let model = provider.completion(&model_name);
             let wire = crate::provider::CompatibleOpenAi::for_session(
                 model.wire,
                 &self.handle.user,
@@ -1387,11 +1363,6 @@ impl Agent {
             ) {
                 return Err(anyhow::anyhow!("Model response did not complete")
                     .context(Phase("model_finish")));
-            }
-            // A proxy can strip the HTTP route header while preserving the
-            // selected model in the successful Chat or Responses body.
-            if model_name == "daedalus" {
-                task_route.completed(completed.model.as_deref());
             }
             let mut calls: Vec<_> = completed.tool_calls().cloned().collect();
             tracing::info!(
@@ -2317,16 +2288,6 @@ impl Agent {
                     {
                         executor_states.insert(group.clone(), outcome.executor_state.clone());
                     }
-                    if !task_route.pinned()
-                        && let Some(cfg) = config
-                    {
-                        // A leaf reports successful skill loading; only Rust resolves routing policy.
-                        let selection = selection.as_mut().unwrap();
-                        outcome.model_profile = selection.skill_loaded(cfg, &outcome.loaded_skills);
-                        if let Some(span) = self.handle.telemetry.lock().await.as_mut() {
-                            crate::telemetry::routing(span, selection);
-                        }
-                    }
                 }
                 admission.finish(&group);
                 if outcome.terminal
@@ -2367,20 +2328,6 @@ impl Agent {
                     outcome.terminal && outcome.terminal_reason == "mcp_approval_required";
                 if outcome.terminal && terminal.is_none() {
                     terminal = Some((outcome.content.clone(), outcome.terminal_reason));
-                }
-                if !task_route.pinned()
-                    && let Some(profile) = &outcome.model_profile
-                    && !prepared.explicit_model_profile
-                    && let Some(alias) = prepared.model_routes.get(profile)
-                {
-                    if model_name != *alias {
-                        tracing::info!(
-                            event = "model_route_changed",
-                            model = label(alias),
-                            profile = label(profile)
-                        );
-                    }
-                    model_name = alias.clone();
                 }
                 let repeated_errors = if outcome.is_error && prepared.repeated_error_limit > 0 {
                     // Canonicalize nested object keys while preserving array
@@ -3527,9 +3474,10 @@ mod tests {
         let lookup = |id, target| {
             let mut events =
                 completed(vec![call(id, "lookup_tool", r#"{"query":"alpha"}"#)]).unwrap();
+            events[0]["__selected_target"] = json!(target);
             for event in &mut events {
                 if let Some(response) = event.get_mut("response") {
-                    response["model"] = json!(target);
+                    response["model"] = json!("untrusted-payload");
                 }
             }
             Some(events)
@@ -3582,6 +3530,30 @@ mod tests {
                 .to_string()
                 .contains("result for alpha")
         );
+    }
+
+    #[tokio::test]
+    async fn a_response_model_name_is_never_a_routing_receipt() {
+        let mut events =
+            completed(vec![call("one", "lookup_tool", r#"{"query":"alpha"}"#)]).unwrap();
+        for event in &mut events {
+            if let Some(response) = event.get_mut("response") {
+                response["model"] = json!("max");
+            }
+        }
+        let outcome = run_scripted(
+            json!({"lookup_tool":{"_type":"rss_feed"}}),
+            json!({"tools":["lookup_tool"]}),
+            "Look things up",
+            vec![Some(events), completed(vec![text("Done.")])],
+            json!({"model_name":"daedalus"}),
+            None,
+            json!({}),
+        )
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.headers.len(), 2);
+        assert!(!outcome.headers[1].contains_key("x-switchyard-previous-target"));
     }
 
     #[tokio::test]

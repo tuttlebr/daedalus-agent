@@ -1038,11 +1038,8 @@ llms:
 workflow:
   _type: daedalus_rust_agent
   llm_name: tool_calling_llm
-  # Omit model_profile to use the gateway policy. Explicit aliases bypass it.
-  model_routes:
-    max: ${DAEDALUS_LLM_MAX_MODEL:-daedalus/max}
-    high: ${DAEDALUS_LLM_HIGH_MODEL:-daedalus/high}
-    low: ${DAEDALUS_LLM_LOW_MODEL:-daedalus/low}
+  # Public client choices. Switchyard defines the aliases and all routing policy.
+  model_profiles: [low, high, max]
   max_iterations: 264
   loop_guard:
     enabled: true

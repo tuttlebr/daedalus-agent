@@ -7,7 +7,8 @@ use super::{
 use crate::{
     agent::{ModelConfig, ToolOutcome},
     autonomy_policy::Task,
-    preparation::{ModelSelection, Preparation},
+    preparation::Preparation,
+    provider::TaskRoute,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::{
@@ -42,7 +43,7 @@ fn worker_config(raw: &Value) -> Value {
         "context_management_enabled","context_model_edits_enabled","tool_output_compaction_enabled",
         "tool_output_compaction_min_chars","tool_output_compaction_max_items","tool_output_compaction_min_savings_chars",
         "tool_output_compaction_max_ratio","tool_output_compaction_max_original_chars","tool_output_cache_ttl_seconds",
-        "daily_summary_feed_queries","daily_summary_discovery_queries","request_model_profiles","skill_model_profiles"
+        "daily_summary_feed_queries","daily_summary_discovery_queries"
     ]),"functions":{},"function_groups":{}});
     for (name, f) in raw["functions"].as_object().into_iter().flatten() {
         config["functions"][name] = project(f, &["_type", "max_edition_bytes"]);
@@ -125,9 +126,8 @@ struct Host {
     handle: Arc<crate::control::RunHandle>,
     preparation: Arc<Preparation>,
     model: ModelConfig,
-    routes: HashMap<String, String>,
+    task_route: TaskRoute,
     authority: Mutex<Authority>,
-    selection: Mutex<ModelSelection>,
     replies: Sender,
 }
 
@@ -140,7 +140,7 @@ impl Host {
     }
     async fn invoke(&self, id: u64, request: Request) -> Result<()> {
         let reply = match request {
-            Request::Model { body, previous } => return self.model(id, body, previous).await,
+            Request::Model { body, .. } => return self.model(id, body).await,
             Request::Archive(content) => {
                 ensure!(
                     content.len()
@@ -224,14 +224,6 @@ impl Host {
                     .lock()
                     .unwrap()
                     .complete(&name, &arguments, &result)?;
-                if !result.loaded_skills.is_empty() {
-                    let mut span = self.handle.telemetry.lock().await;
-                    let mut selection = self.selection.lock().unwrap();
-                    selection.skill_loaded(&self.preparation.config, &result.loaded_skills);
-                    if let Some(span) = span.as_mut() {
-                        crate::telemetry::routing(span, &selection);
-                    }
-                }
                 serde_json::to_value(result)?
             }
             _ => bail!("unexpected worker operation"),
@@ -239,20 +231,12 @@ impl Host {
         self.send(id, Reply::Value(reply)).await
     }
 
-    async fn model(&self, id: u64, mut body: Value, previous: Option<String>) -> Result<()> {
+    async fn model(&self, id: u64, mut body: Value) -> Result<()> {
         let model = body["model"].as_str().context("model required")?.to_owned();
-        // A pinned task keeps the initial alias. Only a promotion resolved
-        // from a successful host-side skill load can introduce another one.
-        let allowed = model == self.model.model_name || {
-            let selection = self.selection.lock().unwrap();
-            selection.source == "skill_load"
-                && selection
-                    .effective
-                    .as_ref()
-                    .and_then(|p| self.routes.get(p))
-                    == Some(&model)
-        };
-        ensure!(allowed && body["stream"] == true, "invalid model request");
+        ensure!(
+            model == self.model.model_name && body["stream"] == true,
+            "invalid model request"
+        );
         let run = &self.events.run_id;
         let user = &self.handle.user;
         let conversation = &self.handle.conversation;
@@ -283,20 +267,15 @@ impl Host {
             .header("x-request-id", &correlation)
             .header("accept", "text/event-stream")
             .json(&body);
-        if model == "daedalus" {
-            request = request.header(
-                "x-switchyard-task-id",
-                crate::provider::routing_task_id(user, conversation, run),
-            );
-            if let Some(target) =
-                previous.filter(|s| s.len() <= 512 && s.bytes().all(|b| b.is_ascii_graphic()))
-            {
-                request = request.header("x-switchyard-previous-target", target);
-            }
-        }
+        // Only echo Switchyard's own receipt for this run. The worker cannot
+        // supply a previous target or change the prepared model.
+        let mut headers = http::HeaderMap::new();
+        self.task_route.apply(&mut headers);
+        request = request.headers(headers);
         tracing::info!(event="worker_model_call",correlation_id=%correlation,model_call=call);
         let response = request.send().await?;
         let status = response.status();
+        self.task_route.record(status, response.headers());
         let headers = [
             "content-type",
             "x-model-router-selected-model",
@@ -508,16 +487,10 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
     } else {
         authority.add(&prepared.tools)?;
     }
-    let selection = ModelSelection::new(
-        &p.config,
-        &body,
-        prepared.daily_summary,
-        agent.handle.autonomy,
-    );
     agent.headers.remove("traceparent");
     agent.headers.remove("tracestate");
     if let Some(telemetry) = &p.telemetry {
-        let mut span = telemetry.start(&prepared, &selection);
+        let mut span = telemetry.start(&prepared, &body, agent.handle.autonomy);
         span.boundary(id);
         tracing::info!(event = "telemetry_started", trace_id = %span.trace_id(), request_id = %id);
         agent
@@ -525,7 +498,6 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
             .insert("traceparent", crate::telemetry::traceparent(&span));
         *agent.handle.telemetry.lock().await = Some(span);
     }
-    let routes = prepared.model_routes.clone();
     let limits = prepared
         .tools
         .iter()
@@ -545,7 +517,7 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         api_key: std::mem::replace(&mut prepared.model.api_key, "broker".into()),
         ..prepared.model.clone()
     };
-    let mut controls = project(
+    let controls = project(
         &body,
         &[
             "autonomy_task",
@@ -554,7 +526,6 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
             "tool_choice",
         ],
     );
-    controls["additional_props"] = project(&body["additional_props"], &["model_profile"]);
     let start = Start {
         prepared,
         body: controls,
@@ -562,12 +533,18 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         limits,
         searches,
         autonomy: agent.handle.autonomy,
-        fixed_autonomy_model: selection.source == "autonomous",
+        fixed_autonomy_model: false,
         run_id: agent.events.run_id.clone(),
         request_id: id.to_owned(),
         scoped: !agent.handle.user.is_empty(),
     };
     let (replies, rx) = mpsc::channel(32);
+    let task_route = TaskRoute::new(
+        &model.model_name,
+        &agent.handle.user,
+        &agent.handle.conversation,
+        &agent.events.run_id,
+    );
     let host = Arc::new(Host {
         http: agent.http,
         tools_url: agent.tools_url,
@@ -576,9 +553,8 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         handle: agent.handle,
         preparation: p,
         model,
-        routes,
+        task_route,
         authority: Mutex::new(authority),
-        selection: Mutex::new(selection),
         replies,
     });
     let writer = write(tx, start, rx);
@@ -785,6 +761,7 @@ mod tests {
             "telemetry":{"endpoint":"private"},"llms":{"model":{"api_key":"private"}}}),
         );
         assert!(!config.to_string().contains("private"));
+        assert_eq!(config["workflow"], json!({}));
         assert_eq!(config["functions"]["sandbox"]["_type"], "llm_sandbox");
         assert_eq!(
             config["function_groups"]["mcp"]["tool_overrides"]["read"]["approval_policy"],

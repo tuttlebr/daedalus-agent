@@ -9,32 +9,25 @@ Switchyard automatic routing). `default`, `deep`, `deep_max`, and `none` are rej
 including in stored jobs; remove or replace them before resubmission. No legacy
 profile aliases or environment variables are translated silently.
 
-An explicit level must exist in `workflow.model_routes` and remains fixed across
-skill loads. The full integration workflow maps `low`, `high` and `max` to
-Switchyard aliases. The minimal local workflow has no explicit profile map.
-The generic schema also accepts `instant`, `medium` and `xhigh`. Each needs a
-custom workflow mapping and a matching gateway alias or provider model.
-An unconfigured level fails before model invocation. Switchyard defines its
-automatic categories and provider reasoning settings separately.
+The full workflow lists `low`, `high` and `max` in `workflow.model_profiles`.
+The Agent validates an explicit client choice against this list and forwards
+`<main model>/<profile>` unchanged for the run. Switchyard defines the alias,
+target and provider reasoning settings. The minimal workflow has no profile
+list. The generic schema also accepts `instant`, `medium` and `xhigh`. Each
+requires an advertised profile and a matching gateway alias. An unavailable
+profile fails before model invocation.
 
-When adapting a workflow, choose an available explicit profile or omit the field
-to use its main model. Automatic routing requires that main model to resolve to
-Switchyard's `daedalus` route. Inspect the selected `routes_*.toml` composition
-before adding aliases; identical profile labels need not imply identical native
-reasoning across providers.
+Set the main model to `daedalus` for Switchyard. A tier alias is invalid as a
+server default. Only authenticated scheduled jobs use `daedalus/autonomy`.
+The gateway owns the mapping from that workload name to a target. Skill
+loads and request types cannot promote a profile.
 
-Operators may map requests/skills to configured canonical levels. The shipped
-workflow leaves these promotions unset. A successful mapped skill load selects
-its level only while the run has no explicit or previously mapped selection.
-This field does not select helper or separately configured autonomous models.
-
-Roll out the backend contract and matching API/stream workers together. Older
-queued jobs with explicit retired values fail validation and need resubmission;
-clients must omit the field or use a configured canonical level. Move existing
-`instant` requests to `low` or automatic routing before removing the gateway
-alias. Remove retired model route and request/skill mapping keys from custom
-workflow configs before starting the new backend. Legacy
-`DAEDALUS_LLM_DEEP*_MODEL` overrides no longer configure routes.
+Upgrade Switchyard before the Agent. An older `workflow.model_routes` table
+still advertises choices when each value is exactly `<main model>/<key>`.
+Replace it with `model_profiles` before editing the list. Combining the two
+keys, remapping a name or supplying a nonempty `request_model_profiles` or
+`skill_model_profiles` table fails startup. Resubmit queued requests with
+retired profiles using an available choice or automatic routing.
 
 `source-policy.schema.json` is the canonical source selection shape for Chat
 and the autonomous worker. Generate the TypeScript interfaces, Python

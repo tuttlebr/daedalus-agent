@@ -1,33 +1,46 @@
-"""Main-agent routing policy. No provider settings or conversation state."""
+"""Validate client choices and identify requests sent to Switchyard."""
 
 from dataclasses import dataclass
-from typing import Annotated, Literal, cast
+from typing import cast
 
 from nat_helpers.model_profile_types import MODEL_PROFILES, ModelProfile
-from pydantic import BaseModel, Field, StringConstraints, model_validator
-
-RouteAlias = Annotated[
-    str,
-    StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=256),
-]
 
 
-class ModelRoutingConfig(BaseModel):
-    model_routes: dict[ModelProfile, RouteAlias] = Field(default_factory=dict)
-    request_model_profiles: dict[Literal["daily_summary"], ModelProfile] = Field(
-        default_factory=dict
-    )
-    skill_model_profiles: dict[str, ModelProfile] = Field(default_factory=dict)
+def validate_automatic_model(main: str) -> None:
+    """Prevent a server setting from passing off a Switchyard alias as the main model."""
+    if main.strip().startswith("daedalus/"):
+        raise ValueError(
+            "Use daedalus for the main model and configure routing in Switchyard"
+        )
 
-    @model_validator(mode="after")
-    def validate_model_mappings(self):
-        for profile in (
-            *self.request_model_profiles.values(),
-            *self.skill_model_profiles.values(),
+
+def client_profiles(workflow: dict, main: str) -> frozenset[str]:
+    """Accept an older mounted alias table only if it cannot remap a choice."""
+    validate_automatic_model(main)
+    for field in ("request_model_profiles", "skill_model_profiles"):
+        if workflow.get(field, {}) != {}:
+            raise ValueError(
+                f"Remove workflow.{field} and configure routing in Switchyard"
+            )
+    profiles = workflow.get("model_profiles", [])
+    if "model_routes" in workflow:
+        routes = workflow["model_routes"]
+        if (
+            "model_profiles" in workflow
+            or not isinstance(routes, dict)
+            or any(value != f"{main}/{key}" for key, value in routes.items())
         ):
-            if profile not in self.model_routes:
-                raise ValueError(f"Model mapping requires model_routes.{profile}")
-        return self
+            raise ValueError(
+                "Use workflow.model_profiles for client choices and configure routes in Switchyard"
+            )
+        profiles = list(routes)
+    if (
+        not isinstance(profiles, list)
+        or any(name not in MODEL_PROFILES for name in profiles)
+        or len(set(profiles)) != len(profiles)
+    ):
+        raise ValueError("Invalid workflow.model_profiles")
+    return frozenset(profiles)
 
 
 def requested_profile(additional_props: object) -> ModelProfile | None:
@@ -43,87 +56,41 @@ def requested_profile(additional_props: object) -> ModelProfile | None:
     return cast(ModelProfile, value)
 
 
-@dataclass
-class ModelSelection:
-    requested: ModelProfile | None = None
-    effective: ModelProfile | None = None
-    source: Literal[
-        "automatic", "explicit", "request_profile", "skill_load", "autonomous"
-    ] = "automatic"
-    promotion_count: int = 0
-    triggering_skill: str | None = None
+@dataclass(frozen=True)
+class ModelRequest:
+    name: str
+    requested: ModelProfile | None
+    autonomy: bool
 
     @classmethod
-    def resolve(
-        cls, config: ModelRoutingConfig, additional_props: object, request_profile: str
+    def from_request(
+        cls,
+        main: str,
+        profiles: frozenset[str],
+        additional_props: object,
+        *,
+        autonomy: bool,
     ):
         requested = requested_profile(additional_props)
-        if requested is not None:
-            if requested not in config.model_routes:
-                raise ValueError(f"model_profile '{requested}' is not configured")
-            return cls(requested=requested, effective=requested, source="explicit")
-        mapped = config.request_model_profiles.get(request_profile)
-        return cls(
-            effective=mapped,
-            source="request_profile" if mapped else "automatic",
-        )
-
-    @property
-    def explicit(self) -> bool:
-        return self.requested is not None or self.source == "autonomous"
-
-    def skill_loaded(self, event, config: ModelRoutingConfig) -> None:
-        # There is no await in this transition: sibling tool tasks share this
-        # invocation's object and converge before the graph's next model round.
-        if (
-            self.explicit
-            or self.effective is not None
-            or event.operation != "load_skill"
-        ):
-            return
-        if mapped := config.skill_model_profiles.get(event.skill_name):
-            self.effective = mapped
-            self.source = "skill_load"
-            self.promotion_count += 1
-            self.triggering_skill = event.skill_name
-
-    def alias(self, config: ModelRoutingConfig, default_alias: str) -> str:
-        return (
-            default_alias
-            if self.effective is None
-            else config.model_routes[self.effective]
-        )
+        if requested is not None and requested not in profiles:
+            raise ValueError(f"model_profile '{requested}' is not configured")
+        name = main
+        if autonomy:
+            if main == "daedalus":
+                name = "daedalus/autonomy"
+        elif requested:
+            name = f"{main}/{requested}"
+        return cls(name, requested, autonomy)
 
     def metadata(self) -> dict:
+        profile = self.requested or "automatic"
         return {
-            "requested_model_profile": self.requested or "automatic",
-            "effective_model_profile": self.effective or "automatic",
-            "model_selection_source": self.source,
-            "model_promotion_count": self.promotion_count,
-            "model_triggering_skill": self.triggering_skill,
+            "requested_model_profile": profile,
+            "effective_model_profile": "automatic" if self.autonomy else profile,
+            "model_selection_source": "autonomous"
+            if self.autonomy
+            else "explicit"
+            if self.requested
+            else "automatic",
+            "model_promotion_count": 0,
         }
-
-
-def validate_skill_mappings(config: ModelRoutingConfig, builder) -> None:
-    if not config.skill_model_profiles:
-        return
-    from agent_skills.agent_skills_function import AgentSkillsConfig
-
-    names: set[str] = set()
-    for tool_name in config.tools:
-        try:
-            tool_config = builder.get_function_config(tool_name)
-        except (KeyError, ValueError):
-            # Function groups are not skill dispatchers.
-            continue
-        if isinstance(tool_config, AgentSkillsConfig):
-            if (
-                tool_config.enabled_operations is None
-                or "load_skill" in tool_config.enabled_operations
-            ):
-                names.update(tool_config.get_parser().get_skill_names())
-    invalid = set(config.skill_model_profiles) - names
-    if invalid:
-        raise ValueError(
-            "Unknown or unavailable skill_model_profiles: " + ", ".join(sorted(invalid))
-        )

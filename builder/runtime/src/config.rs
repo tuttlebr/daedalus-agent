@@ -254,6 +254,29 @@ impl Config {
     pub fn main_model(&self) -> &Value {
         &self.raw["llms"][self.workflow()["llm_name"].as_str().unwrap_or("")]
     }
+    /// Older mounted workflows advertised profiles with identity maps.
+    /// Accept the names only when no remapping is possible.
+    pub fn client_profiles(&self) -> Result<Vec<String>> {
+        let workflow = self.workflow();
+        let Some(legacy) = workflow.get("model_routes") else {
+            return names(workflow.get("model_profiles"));
+        };
+        let main = self.main_model()["model_name"].as_str().unwrap_or_default();
+        let routes = legacy
+            .as_object()
+            .ok_or_else(|| anyhow!("Invalid model_routes"))?;
+        if workflow.get("model_profiles").is_some()
+            || routes
+                .iter()
+                .any(|(key, alias)| alias != &format!("{main}/{key}"))
+        {
+            bail!(
+                "Use workflow.model_profiles for client choices and configure routes in Switchyard"
+            );
+        }
+        Ok(routes.keys().cloned().collect())
+    }
+
     fn validate(&self) -> Result<()> {
         let workflow = self.workflow();
         if workflow
@@ -469,36 +492,26 @@ impl Config {
         for model in models.values() {
             validate_model(model)?;
         }
-        let routes = workflow
-            .get("model_routes")
-            .unwrap_or(&empty)
-            .as_object()
-            .ok_or_else(|| anyhow!("Invalid model_routes"))?;
-        for (key, value) in routes {
-            if serde_json::from_value::<crate::protocol::ModelProfile>(json!(key)).is_err()
-                || value
-                    .as_str()
-                    .is_none_or(|s| s.trim().is_empty() || s.trim().chars().count() > 256)
-            {
-                bail!("Invalid model_routes");
-            }
+        if self.main_model()["model_name"]
+            .as_str()
+            .is_some_and(|name| name.trim().starts_with("daedalus/"))
+        {
+            bail!("Use daedalus for the main model and configure routing in Switchyard");
+        }
+        let profiles = self.client_profiles()?;
+        if profiles.iter().collect::<HashSet<_>>().len() != profiles.len()
+            || profiles.iter().any(|name| {
+                serde_json::from_value::<crate::protocol::ModelProfile>(json!(name)).is_err()
+            })
+        {
+            bail!("Invalid workflow.model_profiles");
         }
         for field in ["request_model_profiles", "skill_model_profiles"] {
-            let mappings = workflow
+            if workflow
                 .get(field)
-                .unwrap_or(&empty)
-                .as_object()
-                .ok_or_else(|| anyhow!("Invalid model profiles"))?;
-            for (key, value) in mappings {
-                if (field == "request_model_profiles" && key != "daily_summary")
-                    || serde_json::from_value::<crate::protocol::ModelProfile>(value.clone())
-                        .is_err()
-                    || value
-                        .as_str()
-                        .is_none_or(|profile| !routes.contains_key(profile))
-                {
-                    bail!("Invalid automatic model mapping");
-                }
+                .is_some_and(|value| value.as_object().is_none_or(|map| !map.is_empty()))
+            {
+                bail!("Remove workflow.{field} and configure routing in Switchyard");
             }
         }
         Ok(())

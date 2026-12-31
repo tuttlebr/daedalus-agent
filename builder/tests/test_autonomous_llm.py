@@ -1,78 +1,22 @@
-"""Autonomy provider configuration and trusted selection boundaries."""
-
-from types import SimpleNamespace
+"""Only trusted metadata can identify an autonomous job."""
 
 import pytest
-from nat_helpers.autonomous_llm import (
-    autonomous_llm_config,
-    is_authenticated_autonomy_request,
-)
-
-ENV = {
-    "AUTONOMOUS_LLM_MODEL_BASE_URL": "http://autonomy.example/v1",
-    "AUTONOMOUS_LLM_MODEL_API_KEY": "autonomy-test-secret",
-    "AUTONOMOUS_LLM_MODEL_MODEL": "daedalus/cheap",
-}
-DEFAULT = SimpleNamespace(max_retries=3, request_timeout=60)
+from nat_helpers.autonomous_llm import is_authenticated_autonomy_request
+from nat_helpers.model_routing import ModelRequest
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    for name in ENV:
-        monkeypatch.delenv(name, raising=False)
-
-
-def configured(monkeypatch):
-    for name, value in ENV.items():
-        monkeypatch.setenv(name, value)
-
-
-def test_unset_or_blank_preserves_existing_model(monkeypatch):
-    assert autonomous_llm_config(DEFAULT) is None
-    for name in ENV:
-        monkeypatch.setenv(name, " ")
-    assert autonomous_llm_config(DEFAULT) is None
-
-
-def test_complete_transport_keeps_secret_private_and_retry_contract(monkeypatch):
-    configured(monkeypatch)
-    config = autonomous_llm_config(DEFAULT)
-    assert config.model_name == "daedalus/cheap"
-    assert config.base_url == "http://autonomy.example/v1"
-    assert config.api_key.get_secret_value() == ENV["AUTONOMOUS_LLM_MODEL_API_KEY"]
-    assert ENV["AUTONOMOUS_LLM_MODEL_API_KEY"] not in repr(config)
-    assert config.api_type == "responses"
-    assert (config.max_retries, config.request_timeout) == (3, 60)
-    assert config.truncation == "auto"
-
-
-@pytest.mark.parametrize("missing", list(ENV))
-def test_partial_configuration_names_missing_field_without_secrets(
-    monkeypatch, missing
+@pytest.mark.parametrize("main", ["daedalus", "standalone"])
+@pytest.mark.parametrize("explicit", [None, "max"])
+def test_job_uses_the_main_connection_and_ignores_caller_pins(
+    monkeypatch, main, explicit
 ):
-    configured(monkeypatch)
-    monkeypatch.delenv(missing)
-    with pytest.raises(ValueError, match=missing) as error:
-        autonomous_llm_config(DEFAULT)
-    assert ENV["AUTONOMOUS_LLM_MODEL_API_KEY"] not in str(error.value)
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "file:///tmp/model",
-        "http://",
-        "https://user:secret@host/v1",
-        "https://host/?key=secret",
-        "http://[bad",
-    ],
-)
-def test_invalid_endpoint_rejected_without_echoing_it(monkeypatch, url):
-    configured(monkeypatch)
-    monkeypatch.setenv("AUTONOMOUS_LLM_MODEL_BASE_URL", url)
-    with pytest.raises(ValueError, match="must be an HTTP") as error:
-        autonomous_llm_config(DEFAULT)
-    assert url not in str(error.value)
+    monkeypatch.setenv("AUTONOMOUS_LLM_MODEL_MODEL", "daedalus/max")
+    monkeypatch.setenv("AUTONOMOUS_LLM_MODEL_BASE_URL", "https://unrelated.invalid/v1")
+    props = {"model_profile": explicit} if explicit else {}
+    job = ModelRequest.from_request(main, frozenset({"max"}), props, autonomy=True)
+    assert job.name == ("daedalus/autonomy" if main == "daedalus" else main)
+    assert job.metadata()["effective_model_profile"] == "automatic"
+    assert job.metadata()["model_selection_source"] == "autonomous"
 
 
 @pytest.mark.parametrize(
@@ -86,7 +30,7 @@ def test_selection_requires_trusted_scope(monkeypatch, scope, expected):
     assert is_authenticated_autonomy_request() is expected
 
 
-def test_untrusted_scope_cannot_select_autonomy_provider(monkeypatch):
+def test_untrusted_scope_cannot_identify_an_autonomous_job(monkeypatch):
     def reject(_):
         raise ValueError("valid x-daedalus-internal-token is required")
 

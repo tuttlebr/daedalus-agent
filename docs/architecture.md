@@ -414,7 +414,7 @@ events sends no comments, and model and whole-run deadlines still apply.
 
 Each model request includes an opaque `user` value for provider prompt-cache
 affinity. It is a SHA-256 digest scoped to the authenticated user and conversation,
-stable across model rounds, retries, profile promotions, and later conversation
+stable across model rounds, retries and later conversation
 turns. If no conversation ID is supplied, the run ID supplies that scope. The
 length-delimited hash excludes raw identities from the provider field and keeps
 different users' conversations distinct. It is a routing hint, not an
@@ -429,19 +429,16 @@ The Rust provider wire sends the same conversation-scoped digest in
 `x-switchyard-session-id`. Automatic calls to the `daedalus` gateway route also
 carry `x-switchyard-task-id`, a separate digest of the authenticated user,
 conversation and run ID. The Agent reads the target from
-`x-model-router-selected-model` before consuming the stream. If a proxy removes
-the header, the completed reply's `model` field supplies the target. The Agent
-sends that value in `x-switchyard-previous-target` on later automatic calls.
+`x-model-router-selected-model` before consuming the stream. Later automatic calls
+echo that gateway value in `x-switchyard-previous-target`. A reply body's
+`model` field never supplies a target. The OpenShell host tracks the receipt
+from its own HTTP connection and validates the prepared model on every round.
 
-Switchyard's selected profile determines how to use that history. The blended
-profile evaluates each request, including tool continuations. It starts at
-the local `low` target and can switch to the local `high` target during
-recovery. The switch changes the model from the Codex adapter to the base
-model. Both request high reasoning effort by default. The
-sandbox adapters report `Within time limit: True` or `Timed out: True`, since
-the stage router looks for timeout language in tool output. The briefing
-renderer requires an explicit timing result for every sandbox operation.
-Both adapters preserve the exit code, truncation status, stdout and stderr.
+Switchyard's blended profile evaluates each request, including tool
+continuations. It can escalate from the local `low` target to the hosted
+`high` target. This can send tool results to OpenRouter. The sandbox adapters
+report an explicit timing result for every operation. Both preserve the exit
+code, truncation status, stdout and stderr.
 
 Profiles with a task classifier reuse the served choice, including a
 successful availability fallback, across retries and gateway replicas. A
@@ -449,10 +446,12 @@ retry before the first target arrives depends on the replica's task cache.
 A new run has its own task ID. Provider affinity and per-attempt correlation
 keep their separate scopes.
 
-Explicit profiles resolve through the workflow's `model_routes`. Loading a
-skill leaves automatic routing in effect unless the workflow maps that skill
-to a profile. The runtime keeps recovery guidance inside the last tool result
-when one exists. Steering appends a user message within the same run.
+The workflow validates optional user choices against `model_profiles`.
+The requested model name stays fixed during the run. A daily summary or
+successful skill load may change the tools and instructions available to the
+model. Switchyard decides how to route the resulting request. Scheduled jobs
+send `daedalus/autonomy` on the main connection. The gateway maps that
+workload to a target. Steering appends a user message within the same run.
 
 See [runtime logs](operations.md#runtime-logs) to correlate model attempts,
 tool calls, and terminal events with a frontend job.
