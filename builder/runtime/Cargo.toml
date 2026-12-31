@@ -55,4 +55,5 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["trace", "gen-tonic-messages"] }

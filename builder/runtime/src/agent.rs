@@ -825,7 +825,7 @@ impl Agent {
             }
             if retrying_decode {
                 guidance.push(
-                    "The previous model response could not be decoded. None of its proposed tool calls ran. Reissue a complete response with valid tool arguments using the completed results already in the conversation; do not repeat completed tool actions.",
+                    "The previous model response could not be decoded. None of its proposed tool calls ran. Continue from the results and text already delivered. Do not repeat completed actions. If another tool is needed, use a fresh call ID and a short, complete JSON object matching its schema. Use native JSON types for numbers and booleans.",
                 );
             }
             let renderer_note;
@@ -939,8 +939,8 @@ impl Agent {
             let correlation_id = crate::provider::model_call_id(&self.events.run_id, model_call);
             let model_started = Instant::now();
             // request_timeout bounds inactivity: time to the first stream item
-            // and between items. A healthy long response keeps streaming; the
-            // whole-run deadline bounds total time.
+            // and between items. The supervisor separately tracks when
+            // this run last generated content.
             let inactivity = Duration::from_secs_f64(prepared.model.request_timeout.max(1.0));
             // Responses can open immediately, then buffer private reasoning
             // until the first answer after a tool call. Briefings can also
@@ -1049,7 +1049,18 @@ impl Agent {
                                 Item::Event(StreamEvent::Text { text, .. }) if !accumulated_responses => Some((text.as_str(), false)),
                                 _ => None,
                             };
-                            if buffered_start && visible.is_some_and(|(text, _)| !text.is_empty()) {
+                            let writing = visible.is_some_and(|(text, _)| !text.is_empty());
+                            let private = match &item {
+                                Item::Unknown(payload) => payload.value()["type"] == "daedalus.responses_activity"
+                                    && payload.value()["generating"] == true,
+                                Item::Event(StreamEvent::Reasoning { text, .. }) => !text.is_empty(),
+                                Item::Event(StreamEvent::Arguments { json, .. }) => !json.is_empty(),
+                                _ => false,
+                            };
+                            if (writing || private) && !self.handle.autonomy {
+                                self.handle.metrics.record_generation();
+                            }
+                            if buffered_start && writing {
                                 stream_idle = inactivity;
                             }
                             idle.as_mut().reset(tokio::time::Instant::now() + stream_idle);
@@ -1161,6 +1172,15 @@ impl Agent {
                     continue;
                 }
             }
+            // A rejected terminal batch has no admitted calls. Recover only
+            // in an interactive continuation with prior evidence. Briefings
+            // and standalone previews have their own correction policies.
+            let rejected_arguments = interactive_auto
+                && !successful_receipts.is_empty()
+                && !tools.is_empty()
+                && matches!(&completion, Err(Some(error))
+                    if crate::provider::malformed_tool_arguments(error)
+                        && !crate::provider::malformed_html_preview(error));
             let completed = match completion {
                 Ok(completed) => completed,
                 Err(Some(error))
@@ -1223,14 +1243,16 @@ impl Agent {
                     if !briefing_text_fallback
                         && error.as_ref().is_none_or(|error| {
                             crate::provider::retryable(error)
-                                || (crate::provider::stream_decode_error(error)
-                                    && decode_recoveries == 0)
+                                || (decode_recoveries == 0
+                                    && (rejected_arguments
+                                        || crate::provider::stream_decode_error(error)))
                         })
                         && retry_attempt < prepared.model.max_retries =>
                 {
-                    if error
-                        .as_ref()
-                        .is_some_and(crate::provider::stream_decode_error)
+                    if rejected_arguments
+                        || error
+                            .as_ref()
+                            .is_some_and(crate::provider::stream_decode_error)
                     {
                         decode_recoveries += 1;
                         retrying_decode = true;
@@ -1243,7 +1265,9 @@ impl Agent {
                     let output_bytes = partial.len();
                     if !partial.is_empty() && !withhold_text {
                         history.push(Message::assistant(partial));
-                        resume_text = true;
+                        // Text before a rejected call is a progress update.
+                        // Start a new block with the usual post-tool allowance.
+                        resume_text = !rejected_arguments;
                     }
                     let delay = Duration::from_millis(250 * (1 << retry_attempt.min(5)));
                     tracing::warn!(
@@ -1254,10 +1278,7 @@ impl Agent {
                         delay_ms = delay.as_millis() as u64,
                         error_kind = match &error {
                             None => "inactivity_timeout",
-                            Some(error) if crate::provider::is_gateway_transport_error(error) => {
-                                "upstream_transport"
-                            }
-                            Some(error) => error.kind().code(),
+                            Some(error) => crate::provider::error_kind(error),
                         },
                         http_status = error
                             .as_ref()
@@ -4075,6 +4096,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejected_post_tool_batch_keeps_completed_reads_and_progress() {
+        for mode in ["streaming", "final_only"] {
+            let progress = "I'll verify the remaining entries.";
+            let mut rejected = completed(vec![
+                text(progress),
+                call("discard", "lookup_tool", r#"{"query":"discard"}"#),
+                call("broken", "lookup_tool", r#"{"query":"fragment"#),
+            ])
+            .unwrap();
+            if mode == "final_only" {
+                let last = rejected.last_mut().unwrap();
+                last["type"] = json!("response.incomplete");
+                last["response"]["status"] = json!("incomplete");
+                last["response"]["incomplete_details"] = json!({"reason":"max_output_tokens"});
+            }
+            let mut recovery =
+                completed(vec![call("fresh", "lookup_tool", r#"{"query":"next"}"#)]).unwrap();
+            // A corrected proposal may need the same private reasoning time as the original.
+            recovery.insert(1, json!({"__pause_ms":1400}));
+            let outcome = run_scripted(
+                json!({"clock":{"_type":"current_datetime"},"calendar_clock":{"_type":"current_datetime"},
+                    "lookup_tool":{"_type":"rss_feed"}}),
+                json!({"tools":["clock","calendar_clock","lookup_tool"]}),
+                "Check both clocks and look up the remaining entries.",
+                vec![
+                    completed(vec![call("first","clock","{}")]),
+                    completed(vec![call("second","calendar_clock","{}")]),
+                    Some(rejected),
+                    Some(recovery),
+                    completed(vec![text("There are three entries.")]),
+                ],
+                json!({"max_retries":1,"request_timeout":1}),
+                None,
+                json!({"response_mode":mode}),
+            ).await;
+            outcome.result.unwrap();
+            assert_eq!(outcome.requests.len(), 5);
+            let repair = &outcome.requests[3]["input"];
+            for id in ["first", "second"] {
+                assert_eq!(
+                    repair
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|m| m["type"] == "function_call_output" && m["call_id"] == id)
+                        .count(),
+                    1
+                );
+            }
+            let input = repair.to_string();
+            assert!(!input.contains("discard") && !input.contains("fragment"));
+            assert!(input.contains("fresh call ID"));
+            assert_eq!(outcome.tool_calls.len(), 1);
+            assert_eq!(outcome.tool_calls[0]["arguments"], json!({"query":"next"}));
+            for name in ["clock", "calendar_clock", "lookup_tool"] {
+                assert_eq!(
+                    outcome
+                        .stream
+                        .matches(&format!("Function Start: {name}"))
+                        .count(),
+                    1
+                );
+            }
+            let visible = visible_content(&outcome.stream);
+            assert_eq!(
+                visible.matches(progress).count(),
+                usize::from(mode == "streaming")
+            );
+            assert!(visible.ends_with("There are three entries."));
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_post_tool_batch_has_one_bounded_correction() {
+        for (limit, expected) in [(0, 2), (1, 3), (3, 3)] {
+            let broken = completed(vec![text("Checking now."), call("bad", "clock", "{")]);
+            let outcome = run_with_retries(
+                clocks(),
+                json!({"tools":["clock"]}),
+                "Check the time.",
+                vec![
+                    completed(vec![call("first", "clock", "{}")]),
+                    broken.clone(),
+                    broken,
+                    completed(vec![text("Unreachable.")]),
+                ],
+                limit,
+            )
+            .await;
+            assert!(outcome.result.is_err());
+            assert_eq!(outcome.requests.len(), expected);
+            assert_eq!(outcome.stream.matches("Function Start: clock").count(), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn malformed_completed_responses_calls_fail_before_tools_without_decode_retry() {
         let outcome = run_with_retries(
             clocks(),
@@ -5102,7 +5219,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn malformed_tool_arguments_require_daily_summary_evidence_for_recovery() {
+    async fn malformed_renderer_only_forces_a_renderer_retry_with_daily_summary_evidence() {
         for (query, has_evidence) in [
             ("Prepare my daily briefing", false),
             ("Check the time", true),
@@ -5112,6 +5229,14 @@ mod tests {
                 scripts.push(completed(vec![call("evidence", "clock", "{}")]));
             }
             scripts.push(completed(vec![call("broken", BRIEFING_RENDERER, "{")]));
+            if has_evidence {
+                // A regular chat may correct the batch once without forcing a renderer.
+                scripts.push(completed(vec![call(
+                    "still_broken",
+                    BRIEFING_RENDERER,
+                    "{",
+                )]));
+            }
             let count = scripts.len();
             let outcome = run_with_retries(
                 json!({"clock":{"_type":"current_datetime"}, "briefing_renderer_tool":{"_type":"briefing_renderer"}}),
@@ -5120,6 +5245,7 @@ mod tests {
             ).await;
             assert!(outcome.result.is_err());
             assert_eq!(outcome.requests.len(), count);
+            assert_eq!(outcome.requests.last().unwrap()["tool_choice"], "auto");
             assert!(outcome.tool_calls.is_empty());
         }
     }

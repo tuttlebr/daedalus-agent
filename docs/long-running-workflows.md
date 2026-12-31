@@ -56,6 +56,14 @@ a later lookup. Its original reference and character offsets stay in history.
 If a provider omits its capacity, a context-length rejection can trigger one
 archive-and-retry. A failed archive write leaves the evidence inline.
 
+For large reads from dynamically named MCP tools, the Agent waits for
+an explicit provider context rejection. This keeps complete records
+available for counting and comparison when the estimate is high. Only a
+successful operation marked read-only that passes the mutation check can
+be archived this way. The retriever must be available to reopen the original.
+Model-directed edits cannot select these reads. The retry reuses the
+completed operation and its user-scoped reference.
+
 `workflow.max_history` and `workflow.max_history_tokens` govern inbound
 conversation selection. The home workflow allows 50 messages and 320,000
 estimated tokens. The minimal local workflow uses the runtime defaults of
@@ -63,8 +71,9 @@ estimated tokens. The minimal local workflow uses the runtime defaults of
 latest message intact. Check that the selected provider can accommodate the
 history, instructions, tools and output allowance together.
 `workflow.max_iterations` bounds model rounds
-(264 in the home workflow, up to 512 in the runtime). A run has a 30-minute
-deadline. The optional [research mode](research-workflows.md) selects excerpts
+(264 in the home workflow, up to 512 in the runtime). Generation in a local
+interactive run renews its [30-minute deadline](operations.md#timeouts-and-tool-concurrency).
+The optional [research mode](research-workflows.md) selects excerpts
 when a source is first read.
 
 Measure catalogue bytes and provider cache-hit usage before deferring the

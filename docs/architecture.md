@@ -391,11 +391,13 @@ including Switchyard's in-stream upstream transport errors. Recovery retains
 completed tool results and any answer text already streamed, asks the model to
 continue without repeating that text, and discards tool proposals from the
 failed response. A tool only runs after the whole model response completes.
-JSON stream decoding failures allow one recovery attempt for the entire run,
-within the configured model retry budget. Validation remains strict and no
-tool proposals from the rejected response execute. Rejected frames log only
-fixed event/category labels and parser positions, without conversation content.
-Invalid requests and explicit incomplete responses keep their failure status.
+JSON stream decoding failures share one recovery attempt per run with
+unreadable tool arguments in an interactive continuation after successful
+tools. Both use the configured model retry budget. Even valid sibling
+proposals from a rejected batch are discarded. The model can issue a
+fresh call with complete arguments. Normal authorization and validation
+apply. An output limit that cuts off arguments can qualify for correction.
+Missing call IDs, filters and other explicit failures remain errors.
 Repeated malformed responses and exhausted transport retries return explicit
 errors while preserving completed output.
 
@@ -411,7 +413,9 @@ When the provider streams private reasoning or tool arguments, the Agent
 can send a content-free `model active` comment every 15 seconds. A quiet
 run can still send `run active` comments to keep the client connection open.
 Only decoded model events reset the [inactivity timer](operations.md#timeouts-and-tool-concurrency).
-The whole-run deadline applies throughout.
+The local supervisor also tracks the last generated text, reasoning or
+argument fragment for its interactive run deadline. A keepalive cannot
+move that deadline.
 
 Each model request includes an opaque `user` value for provider prompt-cache
 affinity. It is a SHA-256 digest scoped to the authenticated user and conversation,

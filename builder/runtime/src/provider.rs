@@ -240,6 +240,18 @@ pub fn malformed_html_preview(error: &ProviderError) -> bool {
     matches!(error, ProviderError::Response(message) if message == MALFORMED_HTML_PREVIEW)
 }
 
+// Preserve the fact that private output grew without forwarding any of it.
+fn private_delta(event: &Value) -> bool {
+    matches!(
+        event["type"].as_str(),
+        Some(
+            "response.reasoning_text.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.function_call_arguments.delta"
+        )
+    ) && event["delta"].as_str().is_some_and(|s| !s.is_empty())
+}
+
 fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'static str> {
     let Some(items) = response["output"].as_array() else {
         return Ok(());
@@ -263,6 +275,14 @@ fn validate_function_calls(event: &Value, response: &Value) -> Result<(), &'stat
             || (event["type"] == "response.incomplete"
                 && response["status"] == "incomplete"
                 && response["incomplete_details"]["reason"] == "max_output_tokens");
+        if repairable {
+            tracing::warn!(
+                event = "model_tool_arguments_rejected",
+                output_limit = response["status"] == "incomplete",
+                input_tokens = response["usage"]["input_tokens"].as_u64(),
+                output_tokens = response["usage"]["output_tokens"].as_u64(),
+            );
+        }
         let reason = if !repairable {
             "Invalid completed function call"
         } else if calls
@@ -428,7 +448,10 @@ impl<'id> Decoder<'id, Completion> for CompatibleDecoder<'id> {
             // typed turn. Never expose reasoning or incomplete arguments.
             out.unknown(
                 update
-                    .unwrap_or_else(|| json!({"type":"daedalus.responses_activity"}))
+                    .unwrap_or_else(|| {
+                        json!({"type":"daedalus.responses_activity",
+                        "generating":private_delta(&value)})
+                    })
                     .into(),
             );
             if let Some(completed) = completed {
@@ -757,6 +780,26 @@ mod tests {
                 malformed_html_preview(&ProviderError::Response(reason.into())),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn only_nonempty_private_deltas_show_generation() {
+        for kind in [
+            "response.reasoning_text.delta",
+            "response.reasoning_summary_text.delta",
+            "response.function_call_arguments.delta",
+        ] {
+            assert!(private_delta(&json!({"type":kind,"delta":"test"})));
+            assert!(!private_delta(&json!({"type":kind,"delta":""})));
+        }
+        for kind in [
+            "response.created",
+            "response.in_progress",
+            "ping",
+            "response.completed",
+        ] {
+            assert!(!private_delta(&json!({"type":kind,"delta":"test"})));
         }
     }
 

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Metrics {
+    last_generation: std::sync::Mutex<Option<tokio::time::Instant>>,
     pub model_calls: std::sync::atomic::AtomicU64,
     pub tool_calls: std::sync::atomic::AtomicU64,
     pub input_tokens: std::sync::atomic::AtomicU64,
@@ -28,6 +29,10 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    pub fn record_generation(&self) {
+        *self.last_generation.lock().unwrap() = Some(tokio::time::Instant::now());
+    }
+
     /// Call once for each actual provider attempt after consolidating its usage
     /// events. Missing values remain unknown, including failed/cancelled calls.
     /// `model_calls` is incremented before dispatch, so attempts that never
@@ -164,6 +169,21 @@ pub struct RunHandle {
 pub type Runs = Arc<Mutex<HashMap<String, Arc<RunHandle>>>>;
 
 impl RunHandle {
+    /// Only actual generation in this interactive run can move its deadline.
+    /// Recheck at expiry so a token never needs to wake the supervisor.
+    pub async fn run_deadline(&self) {
+        let interval = std::time::Duration::from_secs(1800);
+        let mut since = tokio::time::Instant::now();
+        loop {
+            tokio::time::sleep_until(since + interval).await;
+            let last = *self.metrics.last_generation.lock().unwrap();
+            match last {
+                Some(at) if !self.autonomy && at > since => since = at,
+                _ => return,
+            }
+        }
+    }
+
     pub async fn submit(&self, user: &str, command: Command) -> Result<bool, u16> {
         if user != self.user {
             return Err(404);

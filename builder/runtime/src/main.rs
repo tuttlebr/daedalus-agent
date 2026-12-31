@@ -434,8 +434,7 @@ async fn supervise(
 ) {
     let started = Instant::now();
     let mut cancellation = handle.cancellation.subscribe();
-    let run = std::panic::AssertUnwindSafe(tokio::time::timeout(Duration::from_secs(1800), run))
-        .catch_unwind();
+    let run = std::panic::AssertUnwindSafe(run).catch_unwind();
     let result = tokio::select! {
         biased;
         _ = cancellation.wait_for(|cancelled| *cancelled) => {
@@ -443,8 +442,9 @@ async fn supervise(
             Err(anyhow::anyhow!("Run cancelled by user"))
         },
         _ = events.sender.closed() => Err(anyhow::anyhow!("Client disconnected")),
+        _ = handle.run_deadline() => Err(anyhow::anyhow!("Agent run timed out")),
         result = run => match result {
-            Ok(result) => result.unwrap_or_else(|_| Err(anyhow::anyhow!("Agent run timed out"))),
+            Ok(result) => result,
             // A panic payload can quote private values; report only the fact.
             Err(_) => Err(anyhow::anyhow!("Agent execution panicked")),
         },
@@ -1088,6 +1088,51 @@ mod tests {
             status(&runs, &run("carol", "", false)),
             Some(StatusCode::TOO_MANY_REQUESTS)
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_interactive_generation_extends_the_run_deadline() {
+        for (autonomy, progress, expected) in [
+            (false, true, "completed"),
+            (true, true, "failed"),
+            (false, false, "failed"),
+        ] {
+            let handle = run("alice", "conversation", autonomy);
+            let (sender, mut receiver) = mpsc::channel(8);
+            let events = Events {
+                run_id: "slow".into(),
+                sender,
+            };
+            let work = async {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_secs(700)).await;
+                    if progress {
+                        handle.metrics.record_generation();
+                    }
+                    events.raw(": run active\n\n".into()).await?;
+                }
+                events.finish("stop").await
+            };
+            supervise(
+                Arc::default(),
+                "slow".into(),
+                handle.clone(),
+                events.clone(),
+                work,
+                None,
+            )
+            .await;
+            drop(events);
+            let mut stream = String::new();
+            while let Some(bytes) = receiver.recv().await {
+                stream.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            assert_eq!(stream.contains("Agent run timed out"), expected == "failed");
+            assert_eq!(
+                stream.contains(r#""finish_reason":"stop""#),
+                expected == "completed"
+            );
+        }
     }
 
     async fn defective_run() -> anyhow::Result<()> {

@@ -159,6 +159,7 @@ struct Receipt {
     attribution: Value,
     archived: bool,
     reopened: bool,
+    rejection_only: bool,
 }
 
 pub struct Evidence<'a> {
@@ -167,6 +168,7 @@ pub struct Evidence<'a> {
     user: String,
     retriever: String,
     receipts: BTreeMap<usize, Receipt>,
+    mcp_policies: std::sync::OnceLock<Option<crate::authorization::Policies>>,
     pub budget: Budget,
     model_edits: bool,
     bound_pages: bool,
@@ -196,6 +198,7 @@ impl<'a> Evidence<'a> {
             user: user.into(),
             retriever: retriever.name.clone(),
             receipts: BTreeMap::new(),
+            mcp_policies: Default::default(),
             budget: Budget::default(),
             model_edits: truthy(&config.workflow()["context_model_edits_enabled"]),
             bound_pages: false,
@@ -234,6 +237,28 @@ impl<'a> Evidence<'a> {
         }
     }
 
+    // Dynamic MCP names come from a group. Only an explicit read-only policy
+    // qualifies. A successful auto-approved operation may have changed data.
+    fn mcp_read(&self, name: &str, args: &Value) -> Option<Value> {
+        let (group, operation) = name.split_once("__")?;
+        let policies = self
+            .mcp_policies
+            .get_or_init(|| {
+                // OpenShell workers receive only the host's projected policy.
+                let raw = if self.config.policy_raw.is_null() {
+                    &self.config.raw
+                } else {
+                    &self.config.policy_raw
+                };
+                crate::authorization::Policies::new(raw).ok()
+            })
+            .as_ref()?;
+        (operation != "connect"
+            && policies.read_only(group, operation)
+            && policies.allowed(group, operation, args, &Value::Null))
+        .then(|| json!({"mcp_read":name}))
+    }
+
     pub fn register(&mut self, tag: usize, name: &str, args: &Value, content: &str) {
         if content.len() < 256
             || content.contains(output::MARKER)
@@ -241,9 +266,7 @@ impl<'a> Evidence<'a> {
         {
             return;
         }
-        let Some(kind) = self.config.raw["functions"][name]["_type"].as_str() else {
-            return;
-        };
+        let kind = self.config.raw["functions"][name]["_type"].as_str();
         let reopened = name == self.retriever;
         let source = if reopened {
             // Preserve the original query, offsets and continuation state. Only
@@ -273,13 +296,19 @@ impl<'a> Evidence<'a> {
                 _ => return,
             }
             Some(json!({"previous_lookup":lookup}))
-        } else {
+        } else if let Some(kind) = kind {
             attribution(kind, args, content)
+        } else if content.len() >= self.store.settings.min_chars {
+            self.mcp_read(name, args)
+        } else {
+            None
         };
         let Some(attribution) = source else {
             return;
         };
-        if output::chars(content) > self.store.settings.max_original
+        let length = output::chars(content);
+        if length > self.store.settings.max_original
+            || (kind.is_none() && length < self.store.settings.min_chars)
             || bytes(&attribution) + 224 >= content.len()
         {
             return;
@@ -293,14 +322,15 @@ impl<'a> Evidence<'a> {
                 attribution,
                 archived: false,
                 reopened,
+                rejection_only: kind.is_none(),
             },
         );
     }
 
-    fn open(&self) -> impl Iterator<Item = (&usize, &Receipt)> {
-        self.receipts
-            .iter()
-            .filter(|(tag, r)| !r.archived && (!r.reopened || **tag < self.seen))
+    fn open(&self, rejected: bool) -> impl Iterator<Item = (&usize, &Receipt)> {
+        self.receipts.iter().filter(move |(tag, r)| {
+            !r.archived && (!r.reopened || **tag < self.seen) && (rejected || !r.rejection_only)
+        })
     }
 
     pub fn observed_history(&mut self, len: usize) {
@@ -360,7 +390,7 @@ impl<'a> Evidence<'a> {
         let estimate = self.budget.tokens(model, size);
         let soft = room.saturating_mul(85) / 100;
         self.bound_pages = estimate >= soft;
-        if !self.bound_pages || self.open().next().is_none() {
+        if !self.bound_pages || self.open(false).next().is_none() {
             return (false, None);
         }
         let hint = format!(
@@ -377,7 +407,7 @@ impl<'a> Evidence<'a> {
                 .saturating_mul(estimate.saturating_sub(soft))
                 .div_ceil(estimate.max(1))
                 + control_bytes;
-            let saved = self.archive_oldest(history, target_bytes).await;
+            let saved = self.archive_oldest(history, target_bytes, false).await;
             tracing::info!(
                 event = "context_pressure",
                 estimated_input_tokens = estimate,
@@ -386,7 +416,7 @@ impl<'a> Evidence<'a> {
             );
         }
         let show = may_offer
-            && self.open().next().is_some()
+            && self.open(false).next().is_some()
             && self
                 .budget
                 .tokens(model, Self::input_bytes(history, tools) + guidance_bytes)
@@ -398,15 +428,22 @@ impl<'a> Evidence<'a> {
         if !self.can_retrieve(tools) {
             return 0;
         }
-        let total: usize = self.open().map(|(_, r)| r.bytes).sum();
-        let saved = self.archive_oldest(history, total.div_ceil(2)).await;
+        // A provider rejection makes full MCP reads eligible for exact
+        // archival. An estimate alone must not hide rows from an exact query.
+        let total: usize = self.open(true).map(|(_, r)| r.bytes).sum();
+        let saved = self.archive_oldest(history, total.div_ceil(2), true).await;
         self.bound_pages |= saved > 0;
         saved
     }
 
-    async fn archive_oldest(&mut self, history: &mut [Message], target_bytes: usize) -> usize {
+    async fn archive_oldest(
+        &mut self,
+        history: &mut [Message],
+        target_bytes: usize,
+        rejected: bool,
+    ) -> usize {
         let mut saved = 0;
-        let tags: Vec<_> = self.open().map(|(tag, _)| *tag).collect();
+        let tags: Vec<_> = self.open(rejected).map(|(tag, _)| *tag).collect();
         for tag in tags {
             match self.collapse(history, &[tag], "").await {
                 Ok(n) => saved += n,
@@ -433,7 +470,11 @@ impl<'a> Evidence<'a> {
             let receipt = self
                 .receipts
                 .get(tag)
-                .filter(|r| !r.archived && (!r.reopened || *tag < self.seen))
+                .filter(|r| {
+                    !r.archived
+                        && (!r.reopened || *tag < self.seen)
+                        && (summary.is_empty() || !r.rejection_only)
+                })
                 .ok_or("tag is unavailable")?;
             let original = history
                 .get_mut(*tag)
@@ -490,6 +531,7 @@ impl<'a> Evidence<'a> {
                 let items: Vec<_> = self
                     .receipts
                     .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+                    .filter(|(_, r)| !r.rejection_only)
                     .take(MAX_GROUP)
                     .map(|(tag, r)| {
                         json!({"tag":tag,"tool":r.name,"bytes":r.bytes,"archived":r.archived,
@@ -540,6 +582,55 @@ impl<'a> Evidence<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn large_mcp_reads_are_available_only_for_rejected_continuations() {
+        let raw = json!({
+            "workflow":{"context_management_enabled":true,"context_model_edits_enabled":true},
+            "functions":{"reopen":{"_type":"tool_output_retriever"}},
+            "function_groups":{"calendar_mcp_server":{
+                "_type":"per_user_mcp_client",
+                "tool_overrides":{
+                    "list_events":{"approval_policy":"read_only"},
+                    "create_event":{"approval_policy":"auto_approve"},
+                    "delete_event":{"approval_policy":"approval_required"}
+                }
+            }}
+        });
+        let config = Config {
+            policy_raw: raw.clone(),
+            raw,
+            env: [("REDIS_URL".into(), "redis://127.0.0.1:0".into())].into(),
+            python_tools: false,
+        };
+        let store = OutputStore::new(&config).unwrap();
+        let tools = [ToolDefinition {
+            name: "reopen".into(),
+            description: String::new(),
+            parameters: json!({}),
+        }];
+        let mut evidence = Evidence::new(&config, &store, "owner", &tools).unwrap();
+        let read = "calendar_mcp_server__list_events";
+        let result = json!({"structuredContent":{"events":["event".repeat(132490)]}}).to_string();
+        evidence.register(1, read, &json!({}), &result);
+        evidence.register(2, read, &json!({"method":"delete"}), &result);
+        evidence.register(3, "calendar_mcp_server__create_event", &json!({}), &result);
+        evidence.register(4, "calendar_mcp_server__delete_event", &json!({}), &result);
+        evidence.register(5, "unknown__list_events", &json!({}), &result);
+        evidence.register(6, read, &json!({}), &"x".repeat(1024));
+        assert_eq!(evidence.receipts.len(), 1);
+        assert_eq!(evidence.receipts[&1].reference, output::reference(&result));
+        assert!(evidence.open(false).next().is_none());
+        assert_eq!(evidence.open(true).count(), 1);
+        let listed = evidence.invoke(&json!({"operation":"list"}), &mut []).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&listed.content).unwrap()["receipts"],
+            json!([])
+        );
+        let guessed = json!({"operation":"collapse","tags":[1],"summary":"events"});
+        let denied = evidence.invoke(&guessed, &mut []).await;
+        assert!(denied.is_error && denied.content.contains("tag is unavailable"));
+    }
 
     #[test]
     fn model_usage_is_scoped_to_the_served_target() {

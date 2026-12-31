@@ -326,8 +326,13 @@ and refresh locks remain compatible with the rollback image.
 the first model event and sets the usual gap between events. The Agent
 resets the timer on decoded events, including private reasoning and tool
 arguments. On retry it retains visible text, requests a continuation and
-discards tool proposals from the incomplete response. The entire run has a
-separate 30-minute deadline.
+discards tool proposals from the incomplete response.
+
+The supervisor starts a separate 30-minute timer. In interactive chat on
+the local Agent, new answer text, reasoning fragments and tool arguments
+renew that timer. Opening events, socket keepalives and activity on other
+requests cannot renew it. The shorter model inactivity limit still applies.
+Autonomous runs and isolated OpenShell workers keep their fixed deadline.
 
 The [home values](../custom-values.yaml) set `DAEDALUS_LLM_TIMEOUT=60` and
 `DAEDALUS_LLM_MAX_RETRIES=1` on the backend pod. These settings override
@@ -347,6 +352,15 @@ same call in the serving logs. `opened_idle_ms` gives the initial allowance,
 `stream_idle_ms` the limit at the end of the attempt and `max_gap_ms` the
 longest gap. The Agent discards unfinished tool proposals and keeps the
 results of completed calls across retries.
+
+If `inactive=false`, inspect the terminal event before changing timeouts.
+`model_tool_arguments_rejected` records whether the provider hit its output
+limit and any reported token counts. An interactive chat with automatic tool
+choice and a successful tool result can ask for corrected arguments once.
+This shares the run's decode recovery and the model retry budget. The Agent
+keeps prior results and visible text, drops every proposal in the rejected
+batch and validates the new response normally. The correction can use the
+same opening allowance as the original post-tool request.
 
 After a successful read, an interactive daily briefing allows up to 60
 additional seconds between events on an opened stream. With the home
