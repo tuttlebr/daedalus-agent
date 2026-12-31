@@ -270,10 +270,12 @@ a replacement pod cannot recover files from a prior execution.
 File publication also needs `DAEDALUS_ARTIFACT_PUBLISH_URL`, the internal
 frontend credential and working Agent object storage. Sandbox can return
 file bytes even when the collection command times out or exits with an
-error. The Agent skips the upload in either case. Check for a successful
-collection of the single requested file, then confirm that the authenticated
-download matches those bytes. See [tool results](tool-correctness.md) for
-the separate rules for previews and repeated command failures.
+error. The Agent skips the upload in either case. The frontend rejects an
+oversized upload with HTTP 413 before storing it. A server error or missing
+receipt can occur after storage. If publication is unconfirmed, check for
+an existing authenticated download and compare its bytes with the collected
+file before retrying. See [tool results](tool-correctness.md) for the separate
+rules for previews and repeated command failures.
 
 For offline experiments, provision the separate exploration service and
 `exploration-grants` Secret before enabling `sandbox_exploration_tool`.

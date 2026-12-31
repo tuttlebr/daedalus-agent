@@ -1070,7 +1070,7 @@ impl std::fmt::Display for Uncertain {
 }
 impl std::error::Error for Uncertain {}
 const EXECUTE_UNCERTAIN: &str = "Error: The LLM sandbox request failed in transit, so it may already have run and its outcome is unknown. Inspect the workspace before retrying; do not repeat appends or other changes blindly.";
-const PUBLISH_UNCERTAIN: &str = "Error: The sandbox artifact publish request failed in transit, so the file may already have been published. Check whether it was published before retrying; do not publish it again blindly.";
+const PUBLISH_UNCERTAIN: &str = "Error: The file may already have been published. Check for an existing download before retrying.";
 #[derive(Debug)]
 struct HttpReply {
     status: u16,
@@ -1789,25 +1789,28 @@ impl Tool {
             Err(error) if error.downcast_ref::<Uncertain>().is_some() => {
                 return Ok(PUBLISH_UNCERTAIN.into());
             }
-            Err(error) if error.downcast_ref::<Transport>().is_some() => return Ok(
-                "Error: Could not reach the sandbox artifact publisher after one transport retry."
-                    .into(),
-            ),
             Err(error) => return Err(error),
         };
-        if reply.status >= 400 {
+        if (400..500).contains(&reply.status) {
             return Ok(format!(
                 "Error: Sandbox artifact publisher returned HTTP {}; the file was not published.",
                 reply.status
             )
             .into());
         }
+        // The frontend can lose the reply after committing the download metadata.
+        if !(200..300).contains(&reply.status) {
+            return Ok(PUBLISH_UNCERTAIN.into());
+        }
         let artifact = reply.json().and_then(|(data, markers)| {
             published_artifact(&data, path, size).map(|value| (value, markers))
         });
         match artifact {
-            Ok((artifact,markers)) => Ok(restore_ascii(format_published(&artifact,request_id,path),markers)),
-            Err(_) => Ok("Error: Sandbox artifact publisher returned an invalid response; the file was not published.".into()),
+            Ok((artifact, markers)) => Ok(restore_ascii(
+                format_published(&artifact, request_id, path),
+                markers,
+            )),
+            Err(_) => Ok(PUBLISH_UNCERTAIN.into()),
         }
     }
 }
@@ -2243,7 +2246,7 @@ mod tests {
         assert_eq!(connections.load(Ordering::SeqCst), 3);
         for message in [EXECUTE_UNCERTAIN, PUBLISH_UNCERTAIN] {
             assert!(!message.contains("transport retry"));
-            assert!(message.contains("blindly"));
+            assert!(message.contains("before retrying"));
         }
         server.abort();
     }

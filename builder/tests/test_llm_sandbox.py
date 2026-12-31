@@ -567,9 +567,12 @@ def test_read_file_returns_utf8_content_and_rejects_untrusted_context():
     assert all(path != "/v1/execute" for _, path, _ in FakeAsyncClient.calls)
 
 
-@pytest.mark.parametrize("omit_missing_files", [False, True])
+@pytest.mark.parametrize(
+    ("omit_missing_files", "close_error"),
+    [(False, None), (True, None), (False, httpx.CloseError("after receipt"))],
+)
 def test_publish_file_copies_exact_bytes_to_durable_frontend_endpoint(
-    omit_missing_files,
+    omit_missing_files, close_error
 ):
     import llm_sandbox.llm_sandbox_function as mod
 
@@ -612,6 +615,12 @@ def test_publish_file_copies_exact_bytes_to_durable_frontend_endpoint(
         with (
             patch.object(mod.httpx, "AsyncClient", FakeAsyncClient),
             patch.object(
+                FakeAsyncClient,
+                "__aexit__",
+                side_effect=close_error,
+                return_value=False,
+            ),
+            patch.object(
                 mod,
                 "_trusted_scope_from_context",
                 return_value=("alice@example.com", "conversation-1"),
@@ -624,6 +633,7 @@ def test_publish_file_copies_exact_bytes_to_durable_frontend_endpoint(
             )
 
     output = run(_run())
+    assert len(FakeAsyncClient.calls) == 4
     collect_request = FakeAsyncClient.calls[2]
     publish_request = FakeAsyncClient.calls[3]
 
@@ -786,7 +796,18 @@ def test_publish_file_handles_absent_optional_collection_fields(omitted):
     assert len(FakeAsyncClient.calls) == 3
 
 
-def test_publish_file_does_not_claim_delivery_when_durable_storage_rejects_it():
+@pytest.mark.parametrize(
+    ("reply", "rejected"),
+    [
+        (FakeResponse(status_code=413), True),
+        (httpx.RemoteProtocolError("connection closed after the upload"), False),
+        (FakeResponse(status_code=500), False),
+        (FakeResponse(status_code=503), False),
+        (FakeResponse(status_code=201, data=ValueError("truncated receipt")), False),
+        (FakeResponse(status_code=201, data={"artifact": {}}), False),
+    ],
+)
+def test_publish_file_distinguishes_rejection_from_unknown_outcome(reply, rejected):
     import llm_sandbox.llm_sandbox_function as mod
 
     content = b"ready"
@@ -803,8 +824,7 @@ def test_publish_file_does_not_claim_delivery_when_durable_storage_rejects_it():
             ready_response(),
             capability_response(commands=["true"], workspace_persistence=True),
             execute_response(files=[collected], workspace_persisted=True),
-            FakeResponse(status_code=503),
-            FakeResponse(status_code=503),
+            reply,
         ]
         with (
             patch.object(mod.httpx, "AsyncClient", FakeAsyncClient),
@@ -815,19 +835,17 @@ def test_publish_file_does_not_claim_delivery_when_durable_storage_rejects_it():
             ),
         ):
             sandbox = await _registered_sandbox_fn(sandbox_config())
-            return await sandbox(
-                operation="publish_file",
-                file_path="output.txt",
-            )
+            return await sandbox(operation="publish_file", file_path="output.txt")
 
     output = run(_run())
-    assert "publisher returned HTTP 503" in output
-    assert "file was not published" in output
-    assert mod.ARTIFACT_REF_MARKER not in output
-    # A rejected publication may already have been stored; it is never retried.
     publish_url = sandbox_config().artifact_publish_url
     assert [path for _, path, _ in FakeAsyncClient.calls].count(publish_url) == 1
-    assert len(FakeAsyncClient.responses) == 1
+    if rejected:
+        assert "publisher returned HTTP 413" in output
+        assert "file was not published" in output
+    else:
+        assert output == "Error: " + mod.PUBLISH_UNCERTAIN
+    assert mod.ARTIFACT_REF_MARKER not in output
 
 
 def test_execute_discovers_before_shell_command_and_caches_capabilities():
@@ -1083,44 +1101,6 @@ def test_failed_execute_post_reports_unknown_outcome_without_retrying():
     assert executes == 1
     assert output == "Error: " + mod.EXECUTE_UNCERTAIN
     assert "transport retry" not in output
-
-
-def test_failed_publish_post_reports_unknown_outcome_without_retrying():
-    import llm_sandbox.llm_sandbox_function as mod
-
-    content = b"ready"
-    collected = {
-        "path": "output.txt",
-        "size": len(content),
-        "mode": "0644",
-        "contentBase64": base64.b64encode(content).decode(),
-        "truncated": False,
-    }
-
-    async def _run():
-        FakeAsyncClient.calls = []
-        FakeAsyncClient.responses = [
-            ready_response(),
-            capability_response(commands=["true"], workspace_persistence=True),
-            execute_response(files=[collected], workspace_persisted=True),
-            httpx.RemoteProtocolError("connection closed after the upload"),
-        ]
-        with (
-            patch.object(mod.httpx, "AsyncClient", FakeAsyncClient),
-            patch.object(
-                mod,
-                "_trusted_scope_from_context",
-                return_value=("user-a", "conversation-a"),
-            ),
-        ):
-            sandbox = await _registered_sandbox_fn(sandbox_config())
-            return await sandbox(operation="publish_file", file_path="output.txt")
-
-    output = run(_run())
-    publish_url = sandbox_config().artifact_publish_url
-    assert [path for _, path, _ in FakeAsyncClient.calls].count(publish_url) == 1
-    assert output == "Error: " + mod.PUBLISH_UNCERTAIN
-    assert mod.ARTIFACT_REF_MARKER not in output
 
 
 def test_failed_discovery_get_still_reports_its_retry():

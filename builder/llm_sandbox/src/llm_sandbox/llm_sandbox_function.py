@@ -692,9 +692,8 @@ EXECUTE_UNCERTAIN = (
     "appends or other changes blindly."
 )
 PUBLISH_UNCERTAIN = (
-    "The sandbox artifact publish request failed in transit, so the file may "
-    "already have been published. Check whether it was published before retrying; "
-    "do not publish it again blindly."
+    "The file may already have been published. "
+    "Check for an existing download before retrying."
 )
 
 
@@ -772,6 +771,7 @@ async def _publish_artifact(
         "x-daedalus-conversation-id-b64": _base64url(conversation_id),
         "x-daedalus-artifact-path-b64": _base64url(source_path),
     }
+    response = None
     try:
         async with _internal_http_client() as client:
             response = await _request_with_retry(
@@ -783,20 +783,20 @@ async def _publish_artifact(
                 timeout=config.artifact_publish_timeout_seconds,
                 backoff_seconds=config.retry_backoff_seconds,
             )
-    except _UncertainPost:
-        logger.error("Sandbox artifact publisher transport failure; outcome unknown")
-        return _error(PUBLISH_UNCERTAIN)
-    except httpx.HTTPError:
-        logger.error("Sandbox artifact publisher transport failure")
-        return _error(
-            "Could not reach the sandbox artifact publisher after one transport retry."
-        )
-    if response.status_code >= 400:
+    except (_UncertainPost, httpx.HTTPError):
+        # A close error cannot invalidate a response already read in full.
+        if response is None:
+            logger.error("Sandbox artifact publisher transport failure")
+            return _error(PUBLISH_UNCERTAIN)
+    if not 200 <= response.status_code < 300:
         logger.warning(
-            "Sandbox artifact publication rejected status=%d sandbox_request_id=%s",
+            "Sandbox artifact publication status=%d sandbox_request_id=%s",
             response.status_code,
             json.dumps(request_id, ensure_ascii=True),
         )
+        # The frontend can lose the reply after committing the download metadata.
+        if not 400 <= response.status_code < 500:
+            return _error(PUBLISH_UNCERTAIN)
         return _error(
             f"Sandbox artifact publisher returned HTTP {response.status_code}; "
             "the file was not published."
@@ -805,12 +805,9 @@ async def _publish_artifact(
         artifact = _validate_published_artifact(
             response.json(), expected_path=source_path, expected_size=len(content)
         )
-    except ValueError as exc:
-        logger.error("Sandbox artifact publisher returned an invalid response: %s", exc)
-        return _error(
-            "Sandbox artifact publisher returned an invalid response; "
-            "the file was not published."
-        )
+    except ValueError:
+        logger.error("Sandbox artifact publisher returned an invalid response")
+        return _error(PUBLISH_UNCERTAIN)
     return _format_publish_result(
         artifact, request_id=request_id, source_path=source_path
     )

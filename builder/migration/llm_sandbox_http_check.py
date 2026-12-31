@@ -50,6 +50,19 @@ def verify_execution_outcome(item):
             f"Missing sandbox preview for {name}",
         )
         return
+    if name.startswith("api-internal-sandboxArtifacts-") or name == "publisher-timeout":
+        # The peer records the write before it fails to return a valid receipt.
+        [[receipt]] = item["results"][0]["model_outputs"]
+        envelope = json.loads(receipt["output"])
+        require(
+            sum("publication" in mutation for mutation in item["mutations"]) == 1
+            and receipt["call_id"] == "call_0"
+            and envelope["status"] == "error"
+            and "may already have been published" in envelope["content"]
+            and "DAEDALUS_SANDBOX_ARTIFACT_REF_V1:" not in receipt["output"],
+            f"Unconfirmed publication misreported or repeated for {name}",
+        )
+        return
     if name in {"publish-nonzero", "publish-timeout"}:
         paths = [call["path"] for call in item["calls"]]
         [[receipt]] = item["results"][0]["model_outputs"]
