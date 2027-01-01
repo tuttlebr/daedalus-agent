@@ -2,9 +2,8 @@
 
 The optional permission service owns the connector credentials, policy and
 dispatch journal. It runs as a separate Python process with a private Unix
-socket. The ordinary site chart does not start it. Keep production credentials,
-discovery and traffic off until the service owners and security reviewer
-approve the complete [monorepo matrix](https://github.com/tuttlebr/daedalus-monorepo/blob/main/docs/service-connections.md#draft-approval-matrix).
+socket. Before enrolling credentials or enabling discovery or dispatch,
+verify the release owner's signature on the complete [monorepo matrix](https://github.com/tuttlebr/daedalus-monorepo/blob/main/docs/service-connections.md#draft-approval-matrix).
 
 ## Trace an operation
 
@@ -95,15 +94,49 @@ digest of the authority source and dependency lock. It cannot approve a release.
 uv run --no-project --python 3.12 --with-requirements connectors/requirements.txt python -m connectors inventory "$release" > "$release/inventory.json"
 ```
 
-Collect the monorepo review index as `review.json` with an integer `expires`
-in Unix seconds. It must cover all 44 decisions including denials. Run the
-monorepo checker on the exact inventory and index. Each reviewer signs the
-exact bytes of `review.json` using Ed25519. In `signatures.json`, map `GitHub`,
-`Kubernetes`, `Sandbox`, `Context`, `Hindsight` and `security` to base64
-signatures. Provision six distinct raw public keys in base64 under the same
-names in a separate read-only trust file. Never put private signing keys in
-the service. [Verification](../connectors/release.py) recomputes the inventory
-and requires a current signed index at startup and during use.
+### Sign a release
+
+The release owner signs the entire review once. This signature covers all
+five connectors and all 44 decisions, including denials. The manifest,
+resource bindings and builds are covered through the inventory digest.
+A release signature cannot approve an individual action or grant a job access.
+
+From the monorepo root, generate a new private template for the exact
+inventory. Set `release` to the absolute path of the candidate directory.
+
+```bash
+(umask 077 && set -C && python3 scripts/connector_audit.py "$release/inventory.json" --template > "$release/review.json")
+```
+
+Follow the [audit procedure](https://github.com/tuttlebr/daedalus-monorepo/blob/main/docs/service-connections.md#audit-and-release-evidence).
+Each record starts blocked. Keep its `decision`, reference the evidence in
+`report` and `owner_review`, and set `verdict` to `pass` only after the check
+succeeds. Set `expires` to a future integer Unix timestamp in seconds.
+Check the exact artifact digests and evidence before signing.
+
+On the owner's workstation, set `key` to the private Ed25519 PEM file.
+This Bash example requires OpenSSL 3 and jq. It refuses to overwrite an
+existing signature.
+
+```bash
+(
+  set -euo pipefail
+  set -C
+  umask 077
+  cmp docs/service-connections.md "$release/service-connections.md"
+  python3 scripts/connector_audit.py "$release/inventory.json" "$release/review.json"
+  signature=$(openssl pkeyutl -sign -rawin -inkey "$key" -in "$release/review.json" | openssl base64 -A)
+  jq -n --arg owner "$signature" '{owner: $owner}' > "$release/signatures.json"
+)
+```
+
+The signature covers the exact bytes of `review.json`, including whitespace.
+Both `signatures.json` and the separate read-only trust file have exactly one
+key, `owner`. The signature value is the Base64 encoding of the 64-byte
+signature. The trust value is the Base64 encoding of the 32-byte raw Ed25519
+public key. Provision that key through the deployment configuration outside
+the release. Never copy the private signing key to the service.
+[Verification](../connectors/release.py) runs at startup and during use.
 
 ### Verify before stopping a workload
 
