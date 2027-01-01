@@ -27,6 +27,13 @@ from connectors.store import Store
 from connectors.transport import validate_path, validate_peer
 
 
+def public_trust(key):
+    public = key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    return encode({"owner": base64.b64encode(public).decode()})
+
+
 def fixture(directory):
     def write(name, data):
         (directory / name).write_bytes(data)
@@ -69,41 +76,20 @@ def fixture(directory):
                 "verdict": "pass",
                 "report": "synthetic",
                 "owner_review": "fixture-A",
-                "security_review": "fixture-B",
             }
             for row, modes in CEILING.items()
             for mode, choice in modes.items()
         },
     }
-    keys = {
-        name: Ed25519PrivateKey.generate()
-        for name in ("security", *CONNECTORS.values())
-    }
-    write(
-        "trust",
-        encode(
-            {
-                name: base64.b64encode(
-                    key.public_key().public_bytes(
-                        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-                    )
-                ).decode()
-                for name, key in keys.items()
-            }
-        ),
-    )
+    key = Ed25519PrivateKey.generate()
+    write("trust", public_trust(key))
 
     def signed():
         raw = encode(index)
         write("review.json", raw)
         write(
             "signatures.json",
-            encode(
-                {
-                    name: base64.b64encode(key.sign(raw)).decode()
-                    for name, key in keys.items()
-                }
-            ),
+            encode({"owner": base64.b64encode(key.sign(raw)).decode()}),
         )
 
     signed()
@@ -178,11 +164,92 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(Denied):
                 inventory(broken, bindings, builds)
 
-    def test_access_requires_independent_trust_roots(self):
-        path = self.root / "trust"
-        trust = decode(path.read_bytes())
-        trust["GitHub"] = trust["security"]
-        path.write_bytes(encode(trust))
+    def test_exactly_one_owner_key_and_signature(self):
+        release = self.release()
+        for name in ("trust", "signatures.json"):
+            path = self.root / name
+            original = path.read_bytes()
+            value = decode(original)["owner"]
+            for malformed in (
+                {},
+                None,
+                ["owner"],
+                value,
+                {"security": value},
+                {"owner": value, "GitHub": value},
+                {"owner": None},
+                {"owner": [value]},
+                {"owner": "!!!!!!"},
+                {"owner": base64.b64encode(b"short").decode()},
+            ):
+                with self.subTest(name=name, malformed=type(malformed)):
+                    path.write_bytes(encode(malformed))
+                    with self.assertRaises(Denied):
+                        self.release()
+                    with self.assertRaises(Denied):
+                        release.current()
+            path.write_bytes(original[:-1] + b"," + original[1:])
+            with self.assertRaises(Denied):
+                release.current()
+            path.write_bytes(original)
+            release.current()
+
+    def test_recheck_requires_signature_from_current_owner_key(self):
+        release = self.release()
+        other = Ed25519PrivateKey.generate()
+        raw = (self.root / "review.json").read_bytes()
+        signatures = self.root / "signatures.json"
+        trust = self.root / "trust"
+        original = trust.read_bytes()
+        trust.write_bytes(public_trust(other))
+        with self.assertRaises(InvalidSignature):
+            release.current()
+        trust.write_bytes(original)
+        signatures.write_bytes(
+            encode({"owner": base64.b64encode(other.sign(raw)).decode()})
+        )
+        with self.assertRaises(InvalidSignature):
+            self.release()
+        trust.write_bytes(public_trust(other))
+        self.assertEqual(self.release().version, release.version)
+        release.current()
+
+    def test_report_and_owner_evidence_are_required_for_each_decision(self):
+        self.assertEqual(len(self.index["records"]), 44)
+        release = self.release()
+        for name, record in self.index["records"].items():
+            for field in ("report", "owner_review"):
+                with self.subTest(name=name, field=field):
+                    saved = record.pop(field)
+                    self.sign()
+                    with self.assertRaises(Denied):
+                        self.release()
+                    for bad in (None, "  ", " PeNdinG ", "placeholder"):
+                        record[field] = bad
+                        self.sign()
+                        with self.assertRaises(Denied):
+                            self.release()
+                    record[field] = saved
+        self.index["records"]["H4.unattended"]["report"] = "new-report"
+        self.sign()
+        self.release()
+        with self.assertRaises(Denied):
+            release.current()
+
+    def test_recheck_enforces_expiry_and_signed_matrix_and_inventory_digests(self):
+        release = self.release()
+        with patch("connectors.release.time.time", return_value=self.index["expires"]):
+            with self.assertRaises(Denied):
+                release.current()
+        for field in ("design_sha256", "bundle_sha256"):
+            original = self.index[field]
+            self.index[field] = "0" * 64
+            self.sign()
+            with self.assertRaises(Denied):
+                self.release()
+            self.index[field] = original
+        self.index["records"]["H4.unattended"]["decision"] = "Allow"
+        self.sign()
         with self.assertRaises(Denied):
             self.release()
 

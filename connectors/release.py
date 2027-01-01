@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .contract import decode, encode, identifier, require
+from .contract import Denied, decode, encode, identifier, require
 from .policy import ADAPTERS, CEILING, CONNECTORS, classify
 from .transport import validate_peer
 
@@ -135,10 +135,10 @@ def check_reviews(index, design, bundle):
     require(type(records) is dict and records.keys() == expected.keys())
     for key, decision in expected.items():
         record = records[key]
-        require(record["verdict"] == "pass" and record["decision"] == decision)
-        refs = []
-        for field in ("report", "owner_review", "security_review"):
-            ref = record[field]
+        require(type(record) is dict)
+        require(record.get("verdict") == "pass" and record.get("decision") == decision)
+        for field in ("report", "owner_review"):
+            ref = record.get(field)
             require(isinstance(ref, str))
             ref = ref.strip().casefold()
             require(
@@ -150,17 +150,29 @@ def check_reviews(index, design, bundle):
                     "todo",
                     "tbd",
                     "pending",
+                    "placeholder",
                     "blocked",
                     "absent",
                     "n/a",
                 }
             )
-            refs.append(ref)
-        require(refs[1] != refs[2])
+
+
+def _owner_bytes(path, size):
+    values = decode(path.read_bytes())
+    require(type(values) is dict and values.keys() == {"owner"})
+    value = values["owner"]
+    require(type(value) is str)
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        raise Denied() from None
+    require(len(raw) == size and base64.b64encode(raw).decode("ascii") == value)
+    return raw
 
 
 class Release:
-    """Read a read-only release and separately provisioned public trust roots."""
+    """Verify a read-only release against the independently provisioned owner key."""
 
     def __init__(self, directory, trust):
         self.directory = Path(directory)
@@ -178,20 +190,9 @@ class Release:
             == inventory(design, profiles, decode((d / "builds.json").read_bytes()))
         )
         signed = (d / "review.json").read_bytes()
-        trust = decode(self.trust.read_bytes())
-        signatures = decode((d / "signatures.json").read_bytes())
-        require(set(trust) == {"security", *CONNECTORS.values()})
-        keys = {
-            name: base64.b64decode(value, validate=True)
-            for name, value in trust.items()
-        }
-        require(
-            signatures.keys() == keys.keys() and len(set(keys.values())) == len(keys)
-        )
-        for name, key in keys.items():
-            Ed25519PublicKey.from_public_bytes(key).verify(
-                base64.b64decode(signatures[name], validate=True), signed
-            )
+        key = _owner_bytes(self.trust, 32)
+        signature = _owner_bytes(d / "signatures.json", 64)
+        Ed25519PublicKey.from_public_bytes(key).verify(signature, signed)
         index = decode(signed)
         check_reviews(index, design, raw)
         require(type(index["expires"]) is int and time.time() < index["expires"])
