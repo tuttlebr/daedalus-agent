@@ -1,0 +1,11 @@
+# Keep the claim and its journal across rollbacks and uninstalls.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: daedalus-connector-k1-state
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-fast
+  resources:
+    requests:
+      storage: 1Gi
