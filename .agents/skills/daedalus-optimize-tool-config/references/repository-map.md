@@ -20,6 +20,14 @@ when it changes. Start with `docs/architecture.md` and the affected YAML section
 | Human-facing behavior      | `frontend/server/chat/`, `frontend/pages/api/chat/async.ts`, `frontend/server/compat/`, `frontend/types/sourcePolicy.ts`: request controls, source selection, receipts, and final responses. Compatibility agent runs add a subordinate `[CALLER_INSTRUCTIONS]` message and request `response_mode: final_only`; `daedalus-model` instead forwards caller tools/history through `builder/runtime/src/model_endpoint.rs`, without the agent catalog or prompt. Follow the owning path when a prompt assumption depends on UI behavior.                                                |
 | Configuration delivery     | `deploy.sh`, `docker-compose.yaml`, `helm/daedalus/templates/config-backend-default.yaml`, `helm/daedalus/values.yaml`: which file is mounted and how overrides reach the runtime. Editing YAML is not a rollout.                                                                                                                                                                                                                                                                                                                                                                    |
 
+In isolated connector mode, `builder/runtime/src/worker/connectors.rs`
+replaces the YAML menu with `connectors/catalog.py` entries permitted by
+`connectors/policy.py`. Trace scheduled plans in
+`builder/autonomous_agent/src/autonomous_agent/connector_jobs.py` and
+retention in `frontend/server/chat/retentionAuthority.ts`. The normal site
+workflow remains separate. Check `docs/connector-permissions.md` before
+changing either catalog.
+
 For deferred `mcp_client` groups with a static API key and `initial_tools`,
 compare the readiness catalogue with the first menu for a new user. Verify
 the same schema filters are applied. A real call must validate against the

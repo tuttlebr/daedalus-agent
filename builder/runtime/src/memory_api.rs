@@ -917,6 +917,7 @@ pub(crate) mod tests {
             .unwrap();
             let http = reqwest::Client::new();
             crate::router(crate::App {
+                isolated: None,
                 preparation: Some(crate::preparation::Preparation::new(config).unwrap()),
                 http,
                 tools_url: "http://127.0.0.1:1".into(),

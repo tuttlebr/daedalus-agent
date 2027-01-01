@@ -4,6 +4,10 @@ import {
   getMemoryRetentionHealth,
   processDueMemoryRetentions,
 } from '@/server/chat/memoryRetention';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, writeFile, rm, chmod } from 'node:fs/promises';
+import { createServer, type Server } from 'node:net';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -48,10 +52,19 @@ const mocks = vi.hoisted(() => {
       for (const key of keys) values.delete(key);
       return keys.length;
     }),
-    eval: vi.fn(async (_script: string, _keys: number, key: string) => {
-      values.delete(key);
-      return 1;
-    }),
+    eval: vi.fn(
+      async (_script: string, keys: number, key: string, ...args: string[]) => {
+        if (keys === 2) {
+          const [submission, lock, old, value] = args;
+          if (values.get(key) !== lock || values.get(submission) !== old)
+            return 0;
+          values.set(submission, value);
+          return 1;
+        }
+        values.delete(key);
+        return 1;
+      },
+    ),
   };
   return { values, sorted, fetchWithTimeout, redis };
 });
@@ -482,6 +495,302 @@ describe('durable memory retention polling', () => {
 
       expect(mocks.fetchWithTimeout).toHaveBeenCalledTimes(6);
       expect(mocks.values.has(submission.key)).toBe(false);
+    });
+
+    describe('permission-gated chat retention', () => {
+      const token = randomBytes(32).toString('base64url');
+      const ticket = randomBytes(32).toString('base64url');
+      const result = { status: 'accepted', operation_id: 'operation-turn' };
+      const completed = { ok: true, value: { state: 'completed', result } };
+      const status = {
+        operation_id: result.operation_id,
+        status: 'completed',
+        unit_ids_count: 1,
+        extraction_errors_count: 0,
+        retry_count: 0,
+      };
+      let server: Server;
+      let dir: string;
+      let file: string;
+      let calls: any[];
+      let replies: Record<string, unknown>;
+      let staged: ReturnType<typeof build>;
+      let beforeDispatch: string | undefined;
+      let finalizedAt: number;
+      const journal = (changes = {}, chat = {}) => {
+        mocks.values.set(
+          'async-job-finalization:job-turn',
+          JSON.stringify({
+            version: 1,
+            jobId: turn.jobId,
+            userId: turn.userId,
+            outcome: 'completed',
+            state: 'completed',
+            finalizedAt,
+            conversationAppliedAt: Date.now(),
+            memoryRetentionAttemptedAt: Date.now(),
+            conversation: {
+              id: turn.conversationId,
+              turnId: 'turn-1',
+              isPartial: false,
+              assistantMessageId: turn.assistantMessageId,
+              messages: turn.messages,
+              content: turn.content,
+              ...chat,
+            },
+            ...changes,
+          }),
+        );
+      };
+      async function poll() {
+        vi.setSystemTime(Date.now() + 60000);
+        await processDueMemoryRetentions();
+      }
+      beforeEach(async () => {
+        vi.useRealTimers();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        dir = await mkdtemp('/tmp/h4-');
+        file = join(
+          dir,
+          createHash('sha256').update('alice').digest('hex') + '.token',
+        );
+        await writeFile(file, token + '\n', { mode: 0o600 });
+        vi.stubEnv('DAEDALUS_RETENTION_AUTHORITY_DIR', dir);
+        calls = [];
+        beforeDispatch = undefined;
+        finalizedAt = Date.now() - 3000;
+        replies = {
+          propose: { ok: true, value: { ticket, state: 'ready' } },
+          dispatch: completed,
+          receipt: completed,
+          retention_status: { ok: true, value: status },
+        };
+        server = createServer((socket) => {
+          let raw = '';
+          socket.on('data', (chunk) => {
+            raw += chunk.toString();
+            if (!raw.endsWith('\n')) return;
+            const request = JSON.parse(raw);
+            calls.push(request);
+            if (request.action === 'dispatch')
+              beforeDispatch = mocks.values.get(staged!.key);
+            const reply = replies[request.action];
+            if (reply === null) socket.destroy();
+            else socket.end(JSON.stringify(reply) + '\n');
+          });
+        });
+        await new Promise<void>((ready) =>
+          server.listen(join(dir, 'authority.sock'), ready),
+        );
+        journal();
+        staged = build();
+        queue(staged!);
+      });
+
+      afterEach(async () => {
+        vi.unstubAllEnvs();
+        await new Promise<void>((done) => server.close(() => done()));
+        await rm(dir, { recursive: true, force: true });
+        expect(mocks.fetchWithTimeout).not.toHaveBeenCalled();
+      });
+
+      it('derives the exact turn from the journal and stores a ticket before dispatch', async () => {
+        expect(staged!.queueKey).toBe('memory-retention:submission-queue:v2');
+        expect(staged!.value).not.toContain('build server');
+        await processDueMemoryRetentions();
+        expect(calls).toEqual([
+          {
+            owner: 'alice',
+            token,
+            action: 'propose',
+            params: {
+              resource: 'chat-memory',
+              operation: 'hindsight.retain_turn',
+              run: 'job-turn',
+              args: {
+                status: 'completed',
+                private: false,
+                excluded: false,
+                turn_id: 'turn-1',
+                finalized_at_ms: finalizedAt,
+                conversation_id: turn.conversationId,
+                assistant_message_id: turn.assistantMessageId,
+                user_content: 'Remember my build server is atlas',
+                assistant_content: turn.content,
+              },
+            },
+          },
+          { owner: 'alice', token, action: 'dispatch', params: { ticket } },
+        ]);
+        expect(JSON.parse(beforeDispatch!).ticket).toEqual(ticket);
+        expect(JSON.stringify([...mocks.values])).not.toContain(token);
+        expect(mocks.values.has(staged!.key)).toBe(false);
+        const health = await getMemoryRetentionHealth('alice');
+        expect(health.counts.accepted).toBe(1);
+        expect(JSON.stringify(health)).not.toContain(ticket);
+        await poll();
+        expect(calls[2]).toEqual({
+          owner: 'alice',
+          token,
+          action: 'retention_status',
+          params: { ticket },
+        });
+        expect((await getMemoryRetentionHealth('alice')).counts.completed).toBe(
+          1,
+        );
+      });
+
+      it('keeps the journal completion time across an interrupted proposal', async () => {
+        const original = replies.propose;
+        replies.propose = null;
+        await processDueMemoryRetentions();
+        replies.propose = original;
+        await poll();
+        expect(calls.map((c) => c.action)).toEqual([
+          'propose',
+          'propose',
+          'dispatch',
+        ]);
+        for (const request of calls.slice(0, 2)) {
+          expect(request.params.args.finalized_at_ms).toBe(finalizedAt);
+        }
+      });
+
+      it.each([null, { ok: true, value: { state: 'uncertain' } }])(
+        'reads only a receipt after uncertain dispatch %j',
+        async (reply) => {
+          replies.dispatch = reply;
+          await processDueMemoryRetentions();
+          expect(JSON.parse(mocks.values.get(staged!.key)).ticket).toBe(ticket);
+          await poll();
+          expect(calls.map((c) => c.action)).toEqual([
+            'propose',
+            'dispatch',
+            'receipt',
+          ]);
+          expect(
+            (await getMemoryRetentionHealth('alice')).counts.accepted,
+          ).toBe(1);
+        },
+      );
+
+      it('recovers an earlier accepted proposal by receipt and never resubmits a failed operation', async () => {
+        replies.propose = { ok: true, value: { state: 'completed', ticket } };
+        replies.retention_status = {
+          ok: true,
+          value: { ...status, status: 'failed' },
+        };
+        await processDueMemoryRetentions();
+        await poll();
+        await poll();
+        expect(calls.map((c) => c.action)).toEqual([
+          'propose',
+          'receipt',
+          'retention_status',
+        ]);
+        expect((await getMemoryRetentionHealth('alice')).counts.failed).toBe(1);
+      });
+
+      it.each(['propose', 'dispatch'])(
+        'stops on a denied %s',
+        async (action) => {
+          replies[action] = { ok: false };
+          await processDueMemoryRetentions();
+          await poll();
+          expect(calls.map((c) => c.action)).toEqual(
+            action === 'propose' ? ['propose'] : ['propose', 'dispatch'],
+          );
+          expect(mocks.values.has(staged!.key)).toBe(false);
+        },
+      );
+
+      it.each([
+        [{ userId: 'bob' }, {}],
+        [{ outcome: 'error' }, {}],
+        [{ state: 'pending' }, {}],
+        [{ finalizedAt: undefined }, {}],
+        [{ finalizedAt: false }, {}],
+        [{ finalizedAt: 0 }, {}],
+        [{ finalizedAt: 1.5 }, {}],
+        [{ finalizedAt: Number.MAX_SAFE_INTEGER }, {}],
+        [{ conversationSuppressedAt: 42 }, {}],
+        [{}, { skipMemoryRetention: true }],
+        [{}, { isPartial: true }],
+        [{}, { stopped: true }],
+      ])(
+        'rejects excluded or ineligible journals %j %j',
+        async (changes, chat) => {
+          journal(changes, chat);
+          await processDueMemoryRetentions();
+          expect(calls).toHaveLength(0);
+          expect(mocks.values.has(staged!.key)).toBe(false);
+        },
+      );
+
+      it('ignores legacy queue items and leaves protected jobs isolated on rollback', async () => {
+        vi.stubEnv('DAEDALUS_RETENTION_AUTHORITY_DIR', undefined);
+        expect(await processDueMemoryRetentions()).toBe(0);
+        const old = build()!;
+        queue(old);
+        vi.stubEnv('DAEDALUS_RETENTION_AUTHORITY_DIR', dir);
+        await processDueMemoryRetentions();
+        expect(mocks.values.has(old.key)).toBe(true);
+        expect(mocks.values.has(staged!.key)).toBe(false);
+      });
+
+      it('cannot send before the ticket commits under the same worker lock', async () => {
+        mocks.redis.eval.mockResolvedValueOnce(0);
+        await processDueMemoryRetentions();
+        expect(calls.map((c) => c.action)).toEqual(['propose']);
+        expect(mocks.values.get(staged!.key)).toEqual(staged!.value);
+      });
+
+      it('keeps oversized replies and reflected tokens out of queue storage', async () => {
+        replies.propose = {
+          ok: true,
+          value: { state: 'ready', ticket: token },
+        };
+        await processDueMemoryRetentions();
+        replies.propose = {
+          ok: true,
+          value: { state: 'ready', ticket, padding: 'X'.repeat(8200) },
+        };
+        await poll();
+        expect(calls.map((c) => c.action)).toEqual(['propose', 'propose']);
+        expect(JSON.stringify([...mocks.values])).not.toContain(token);
+      });
+
+      it('rejects insecure credentials and an empty configuration', async () => {
+        await chmod(file, 0o644);
+        await processDueMemoryRetentions();
+        vi.stubEnv('DAEDALUS_RETENTION_AUTHORITY_DIR', '');
+        await poll();
+        expect(calls).toHaveLength(0);
+      });
+
+      it('ignores status results for a different operation or an unknown outcome', async () => {
+        await processDueMemoryRetentions();
+        for (const bad of [
+          { status: 'other' },
+          { operation_id: 'different' },
+          { retry_count: -1 },
+        ]) {
+          replies.retention_status = { ok: true, value: { ...status, ...bad } };
+          await poll();
+          expect(
+            (await getMemoryRetentionHealth('alice')).counts.accepted,
+          ).toBe(1);
+        }
+        replies.retention_status = { ok: false };
+        await poll();
+        const count = calls.length;
+        vi.setSystemTime(Date.now() + 30 * 60 * 1000);
+        await processDueMemoryRetentions();
+        expect(calls).toHaveLength(count);
+        expect((await getMemoryRetentionHealth('alice')).counts.timed_out).toBe(
+          1,
+        );
+      });
     });
   });
 });

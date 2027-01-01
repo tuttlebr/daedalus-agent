@@ -1,5 +1,6 @@
 //! One credential-free, offline instance of Agent::run per OpenShell process.
 //! The trusted host retains admission, identity, credentials and external I/O.
+mod connectors;
 mod host;
 mod model;
 
@@ -24,6 +25,7 @@ use tokio::{
     sync::mpsc,
 };
 
+pub use connectors::Isolated;
 pub use host::{dispatch, preflight};
 const PROBE: &str = "DAEDALUS-WORKER/1\n";
 pub use model::transport;
