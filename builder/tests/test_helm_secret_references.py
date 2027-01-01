@@ -79,8 +79,8 @@ def test_exploration_grant_is_injected_but_optional():
 
 
 @pytest.mark.parametrize("isolated", [False, True])
-def test_home_agent_worker_is_opt_in_and_independent_of_exploration(isolated):
-    args = ["--set", "agentWorker.enabled=true"] if isolated else []
+def test_home_agent_worker_can_be_disabled_independently_of_exploration(isolated):
+    args = [] if isolated else ["--set", "agentWorker.enabled=false"]
     documents = render("-f", "custom-values.yaml", *args)
     backend = next(
         d

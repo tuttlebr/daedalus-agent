@@ -66,8 +66,55 @@ struct Authority {
     mutations: HashSet<String>,
     backups: HashSet<String>,
     pending: HashMap<String, String>,
+    document: Option<String>,
+    approval: Option<String>,
 }
 impl Authority {
+    // Only the host's own tool results can authorize a delivery or a prompt.
+    // Parse the entire frame so an extra SSE field cannot change its meaning.
+    fn check_frame(&mut self, frame: &str) -> Result<()> {
+        if frame.starts_with(": ") || frame.starts_with("intermediate_data: ") {
+            ensure!(!frame.contains('\n'));
+            return Ok(());
+        }
+        let (kind, data) = frame
+            .strip_prefix("event: ")
+            .and_then(|s| s.split_once("\ndata: "))
+            .context("invalid worker event")?;
+        ensure!(!data.contains('\n'));
+        let value: Value = serde_json::from_str(data)?;
+        // Compatibility clients also recognize these aliases on message events.
+        ensure!(
+            value.is_object()
+                && ["event_type", "type", "event"]
+                    .iter()
+                    .all(|k| value[*k] != "oauth_required"),
+            "unexpected authorization prompt"
+        );
+        let (receipt, key) = match kind {
+            "message"
+            | "response_snapshot"
+            | "usage"
+            | "steering"
+            | "autonomy_report_correction" => return Ok(()),
+            "autonomy_document" => (&mut self.document, "content"),
+            "mcp_approval_required" => (&mut self.approval, "marker"),
+            _ => bail!("unexpected worker event"),
+        };
+        let content = value[key].as_str().context("missing result")?;
+        ensure!(
+            receipt.take() == Some(crate::authorization::hash(content)),
+            "unrecognized tool result"
+        );
+        Ok(())
+    }
+    fn initial_menu(&mut self, body: &Value, tools: &mut Vec<ToolDefinition>) -> Result<()> {
+        if body["tool_choice"] == "none" {
+            tools.clear();
+        }
+        self.authorize_menu(tools)
+    }
+
     fn authorize_menu(&mut self, tools: &mut Vec<ToolDefinition>) -> Result<()> {
         if let Some(task) = &self.task {
             task.scope_tools(tools);
@@ -108,6 +155,25 @@ impl Authority {
         Ok(())
     }
     fn complete(&mut self, name: &str, args: &Value, outcome: &mut ToolOutcome) -> Result<()> {
+        if outcome.terminal {
+            match outcome.terminal_reason.as_str() {
+                "validated_artifact"
+                    if !outcome.is_error
+                        && matches!(
+                            name,
+                            crate::tool_contracts::BRIEFING_RENDERER
+                                | crate::tool_contracts::SANDBOX_HTML
+                        )
+                        && self.task.as_ref().is_some_and(|t| t.kind == "automation") =>
+                {
+                    self.document = Some(crate::authorization::hash(&outcome.content));
+                }
+                "mcp_approval_required" if self.task.is_none() => {
+                    self.approval = Some(crate::authorization::hash(&outcome.content));
+                }
+                _ => {}
+            }
+        }
         if outcome.is_error || outcome.terminal {
             outcome.tools.clear();
             return Ok(());
@@ -568,7 +634,7 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         launch,
     )
     .await?;
-    authority.authorize_menu(&mut prepared.tools)?;
+    authority.initial_menu(&body, &mut prepared.tools)?;
     agent.headers.remove("traceparent");
     agent.headers.remove("tracestate");
     if let Some(telemetry) = &p.telemetry {
@@ -682,15 +748,13 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
                         if !terminal.is_empty() {
                             ensure!(terminal.len() == 1 && data == DONE);
                             terminal.push(data);
-                        } else if terminal_message(&data) {
-                            terminal.push(data);
                         } else {
-                            ensure!(
-                                frame.starts_with("event: ")
-                                    || frame.starts_with("intermediate_data: ")
-                                    || frame.starts_with(": ")
-                            );
-                            host.events.raw(data).await?;
+                            host.authority.lock().unwrap().check_frame(frame)?;
+                            if terminal_message(&data) {
+                                terminal.push(data);
+                            } else {
+                                host.events.raw(data).await?;
+                            }
                         }
                     }
                     Request::Cancel(id) => {
@@ -884,6 +948,70 @@ mod tests {
             changed[key] = forbidden;
             assert!(check_model_request(&changed, true).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn delivery_requires_the_exact_host_result_once_in_the_same_run() {
+        use crate::tool_contracts::BRIEFING_RENDERER;
+        let mut auth = Authority::default();
+        for frame in [
+            "event: oauth_required\ndata: {}",
+            "event: message\ndata: {\"event_type\":\"oauth_required\",\"auth_url\":\"untrusted\"}",
+            "event: message\nevent: autonomy_document\ndata: {}",
+            ": active\nevent: mcp_approval_required\ndata: {}",
+            "event: message\ndata: {}\nevent: autonomy_document",
+        ] {
+            assert!(auth.check_frame(frame).is_err());
+        }
+        let marker = "event: mcp_approval_required\ndata: {\"marker\":\"trusted\"}";
+        let mut result = ToolOutcome {
+            terminal: true,
+            terminal_reason: "mcp_approval_required".into(),
+            content: "trusted".into(),
+            ..Default::default()
+        };
+        assert!(auth.check_frame(marker).is_err());
+        auth.complete("docs__write", &json!({}), &mut result)
+            .unwrap();
+        auth.check_frame(marker).unwrap();
+        assert!(auth.check_frame(marker).is_err());
+
+        auth.task = Some(Task {
+            id: "one".into(),
+            kind: "automation".into(),
+            max_tool_calls: 5,
+            allowed_tools: vec![BRIEFING_RENDERER.into()],
+        });
+        result.terminal_reason = "validated_artifact".into();
+        let doc = "event: autonomy_document\ndata: {\"content\":\"trusted\"}";
+        auth.complete("other_tool", &json!({}), &mut result)
+            .unwrap();
+        assert!(auth.check_frame(doc).is_err());
+        auth.complete(BRIEFING_RENDERER, &json!({}), &mut result)
+            .unwrap();
+        assert!(
+            auth.check_frame(&doc.replace("trusted", "changed"))
+                .is_err()
+        );
+        auth.complete(BRIEFING_RENDERER, &json!({}), &mut result)
+            .unwrap();
+        assert!(Authority::default().check_frame(doc).is_err());
+        auth.check_frame(doc).unwrap();
+        assert!(auth.check_frame(doc).is_err());
+    }
+
+    #[test]
+    fn disabled_tools_are_unavailable_even_to_a_forged_worker_call() {
+        let mut auth = Authority::default();
+        let mut tools = vec![ToolDefinition {
+            name: "read".into(),
+            description: String::new(),
+            parameters: json!({"type":"object"}),
+        }];
+        auth.initial_menu(&json!({"tool_choice":"none"}), &mut tools)
+            .unwrap();
+        assert!(tools.is_empty());
+        assert!(auth.admit("read", &json!({})).is_err());
     }
 
     #[test]
