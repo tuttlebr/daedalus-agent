@@ -11,7 +11,6 @@ import inspect
 import json
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass
-from enum import StrEnum
 from functools import wraps
 from itertools import islice
 from pathlib import Path
@@ -40,10 +39,6 @@ class ToolConfig(BaseModel):
     def __init_subclass__(cls, *, name: str = "", **kwargs):
         super().__init_subclass__(**kwargs)
         cls.tool_type = name
-
-
-class LLMFramework(StrEnum):
-    LANGCHAIN = "LANGCHAIN"
 
 
 @dataclass(frozen=True)
@@ -243,7 +238,7 @@ class ToolRegistry:
                 self._llms[name] = TextModel(client, config["model_name"], api_type)
         return self._llms[name]
 
-    async def get_embedder(self, name: str, *, wrapper_type=None):
+    async def get_embedder(self, name: str):
         if name in self._embedders:
             return self._embedders[name]
         async with self._client_lock:

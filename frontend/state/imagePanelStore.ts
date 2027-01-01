@@ -122,7 +122,6 @@ export interface ImagePanelActions {
     key: K,
     value: ImageParams[K],
   ) => void;
-  resetParams: () => void;
 
   addInputImages: (refs: ImageRef[]) => void;
   removeInputImage: (imageId: string) => void;
@@ -160,15 +159,13 @@ export interface ImagePanelActions {
 
 export type ImagePanelStore = ImagePanelState & ImagePanelActions;
 
-const DEFAULT_PARAMS: ImageParams = {};
-
 const INITIAL_STATE: ImagePanelState = {
   assetUpload: null,
   assetError: null,
   mode: 'generate',
   model: DEFAULT_IMAGE_MODEL,
   prompt: '',
-  params: { ...DEFAULT_PARAMS },
+  params: {},
   inputImages: [],
   maskImage: null,
   preserveList: '',
@@ -213,10 +210,6 @@ export const useImagePanelStore = create<ImagePanelStore>()(
               s.model,
               s.mode,
             ),
-          })),
-        resetParams: () =>
-          set((s) => ({
-            params: cleanImageParamsForModel(DEFAULT_PARAMS, s.model, s.mode),
           })),
 
         addInputImages: (refs) =>

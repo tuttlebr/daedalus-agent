@@ -471,11 +471,6 @@ def _page_rule(hint: str) -> dict[str, Any] | None:
     return None
 
 
-def _preferred_page(hint: str) -> str | None:
-    rule = _page_rule(hint)
-    return rule["title"] if rule else None
-
-
 _CURRENT = "Current explicit preferences"
 _SCOPE = re.compile(r"\b(?:project|task):[a-z0-9][a-z0-9_-]{0,47}(?=[\s.!?,]|$)")
 

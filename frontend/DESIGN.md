@@ -12,7 +12,7 @@ interface uses Tabler icons.
   accent color for interactive emphasis. Messages and the composer share one
   column capped at 52rem, so prose stays near 70-90 characters per line;
   tables and code scroll inside it rather than breaking words. The welcome
-  suggestions, Autonomy and the advanced settings panels share that column.
+  message, Autonomy and the advanced settings panels share that column.
   Phones omit message avatars, as in a one-to-one thread. Responses collapse
   only when they would hide a substantial part of a long answer.
 - On wider windows, content scrolls under the floating toolbar and composer.
@@ -23,10 +23,10 @@ interface uses Tabler icons.
   with room for keyboard focus.
   A scroll edge fades content into the canvas under each bar. The background
   tints fade near the top and bottom edges, so Safari's title bar, the toolbar
-  and the composer meet one flat color. Dark mode uses a dithered background to
-  smooth the two tints across large displays. Its top and bottom slices keep
-  the 8rem fade as the window resizes. After changing the palette or dark
-  wash strength, run `node scripts/generate-dark-canvas.mjs` from `frontend/`.
+  and the composer meet one flat color. To adjust the tints, edit the palette
+  and `--canvas-wash` in `styles/appearance.css`. `MaterialDither` reads these
+  values at runtime and asks its worker to paint the background at device
+  resolution, keeping the 8rem fade as the window resizes.
   Phones and keyboard layouts keep the composer below the messages.
 - Window geometry: floating panels (the sidebar, the Create inspector and a
   fullscreen document's page) keep one 8px inset from the window. On pointer devices their corners are

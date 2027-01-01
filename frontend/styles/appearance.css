@@ -642,34 +642,6 @@ svg.tabler-icon {
   background: var(--glass-selection);
   box-shadow: var(--surface-shadow);
 }
-/* Suggestions sit side by side once the rail has room for all three. */
-.chat-empty-state .chat-content-rail {
-  container-type: inline-size;
-}
-.chat-suggestions {
-  display: grid;
-  gap: 0.5rem;
-}
-@container (min-width: 36rem) {
-  .chat-suggestions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-.chat-suggestion {
-  border: 1px solid rgb(var(--separator) / 0.45);
-  border-radius: 1.25rem;
-  background: var(--bg-surface);
-  transition: transform 180ms ease;
-}
-.chat-suggestion:hover {
-  border-color: rgb(var(--border-control));
-}
-.chat-suggestion:active {
-  transform: scale(0.98);
-}
-.chat-suggestion-icon {
-  color: rgb(var(--accent));
-}
 .login-card {
   border: 1px solid var(--glass-edge);
   border-radius: 2rem;

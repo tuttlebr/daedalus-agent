@@ -56,9 +56,6 @@
   --gradient-green-subtle: none;
   --gradient-dark: none;
   --gradient-light: none;
-  --galaxy-node: var(--text-secondary);
-  --galaxy-connection: rgb(var(--palette-steel) / 0.3);
-  --galaxy-glow: var(--text-secondary);
 }
 
 /* =================================================================
@@ -259,25 +256,6 @@ html[data-app-display-mode='standalone'] .app-dialog {
 /* =================================================================
    ANIMATIONS
    ================================================================= */
-@keyframes animate-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes animate-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
 /* The caret follows the last word without adding a line to the bubble. */
 @keyframes blink {
   0%,
@@ -621,16 +599,6 @@ details div {
    Staggered fade-in animations for chat messages
    ================================================================= */
 
-/* Agent heartbeat — sweeping gradient bar */
-@keyframes heartbeat-sweep {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
 /* Breathing glow for the heartbeat dot */
 @keyframes heartbeat-breathe {
   0%,
@@ -744,13 +712,6 @@ details div {
   box-shadow: 0 20px 40px 0 rgb(var(--palette-navy) / 0.7),
     0 8px 16px 0 rgb(var(--palette-navy) / 0.5),
     inset 0 0 0 1px rgb(var(--palette-white) / 0.04);
-}
-
-/* Polished empty states */
-@layer components {
-  .empty-state {
-    @apply flex flex-col items-center justify-center p-8 text-center;
-  }
 }
 
 /* =================================================================

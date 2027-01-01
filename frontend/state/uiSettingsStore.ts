@@ -59,9 +59,6 @@ export interface UISettingsActions {
   toggleChatbar: () => void;
   setChatbarWidth: (width: number) => void;
 
-  // Intermediate Steps
-  setEnableIntermediateSteps: (enabled: boolean) => void;
-
   // Search
   setSearchTerm: (term: string) => void;
 }
@@ -119,13 +116,6 @@ export const useUISettingsStore = create<UISettingsStore>()(
           set((state) => ({ showChatbar: !state.showChatbar })),
 
         setChatbarWidth: (width) => set({ chatbarWidth: width }),
-
-        // ======================================================================
-        // Intermediate Steps
-        // ======================================================================
-
-        setEnableIntermediateSteps: (enabled) =>
-          set({ enableIntermediateSteps: enabled }),
 
         // ======================================================================
         // Search

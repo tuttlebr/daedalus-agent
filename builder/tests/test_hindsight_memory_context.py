@@ -18,7 +18,8 @@ def test_shared_page_selection_contract():
     for name, queries in json.loads(fixture.read_text()).items():
         expected = name if name != "ordinary" else None
         for query in queries:
-            assert context._preferred_page(query) == expected, query
+            rule = context._page_rule(query)
+            assert (rule["title"] if rule is not None else None) == expected, query
         hits = [
             {"id": "task"},
             {"id": "second"},

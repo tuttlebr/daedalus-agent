@@ -84,7 +84,9 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
       const raw = await client.get(
         redis.sessionKey(['api-key', created.metadata.id]),
       );
-      expect(raw).not.toContain(created.key.split('_')[2]);
+      // The base64url secret can itself contain underscores.
+      const secret = created.key.slice(`dkey_${created.metadata.id}_`.length);
+      expect(raw).not.toContain(secret);
 
       expect(await keys.verifyApiKey(created.key)).toEqual({
         username: alice,

@@ -290,77 +290,12 @@ module.exports = {
         xl: ['1.25rem', { lineHeight: '1.75rem' }],
       },
       keyframes: {
-        blink: {
-          '0%, 100%': { opacity: 1 },
-          '50%': { opacity: 0 },
-        },
-        flicker: {
-          '0%, 100%': { opacity: '1' },
-          '50%': { opacity: '0.4' },
-        },
-        glitch: {
-          '0%': { transform: 'translate(0)' },
-          '20%': { transform: 'translate(-2px, 2px)' },
-          '40%': { transform: 'translate(2px, -2px)' },
-          '60%': { transform: 'translate(-2px, -2px)' },
-          '80%': { transform: 'translate(2px, 2px)' },
-          '100%': { transform: 'translate(0)' },
-        },
-        ghost: {
-          '0%': { opacity: '0' },
-          '50%': { opacity: '1' },
-          '100%': { opacity: '0' },
-        },
-        flash: {
-          '0%': { backgroundColor: 'rgba(255, 255, 255, 0)' },
-          '50%': { backgroundColor: 'rgba(255, 255, 255, 0.5)' },
-          '100%': { backgroundColor: 'rgba(255, 255, 255, 0)' },
-        },
-        crack1: {
-          '0%': {
-            transform: 'scale(1)',
-            opacity: '1',
-          },
-          '20%': {
-            transform: 'scale(1.05)',
-            opacity: '0.8',
-          },
-          '40%': {
-            transform: 'scale(1)',
-            opacity: '0.6',
-          },
-          '60%': {
-            transform: 'scale(0.95)',
-            opacity: '0.4',
-          },
-          '80%': {
-            transform: 'scale(1)',
-            opacity: '0.2',
-          },
-          '100%': {
-            transform: 'scale(1)',
-            opacity: '0',
-          },
-        },
-        darken: {
-          '0%': { backgroundColor: 'rgba(0, 0, 0, 0)' },
-          '100%': { backgroundColor: 'rgba(0, 0, 0, 0.7)' },
-        },
-        crack: {
-          '0%': { backgroundSize: '100%', opacity: '1' },
-          '50%': { backgroundSize: '120%', opacity: '1' },
-          '100%': { backgroundSize: '100%', opacity: '0' },
-        },
         loadingBar: {
           '0%': { transform: 'translateX(-100%)' },
           '50%': { transform: 'translateX(0%)' },
           '100%': { transform: 'translateX(100%)' },
         },
         // SRD Animation Keyframes
-        'heartbeat-sweep': {
-          '0%': { backgroundPosition: '-100% 0' },
-          '100%': { backgroundPosition: '200% 0' },
-        },
         'heartbeat-breathe': {
           '0%, 100%': { transform: 'scale(1)', opacity: '0.4' },
           '50%': { transform: 'scale(1.3)', opacity: '1' },
@@ -369,27 +304,9 @@ module.exports = {
           from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
-        'morph-out': {
-          from: { opacity: '1', transform: 'translateY(0)' },
-          to: { opacity: '0', transform: 'translateY(8px)' },
-        },
-        'slide-panel-in': {
-          from: { transform: 'translateX(-100%)' },
-          to: { transform: 'translateX(0)' },
-        },
-        'slide-panel-out': {
-          from: { transform: 'translateX(0)' },
-          to: { transform: 'translateX(-100%)' },
-        },
         'scale-in': {
           from: { opacity: '0', transform: 'scale(0.95)' },
           to: { opacity: '1', transform: 'scale(1)' },
-        },
-        'galaxy-float': {
-          '0%, 100%': { transform: 'translate(0, 0)' },
-          '25%': { transform: 'translate(10px, -10px)' },
-          '50%': { transform: 'translate(-5px, 15px)' },
-          '75%': { transform: 'translate(-15px, -5px)' },
         },
         shake: {
           '0%, 100%': { transform: 'translateX(0)' },
@@ -398,23 +315,11 @@ module.exports = {
         },
       },
       animation: {
-        blink: 'blink 1s step-start infinite',
-        flicker: 'flicker 1.5s infinite',
-        glitch: 'glitch 1s infinite',
-        ghost: 'ghost 3s ease-in-out infinite',
-        flash: 'flash 0.5s ease-in-out',
-        crack: 'crack 0.6s ease-in-out forwards',
-        darken: 'darken 1s forwards',
         loadingBar: 'loadingBar 2s ease-in-out infinite',
         // SRD Animations
-        'heartbeat-sweep': 'heartbeat-sweep 1.8s ease-in-out infinite',
         'heartbeat-breathe': 'heartbeat-breathe 2s ease-in-out infinite',
         'morph-in': 'morph-in 0.3s ease-out forwards',
-        'morph-out': 'morph-out 0.2s ease-in forwards',
-        'slide-panel-in': 'slide-panel-in 0.3s ease-out forwards',
-        'slide-panel-out': 'slide-panel-out 0.2s ease-in forwards',
         'scale-in': 'scale-in 0.2s ease-out forwards',
-        'galaxy-float': 'galaxy-float 20s ease-in-out infinite',
         shake: 'shake 0.5s ease-in-out',
       },
     },

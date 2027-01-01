@@ -5,7 +5,6 @@ import os
 from typing import Annotated
 
 from daedalus_runtime.tools import (
-    LLMFramework,
     ToolConfig,
     ToolDefinition,
     ToolRegistry,
@@ -199,10 +198,7 @@ async def domain_retriever_function(
             if retriever is not None:
                 return retriever
 
-            embedder = await builder.get_embedder(
-                config.embedding_model,
-                wrapper_type=LLMFramework.LANGCHAIN,
-            )
+            embedder = await builder.get_embedder(config.embedding_model)
             # pymilvus constructs channels and may perform connection setup in
             # its synchronous constructor. Keep that work off the event loop.
             milvus_client = await asyncio.to_thread(

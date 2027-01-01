@@ -309,10 +309,6 @@ async def export(root, revision):
         )
         + "\n"
     )
-    (root / "resources/embeddings.json").write_text(
-        json.dumps({"configuration_schema": payload["configuration_schema"]}, indent=2)
-        + "\n"
-    )
     print(
         {
             key: len(payload[key])

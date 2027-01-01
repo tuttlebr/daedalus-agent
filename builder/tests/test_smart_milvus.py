@@ -488,7 +488,7 @@ class TestAsyncMilvusCalls:
                 return [0.1, 0.2]
 
         class FakeBuilder:
-            async def get_embedder(self, name, *, wrapper_type=None):
+            async def get_embedder(self, name):
                 assert name == "embedder"
                 return RecordingEmbedder()
 

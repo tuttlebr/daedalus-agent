@@ -1,17 +1,4 @@
 /* ----------------------------------------------------------------
-   Agent Heartbeat: Streaming indicator sweep bar
-   A horizontal gradient sweep that loops during agent activity.
-   ---------------------------------------------------------------- */
-@keyframes heartbeat-sweep {
-  0% {
-    background-position: -100% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-/* ----------------------------------------------------------------
    Agent Heartbeat: Breathing dot indicator
    Scale + opacity pulse on the status dot during streaming.
    ---------------------------------------------------------------- */
@@ -39,41 +26,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-/* ----------------------------------------------------------------
-   Morph Out: Exit animation for dismissed content
-   ---------------------------------------------------------------- */
-@keyframes morph-out {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-/* ----------------------------------------------------------------
-   Slide Panel: Sidebar slide in/out from left
-   ---------------------------------------------------------------- */
-@keyframes slide-panel-in {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes slide-panel-out {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-100%);
   }
 }
 
@@ -114,25 +66,6 @@
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-/* ----------------------------------------------------------------
-   Galaxy Float: Gentle parallax drift for login particles
-   ---------------------------------------------------------------- */
-@keyframes galaxy-float {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-  25% {
-    transform: translate(10px, -10px);
-  }
-  50% {
-    transform: translate(-5px, 15px);
-  }
-  75% {
-    transform: translate(-15px, -5px);
   }
 }
 
@@ -189,8 +122,6 @@
 /* ================================================================
    UTILITY CLASSES
    ================================================================ */
-
-/* Heartbeat sweep variants */
 
 .animate-heartbeat-breathe {
   animation: heartbeat-breathe 2s ease-in-out infinite;

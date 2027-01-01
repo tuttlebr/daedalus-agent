@@ -35,7 +35,6 @@ class PhaseTiming:
         self.metadata: dict[str, Any] = {}
         self.set_metadata(**(metadata or {}))
         self._started = 0.0
-        self._manager = None
         self._start = None
 
     def set_metadata(self, **metadata: Any) -> None:

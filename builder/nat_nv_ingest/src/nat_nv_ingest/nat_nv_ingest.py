@@ -16,7 +16,6 @@ from typing import Any, Literal, TypedDict
 import redis
 import urllib3
 from daedalus_runtime.tools import (
-    LLMFramework,
     ToolConfig,
     ToolDefinition,
     ToolRegistry,
@@ -2654,10 +2653,7 @@ async def nv_ingest_function(
                 if "retriever" not in _retrieval_client_cache:
                     from smart_milvus.smart_milvus_function import MilvusRetriever
 
-                    embedder = await builder.get_embedder(
-                        config.embedder_name,
-                        wrapper_type=LLMFramework.LANGCHAIN,
-                    )
+                    embedder = await builder.get_embedder(config.embedder_name)
                     milvus_client = _retrieval_client_cache.get("milvus")
                     if milvus_client is None:
                         milvus_client = await asyncio.to_thread(
