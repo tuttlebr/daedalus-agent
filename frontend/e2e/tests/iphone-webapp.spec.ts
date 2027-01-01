@@ -1,4 +1,4 @@
-import { branding } from '../../generated/branding';
+import { expectTouchIcon } from '../helpers/branding';
 import {
   assertFits,
   closeAppSettings,
@@ -13,6 +13,20 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 test.use({ serviceWorkers: 'block' });
+
+test.describe('Home Screen icon in the initial document', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the wing is embedded even when Safari cannot fetch icons', async ({
+    page,
+  }) => {
+    await page.route('**/*.png*', (route) => route.abort());
+    for (const path of ['/', '/login']) {
+      await page.goto(path);
+      await expectTouchIcon(page, 'light');
+    }
+  });
+});
 
 test('Safari can discover the wing without a session, worker or React', async ({
   page,
@@ -31,14 +45,19 @@ test('Safari can discover the wing without a session, worker or React', async ({
   }
 
   await page.route('**/_next/static/**/*.js*', (route) => route.abort());
+  await page.route('**/*.png*', (route) => route.abort());
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/login');
-  const icon = page.locator('link[rel="apple-touch-icon"]');
-  await expect(icon).toHaveAttribute('sizes', '180x180');
-  await expect(icon).toHaveAttribute(
-    'href',
-    branding.assets['/apple-touch-icon-dark.png'],
-  );
+  await expectTouchIcon(page, 'dark');
+  const dimensions = await page
+    .locator('link[rel="apple-touch-icon"]')
+    .evaluate(async (link: HTMLLinkElement) => {
+      const image = new Image();
+      image.src = link.href;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    });
+  expect(dimensions).toEqual([180, 180]);
   await page.evaluate(() =>
     localStorage.setItem(
       'ui-settings',
@@ -46,10 +65,7 @@ test('Safari can discover the wing without a session, worker or React', async ({
     ),
   );
   await page.reload();
-  await expect(icon).toHaveAttribute(
-    'href',
-    branding.assets['/apple-touch-icon.png'],
-  );
+  await expectTouchIcon(page, 'light');
 });
 
 // These sizes also cover newer models sharing the same CSS screen dimensions.

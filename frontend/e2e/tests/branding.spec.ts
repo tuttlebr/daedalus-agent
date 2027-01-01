@@ -1,4 +1,5 @@
 import { branding } from '../../generated/branding';
+import { expectTouchIcon } from '../helpers/branding';
 
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -18,10 +19,7 @@ test('upgrades old icon caches and uses versioned branding online and offline', 
     'href',
     branding.manifest,
   );
-  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
-    'href',
-    branding.assets['/apple-touch-icon.png'],
-  );
+  await expectTouchIcon(page, 'light');
 
   // Seed the two buckets used by the previous release, then reinstall the
   // production worker to exercise activation and cache migration in a browser.

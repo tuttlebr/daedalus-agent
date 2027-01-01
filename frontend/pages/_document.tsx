@@ -1,9 +1,17 @@
 import { Head, Html, Main, NextScript } from 'next/document';
 
 import { branding } from '@/generated/branding';
+import { readFileSync } from 'node:fs';
 
-const lightIcon = branding.assets['/apple-touch-icon.png'];
-const darkIcon = branding.assets['/apple-touch-icon-dark.png'];
+// The iOS Home Screen sheet can show a monogram even when Safari can fetch
+// the PNG. Embed the generated icons in the server-rendered document so the
+// sheet needs no network request, session or service worker.
+function touchIcon(file: string) {
+  return `data:image/png;base64,${readFileSync(file, 'base64')}`;
+}
+
+const lightIcon = touchIcon('public/apple-touch-icon.png');
+const darkIcon = touchIcon('public/apple-touch-icon-dark.png');
 
 export default function Document() {
   return (
@@ -15,7 +23,6 @@ export default function Document() {
           type="image/png"
           sizes="180x180"
           href={lightIcon}
-          data-light={lightIcon}
           data-dark={darkIcon}
         />
         <link
@@ -80,7 +87,10 @@ export default function Document() {
             document.documentElement.classList.toggle('dark', dark);
             document.documentElement.dataset.theme = dark ? 'dark' : 'light';
             var icon = document.querySelector('link[rel="apple-touch-icon"]');
-            if (dark && icon) icon.href = icon.dataset.dark;
+            if (icon) {
+              icon.dataset.light = icon.href;
+              if (dark) icon.href = icon.dataset.dark;
+            }
             var canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
             if (canvas) {
               document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {

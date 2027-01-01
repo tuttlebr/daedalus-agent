@@ -283,17 +283,19 @@ and service worker. URLs use `?v=<content hash>`; no manual version increment is
 needed. The manifest URL changes with its contents while its app identity stays
 stable.
 
-The build also uses `public/favicon.png` to generate two opaque 180 × 180
-Apple touch icons. The page offers Safari one icon for the selected appearance.
-System follows the device, while Light and Dark use the saved choice. Direct
+The build uses `public/favicon.png` to generate two opaque 180 × 180 Apple
+touch icons. `pages/_document.tsx` embeds the PNGs in the HTML so the iOS
+Home Screen installer can read the wing without fetching an image. The single
+`apple-touch-icon` link starts with the light icon. Before React loads, the
+page selects the saved appearance or follows the device. `useTheme` keeps
+that link current when the appearance changes. The manifest and direct
 requests for `/apple-touch-icon.png` or `/apple-touch-icon-precomposed.png`
-receive the light icon without a session or a service worker.
+still use the light PNG.
 
 To check an iPhone installation, open Daedalus in Safari over trusted HTTPS.
 Choose the appearance, then use Share → Add to Home Screen. Check for the wing
-in the preview. If Safari shows a letter, verify that both root URLs load an
-image without a certificate warning or sign-in redirect. iOS controls the
-installed icon and may retain the original until you add the web app again.
+in the preview and on the Home Screen. If an old installation still shows a
+letter, add a second copy and verify it before removing the old one.
 
 During an already-running development session, run `npm run branding` after
 replacing an icon (or restart the dev server). Keep the generated source changes

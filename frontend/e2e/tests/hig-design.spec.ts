@@ -1,4 +1,4 @@
-import { branding } from '../../generated/branding';
+import { expectTouchIcon } from '../helpers/branding';
 import {
   openApp,
   openAdvancedSettings,
@@ -446,10 +446,7 @@ test('appearance follows the system, respects an override, and persists', async 
       );
   await page.emulateMedia({ colorScheme: 'light' });
   await openApp(page);
-  const icon = page.locator('link[rel="apple-touch-icon"]');
-  const lightIcon = branding.assets['/apple-touch-icon.png'];
-  const darkIcon = branding.assets['/apple-touch-icon-dark.png'];
-  await expect(icon).toHaveAttribute('href', lightIcon);
+  await expectTouchIcon(page, 'light');
   await expect(page.locator('html')).not.toHaveClass(/dark/);
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
@@ -457,7 +454,7 @@ test('appearance follows the system, respects an override, and persists', async 
   );
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await expect(icon).toHaveAttribute('href', darkIcon);
+  await expectTouchIcon(page, 'dark');
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
     'rgb(22, 29, 39)',
@@ -466,10 +463,10 @@ test('appearance follows the system, respects an override, and persists', async 
   await openAppSettings(page);
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
   await expect(page.locator('html')).not.toHaveClass(/dark/);
-  await expect(icon).toHaveAttribute('href', lightIcon);
+  await expectTouchIcon(page, 'light');
   await page.reload();
   await expect(page.locator('html')).not.toHaveClass(/dark/);
-  await expect(icon).toHaveAttribute('href', lightIcon);
+  await expectTouchIcon(page, 'light');
   // An explicit choice applies to both tags, whatever the system appearance.
   await expect
     .poll(themeColors)
@@ -477,9 +474,9 @@ test('appearance follows the system, respects an override, and persists', async 
   await page.emulateMedia({ colorScheme: 'light' });
   await openAppSettings(page);
   await page.getByRole('radio', { name: 'Dark', exact: true }).check();
-  await expect(icon).toHaveAttribute('href', darkIcon);
+  await expectTouchIcon(page, 'dark');
   await page.getByRole('radio', { name: 'System', exact: true }).check();
-  await expect(icon).toHaveAttribute('href', lightIcon);
+  await expectTouchIcon(page, 'light');
 });
 
 async function expectDevicePixels(canvas: Locator) {
