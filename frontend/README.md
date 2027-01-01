@@ -283,6 +283,18 @@ and service worker. URLs use `?v=<content hash>`; no manual version increment is
 needed. The manifest URL changes with its contents while its app identity stays
 stable.
 
+The build also uses `public/favicon.png` to generate two opaque 180 × 180
+Apple touch icons. The page offers Safari one icon for the selected appearance.
+System follows the device, while Light and Dark use the saved choice. Direct
+requests for `/apple-touch-icon.png` or `/apple-touch-icon-precomposed.png`
+receive the light icon without a session or a service worker.
+
+To check an iPhone installation, open Daedalus in Safari over trusted HTTPS.
+Choose the appearance, then use Share → Add to Home Screen. Check for the wing
+in the preview. If Safari shows a letter, verify that both root URLs load an
+image without a certificate warning or sign-in redirect. iOS controls the
+installed icon and may retain the original until you add the web app again.
+
 During an already-running development session, run `npm run branding` after
 replacing an icon (or restart the dev server). Keep the generated source changes
 with the PNG changes in Git. Do not edit the generated map or worker branding
@@ -292,9 +304,8 @@ The worker moves to a new precache when branding changes, revalidates legacy
 icon URLs, and refreshes entries in the same cache it reads. Content-hashed
 `/_next/static/` assets are served cache-first without revalidation; a worker
 restarted by the browser finds the installed app-shell chunks from the precache
-itself, so the offline shell keeps its scripts. Browser pages use
-the new URLs on their next load after deployment. Installed home-screen icons
-also depend on the operating system's manifest/icon refresh schedule.
+itself, so the offline shell keeps its scripts. Browser pages use the new URLs
+on their next load after deployment.
 
 ## Important Environment Variables
 

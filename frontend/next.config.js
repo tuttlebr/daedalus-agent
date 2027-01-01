@@ -29,10 +29,15 @@ const nextConfig = {
       transform: '@tabler/icons-react/dist/esm/icons/{{member}}',
     },
   },
-  // OpenAI/Anthropic compatible paths. The handlers answer 404 unless the
-  // operator enables them with DAEDALUS_COMPAT_API_ENABLED.
   async rewrites() {
     return [
+      // Some Apple clients still probe the precomposed name first.
+      {
+        source: '/apple-touch-icon-precomposed.png',
+        destination: '/apple-touch-icon.png',
+      },
+      // OpenAI/Anthropic compatible paths. The handlers answer 404 unless the
+      // operator enables them with DAEDALUS_COMPAT_API_ENABLED.
       {
         source: '/v1/chat/completions',
         destination: '/api/v1/chat/completions',
@@ -110,7 +115,7 @@ module.exports = (phase) => {
   // Generate before compilation, including Docker builds. Production startup
   // must keep the manifest/worker consistent with the already-compiled pages.
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
-    generateBranding(__dirname);
+    return generateBranding(__dirname).then(() => nextConfig);
   }
   return nextConfig;
 };

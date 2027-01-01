@@ -1,3 +1,4 @@
+import { branding } from '../../generated/branding';
 import {
   openApp,
   openAdvancedSettings,
@@ -445,6 +446,10 @@ test('appearance follows the system, respects an override, and persists', async 
       );
   await page.emulateMedia({ colorScheme: 'light' });
   await openApp(page);
+  const icon = page.locator('link[rel="apple-touch-icon"]');
+  const lightIcon = branding.assets['/apple-touch-icon.png'];
+  const darkIcon = branding.assets['/apple-touch-icon-dark.png'];
+  await expect(icon).toHaveAttribute('href', lightIcon);
   await expect(page.locator('html')).not.toHaveClass(/dark/);
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
@@ -452,6 +457,7 @@ test('appearance follows the system, respects an override, and persists', async 
   );
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(icon).toHaveAttribute('href', darkIcon);
   await expect(page.locator('body')).toHaveCSS(
     'background-color',
     'rgb(22, 29, 39)',
@@ -460,12 +466,20 @@ test('appearance follows the system, respects an override, and persists', async 
   await openAppSettings(page);
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
   await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await expect(icon).toHaveAttribute('href', lightIcon);
   await page.reload();
   await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await expect(icon).toHaveAttribute('href', lightIcon);
   // An explicit choice applies to both tags, whatever the system appearance.
   await expect
     .poll(themeColors)
     .toEqual(['rgb(255 255 255)', 'rgb(255 255 255)']);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openAppSettings(page);
+  await page.getByRole('radio', { name: 'Dark', exact: true }).check();
+  await expect(icon).toHaveAttribute('href', darkIcon);
+  await page.getByRole('radio', { name: 'System', exact: true }).check();
+  await expect(icon).toHaveAttribute('href', lightIcon);
 });
 
 async function expectDevicePixels(canvas: Locator) {

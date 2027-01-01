@@ -4,6 +4,8 @@
 const BRANDING = {
   "assets": {
     "/favicon.png": "/favicon.png?v=43e6b4979f3e136e",
+    "/apple-touch-icon.png": "/apple-touch-icon.png?v=4227c25d7715de6c",
+    "/apple-touch-icon-dark.png": "/apple-touch-icon-dark.png?v=0e59071a47028544",
     "/icons/icon-120x120.png": "/icons/icon-120x120.png?v=b215ac1a88dbbad1",
     "/icons/icon-144x144.png": "/icons/icon-144x144.png?v=5ba7912d63634efb",
     "/icons/icon-152x152.png": "/icons/icon-152x152.png?v=fa89e79bd958a483",
@@ -17,8 +19,8 @@ const BRANDING = {
     "/icons/icon-72x72.png": "/icons/icon-72x72.png?v=fe0003e4b0c55ce2",
     "/icons/icon-96x96.png": "/icons/icon-96x96.png?v=70ff6d5181094bbf"
   },
-  "manifest": "/manifest.json?v=68c7a63bcced4735",
-  "version": "ca3fac5cda1fd578"
+  "manifest": "/manifest.json?v=4e834b42ef922038",
+  "version": "7b229613a4877b08"
 };
 // END GENERATED BRANDING
 const CACHE_NAME = `daedalus-v3-${BRANDING.version}`;

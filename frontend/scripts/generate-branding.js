@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const sharp = require('sharp');
 
 const BLOCK_START = '// BEGIN GENERATED BRANDING';
 const BLOCK_END = '// END GENERATED BRANDING';
@@ -12,15 +13,33 @@ function hash(content) {
 }
 
 function writeIfChanged(file, content) {
-  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === content) return;
+  if (fs.existsSync(file) && fs.readFileSync(file).equals(Buffer.from(content)))
+    return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
 }
 
-function generateBranding(root = path.join(__dirname, '..')) {
+// Safari may request the root icon without consulting the page or its worker.
+// Keep the wing clear of the system mask and give it an opaque background.
+const touchIcons = {
+  '/apple-touch-icon.png': '#eff3f3',
+  '/apple-touch-icon-dark.png': '#161d27',
+};
+
+async function generateBranding(root = path.join(__dirname, '..')) {
   const publicDir = path.join(root, 'public');
+  for (const [file, background] of Object.entries(touchIcons)) {
+    const icon = await sharp(path.join(publicDir, 'favicon.png'))
+      .resize(144, 144)
+      .flatten({ background })
+      .extend({ top: 18, right: 18, bottom: 18, left: 18, background })
+      .png()
+      .toBuffer();
+    writeIfChanged(path.join(publicDir, file), icon);
+  }
   const files = [
     '/favicon.png',
+    ...Object.keys(touchIcons),
     ...fs
       .readdirSync(path.join(publicDir, 'icons'))
       .filter((file) => file.endsWith('.png'))

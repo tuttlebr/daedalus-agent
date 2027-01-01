@@ -2,6 +2,9 @@ import { Head, Html, Main, NextScript } from 'next/document';
 
 import { branding } from '@/generated/branding';
 
+const lightIcon = branding.assets['/apple-touch-icon.png'];
+const darkIcon = branding.assets['/apple-touch-icon-dark.png'];
+
 export default function Document() {
   return (
     <Html lang="en">
@@ -9,8 +12,11 @@ export default function Document() {
         {/* Icons */}
         <link
           rel="apple-touch-icon"
+          type="image/png"
           sizes="180x180"
-          href={branding.assets['/icons/icon-180x180.png']}
+          href={lightIcon}
+          data-light={lightIcon}
+          data-dark={darkIcon}
         />
         <link
           rel="icon"
@@ -73,6 +79,8 @@ export default function Document() {
             var dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
             document.documentElement.classList.toggle('dark', dark);
             document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+            var icon = document.querySelector('link[rel="apple-touch-icon"]');
+            if (dark && icon) icon.href = icon.dataset.dark;
             var canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
             if (canvas) {
               document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {

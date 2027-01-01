@@ -20,7 +20,7 @@ test('upgrades old icon caches and uses versioned branding online and offline', 
   );
   await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
     'href',
-    branding.assets['/icons/icon-180x180.png'],
+    branding.assets['/apple-touch-icon.png'],
   );
 
   // Seed the two buckets used by the previous release, then reinstall the
@@ -58,6 +58,12 @@ test('upgrades old icon caches and uses versioned branding online and offline', 
   expect(manifestResponse.ok()).toBeTruthy();
   const manifest = await manifestResponse.json();
   expect(manifest.id).toBe('/daedalus-v2');
+  expect(manifest.icons).toContainEqual(
+    expect.objectContaining({
+      sizes: '180x180',
+      src: branding.assets['/apple-touch-icon.png'],
+    }),
+  );
   for (const icon of [...manifest.icons, ...manifest.shortcuts[0].icons]) {
     expect(icon.src).toEqual(
       branding.assets[icon.src.split('?')[0] as keyof typeof branding.assets],

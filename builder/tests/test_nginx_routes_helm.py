@@ -216,6 +216,22 @@ def _location_read_timeout(conf: str, location: str) -> int:
     return int(timeout.group(1))
 
 
+def test_apple_icon_names_revalidate_before_the_immutable_png_rule():
+    for conf in (_nginx_conf(), (ROOT / "nginx/conf.d/frontend.conf").read_text()):
+        rules = re.findall(r"location (~\*? \S+) \{", conf)
+        for name in (
+            "apple-touch-icon",
+            "apple-touch-icon-dark",
+            "apple-touch-icon-precomposed",
+        ):
+            first = next(
+                rule for rule in rules if re.search(rule.split()[1], f"/{name}.png")
+            )
+            block = _location(conf, first)
+            assert 'add_header Cache-Control "public, no-cache"' in block
+            assert "immutable" not in block
+
+
 @pytest.mark.parametrize("image_volume", [False, True])
 def test_nginx_keeps_a_ready_gateway_unless_sharing_the_image_volume(image_volume):
     resources = render(f"nginx.imageVolume.enabled={str(image_volume).lower()}")

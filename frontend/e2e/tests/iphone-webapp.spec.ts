@@ -1,3 +1,4 @@
+import { branding } from '../../generated/branding';
 import {
   assertFits,
   closeAppSettings,
@@ -12,6 +13,44 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 test.use({ serviceWorkers: 'block' });
+
+test('Safari can discover the wing without a session, worker or React', async ({
+  page,
+  request,
+}) => {
+  for (const path of [
+    '/apple-touch-icon.png',
+    '/apple-touch-icon-precomposed.png',
+  ]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toContain('image/png');
+    expect(await response.body()).toEqual(
+      readFileSync('public/apple-touch-icon.png'),
+    );
+  }
+
+  await page.route('**/_next/static/**/*.js*', (route) => route.abort());
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/login');
+  const icon = page.locator('link[rel="apple-touch-icon"]');
+  await expect(icon).toHaveAttribute('sizes', '180x180');
+  await expect(icon).toHaveAttribute(
+    'href',
+    branding.assets['/apple-touch-icon-dark.png'],
+  );
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'ui-settings',
+      JSON.stringify({ state: { lightMode: 'light' } }),
+    ),
+  );
+  await page.reload();
+  await expect(icon).toHaveAttribute(
+    'href',
+    branding.assets['/apple-touch-icon.png'],
+  );
+});
 
 // These sizes also cover newer models sharing the same CSS screen dimensions.
 const phones = [

@@ -29,6 +29,12 @@ export function useTheme() {
       const dark = mode === 'dark' || (mode === 'system' && media.matches);
       document.documentElement.classList.toggle('dark', dark);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      // Offer Safari one unambiguous icon when the user opens the share sheet.
+      const icon = document.querySelector<HTMLLinkElement>(
+        'link[rel="apple-touch-icon"]',
+      );
+      const href = icon?.dataset[dark ? 'dark' : 'light'];
+      if (icon && href && icon.getAttribute('href') !== href) icon.href = href;
       setIsDark(dark);
       const color = getComputedStyle(document.documentElement)
         .getPropertyValue('--bg-canvas')
