@@ -1,0 +1,5 @@
+apiVersion: v2
+name: connector-k1
+description: Private permission service for one reviewed Kubernetes status binding
+type: application
+version: 0.1.0
