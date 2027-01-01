@@ -24,12 +24,12 @@ images:
   backend:
     repository: daedalus.ddns.me:5050/btuttle/daedalus
     tag: backend-memory-a9b5f740-25bd218f7f08
-    digest: 'sha256:a42ea8c42095aee443a7848a83f8b526d28de279d123e6754e11cd649c8f82e4'
+    digest: 'sha256:e1d37271a3e5f1be8b41928a40b79da25049ff68910e70a2f6eebf4c10cab4eb'
     pullPolicy: Always
   frontend:
     repository: daedalus.ddns.me:5050/btuttle/daedalus
     tag: frontend-busybox-r32-f43c32e3f167
-    digest: 'sha256:f43c32e3f1678fbcef37e599402fc50e67f710d54bf23103500e22b0dc919459'
+    digest: 'sha256:21d30c301db43e76605d176a1d3df0d0c592fb5f27f0c6d231989ee877789b6b'
     pullPolicy: Always
   nginx:
     # Repository-owned rebuild of the upstream unprivileged nginx slim image
