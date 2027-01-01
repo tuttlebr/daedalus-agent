@@ -83,6 +83,7 @@ impl Executions {
         body: Execute,
         args: Value,
         token: String,
+        scope: authorization::ApprovalScope,
     ) -> Result<(String, watch::Receiver<Value>), ()> {
         let mut records = self.0.lock().unwrap();
         records.retain(|_, record| {
@@ -97,7 +98,7 @@ impl Executions {
         let guard = ExecutionGuard(sender.clone());
         let task = tokio::spawn(async move {
             let _guard = guard;
-            let emit = Emitter::Execution(sender.clone());
+            let emit = Emitter::Execution(sender.clone(), scope);
             let result = tokio::time::timeout(
                 Duration::from_secs(1800),
                 mcp.call(
@@ -283,6 +284,7 @@ pub async fn execute(
         Ok(user) => user,
         Err(response) => return *response,
     };
+    let scope = authorization::ApprovalScope::from_headers(request.headers(), &request_id);
     let token =
         crate::preparation::header(request.headers(), "x-daedalus-approval-token").to_string();
     let bytes = match to_bytes(request.into_body(), 32 * 1024 * 1024).await {
@@ -324,6 +326,7 @@ pub async fn execute(
     if let Err(error) = mcp
         .approvals
         .validate(
+            &scope,
             &user,
             &token,
             &body.server_name,
@@ -338,7 +341,10 @@ pub async fn execute(
         }
         return detail(409, "Exact MCP approval credential is missing or invalid");
     }
-    let (id, mut status) = match app.executions.start(mcp, user, body, arguments, token) {
+    let (id, mut status) = match app
+        .executions
+        .start(mcp, user, body, arguments, token, scope)
+    {
         Ok(record) => record,
         Err(_) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response();

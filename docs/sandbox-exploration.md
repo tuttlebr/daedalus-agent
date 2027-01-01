@@ -12,12 +12,13 @@ fallback between the services.
 
 ## Isolate the Agent loop
 
-The chart and site example run the Rust loop in the backend by default.
-That process holds the service credentials and parses model responses. This
-avoids starting a sandbox and waiting for its deletion on every turn. Tool
-authorization, command isolation, offline previews and v2 experiments work
-in either mode. Enable a separate worker to isolate model-directed decisions
-from the process holding credentials.
+The site values select one offline OpenShell worker per run. The base chart
+and local chat keep the loop in the backend. In isolated mode the host narrows
+initial and discovered tools to the task, checks each invocation and rejects
+provider-hosted tools and references to external model state. It verifies the
+exact renderer output or pending approval before forwarding a delivery event.
+Only the host can send an OAuth prompt. This split keeps credentials out of
+the loop. It does not narrow the deployment credentials held by the host.
 
 Upgrade clients first. Rust, the Python adapter and the briefing renderer accept
 both `openshell` and `bubblewrap` on v1 discovery. Retain the existing v1 URL,

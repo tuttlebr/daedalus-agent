@@ -839,15 +839,28 @@ impl Mcp {
             bail!(FailureClass::Validation);
         }
         let annotations = serde_json::to_value(&tool.annotations)?;
-        let gate = if matches!(emit, Emitter::Execution(_)) {
-            let (_, digest) = crate::authorization::canonical(args).context(FailureClass::Value)?;
-            self.approvals
-                .consume(user, token, name, tool_name, &digest)
-                .await
-        } else {
-            self.approvals
-                .gate(user, token, name, tool_name, args, &annotations, background)
-                .await
+        let gate = match emit {
+            Emitter::Execution(_, scope) => {
+                let (_, digest) =
+                    crate::authorization::canonical(args).context(FailureClass::Value)?;
+                self.approvals
+                    .consume(scope, user, token, name, tool_name, &digest)
+                    .await
+            }
+            Emitter::Chat(_, scope) => {
+                self.approvals
+                    .gate(
+                        scope,
+                        user,
+                        token,
+                        name,
+                        tool_name,
+                        args,
+                        &annotations,
+                        background,
+                    )
+                    .await
+            }
         };
         if let Gate::Denied(reason, terminal) = gate {
             // Only a pending approval ends the run at that boundary. A

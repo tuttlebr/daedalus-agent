@@ -107,10 +107,10 @@ retrieval:
       - semianalysis
       - mentalhealth
 
-# Run the model loop in the backend. Commands and experiments still use
-# OpenShell. Enabling a separate loop requires a matching worker and Secret.
+# Install the matching worker in the Sandbox broker before deploying this site.
+# Provider and connector credentials stay on the host.
 agentWorker:
-  enabled: false
+  enabled: true
   secret: openshell-agent
 
 backend:

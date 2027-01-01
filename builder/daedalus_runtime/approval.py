@@ -475,6 +475,10 @@ def _create_mcp_approval_marker(
     """Persist the gate-owned exact call and return an opaque UI marker."""
 
     from nat_helpers.approval_context import register_approval_marker
+    from nat_helpers.identity import (
+        request_id_from_context_or_none,
+        trusted_request_header_from_context,
+    )
     from user_interaction.approval_tokens import (
         create_pending_mcp_approval,
         make_redis_client,
@@ -488,6 +492,7 @@ def _create_mcp_approval_marker(
         target=target,
         canonical_arguments=canonical_arguments,
     )
+    job_id = request_id_from_context_or_none()
     pending = create_pending_mcp_approval(
         make_redis_client(os.getenv("APPROVAL_REDIS_URL")),
         user_id=user_id,
@@ -497,6 +502,10 @@ def _create_mcp_approval_marker(
         server_name=server_name,
         tool_name=tool_name,
         arguments_json=canonical_arguments,
+        job_id=job_id or "",
+        conversation_id=(
+            trusted_request_header_from_context("x-conversation-id") if job_id else ""
+        ),
     )
     marker = _encode_mcp_approval_marker(
         {

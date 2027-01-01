@@ -8,8 +8,14 @@ import {
   McpApprovalDecisionError,
   resolveMcpApprovalDecision,
 } from '@/server/chat/mcpApproval';
+import { readConversationSnapshotForUser } from '@/server/session/conversationStore';
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/server/session/conversationStore', () => ({
+  readConversationSnapshotForUser: vi.fn(),
+}));
+const origin = { conversationId: 'original-chat' };
 
 class FakeRedis {
   store = new Map<string, string>();
@@ -28,16 +34,11 @@ class FakeRedis {
     ...args: Array<string | number>
   ): Promise<number> {
     const values = args.map(String);
-    if (keyCount === 1) {
-      const [pendingKey, expectedRaw] = values;
-      if (this.store.get(pendingKey) !== expectedRaw) return 0;
-      this.store.delete(pendingKey);
-      return 1;
-    }
-    const [pendingKey, tokenKey, expectedRaw, tokenPayload] = values;
+    const [pendingKey, , , tokenKey] = values;
+    const [expectedRaw, , , tokenPayload] = values.slice(keyCount);
     if (this.store.get(pendingKey) !== expectedRaw) return 0;
     this.store.delete(pendingKey);
-    this.store.set(tokenKey, tokenPayload);
+    if (keyCount === 4) this.store.set(tokenKey, tokenPayload);
     return 1;
   }
 }
@@ -69,25 +70,37 @@ function pendingPayload(): string {
 
 describe('button-based MCP approval handoff', () => {
   let redis: FakeRedis;
+  const markerPayload = {
+    version: 1,
+    requestId,
+    serverName: 'docs_mcp_server',
+    toolName: 'update_doc',
+    target: 'doc-1',
+    summary: 'Update Google document doc-1 (1 KiB payload)',
+    argumentsSha256,
+  };
+  const encoded = Buffer.from(JSON.stringify(markerPayload)).toString(
+    'base64url',
+  );
 
   beforeEach(() => {
+    const current = {
+      messages: [
+        {
+          role: 'assistant',
+          content: `<!--daedalus-mcp-approval:${encoded}-->`,
+        },
+      ],
+    };
+    vi.mocked(readConversationSnapshotForUser).mockResolvedValue({
+      current,
+      raw: JSON.stringify(current),
+    });
     redis = new FakeRedis();
     redis.store.set(pendingKey, pendingPayload());
   });
 
   it('parses only the compact structured marker', () => {
-    const markerPayload = {
-      version: 1,
-      requestId,
-      serverName: 'docs_mcp_server',
-      toolName: 'update_doc',
-      target: 'doc-1',
-      summary: 'Update Google document doc-1 (1 KiB payload)',
-      argumentsSha256,
-    };
-    const encoded = Buffer.from(JSON.stringify(markerPayload)).toString(
-      'base64url',
-    );
     expect(
       parseMcpApprovalMarker(`<!--daedalus-mcp-approval:${encoded}-->`),
     ).toEqual(markerPayload);
@@ -125,6 +138,7 @@ describe('button-based MCP approval handoff', () => {
       requestId,
       'approved',
       userId,
+      origin,
       redis as any,
     );
 
@@ -196,6 +210,7 @@ describe('button-based MCP approval handoff', () => {
         requestId,
         'approved',
         ` ${userId}`,
+        origin,
         redis as any,
       ),
     ).rejects.toBeInstanceOf(McpApprovalDecisionError);
@@ -228,6 +243,7 @@ describe('button-based MCP approval handoff', () => {
       requestId,
       'denied',
       userId,
+      origin,
       redis as any,
     );
     expect(result).toMatchObject({ decision: 'denied', requestId });
@@ -239,10 +255,17 @@ describe('button-based MCP approval handoff', () => {
       requestId,
       'approved',
       userId,
+      origin,
       redis as any,
     );
     await expect(
-      resolveMcpApprovalDecision(requestId, 'approved', userId, redis as any),
+      resolveMcpApprovalDecision(
+        requestId,
+        'approved',
+        userId,
+        origin,
+        redis as any,
+      ),
     ).rejects.toBeInstanceOf(McpApprovalDecisionError);
   });
 });

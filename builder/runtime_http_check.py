@@ -3140,10 +3140,33 @@ def check(
                             )
                         }
                         url = base + f"/v1/mcp-approvals/{marker['requestId']}/execute"
+                        assert (
+                            intent["conversation_id"]
+                            == intent["job_id"]
+                            == "approval-run"
+                        )
                         approved_headers = {
                             **headers,
                             "x-daedalus-approval-token": credential,
+                            "x-conversation-id": "approval-run",
+                            "x-daedalus-request-id": "approval-run",
                         }
+                        for key in ("x-conversation-id", "x-daedalus-request-id"):
+                            mismatch = client.post(
+                                url,
+                                headers={**approved_headers, key: "other"},
+                                json=body,
+                            )
+                            assert mismatch.status_code == 409
+                        assert (
+                            client.post(
+                                url.replace(marker["requestId"], "wrong-intent"),
+                                headers=approved_headers,
+                                json=body,
+                            ).status_code
+                            == 409
+                        )
+                        assert "write_item" not in peers.calls
                         assert (
                             client.post(
                                 url,

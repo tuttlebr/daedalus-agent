@@ -1,5 +1,6 @@
 import {
   formatMcpApprovalResult,
+  matchesMcpApproval,
   parseMcpApprovalMarker,
   type McpApprovalResult,
 } from '@/utils/app/mcpApproval';
@@ -37,10 +38,11 @@ export async function saveMcpApprovalResult(input: {
             found = true;
             return message;
           }
+          const marker = parseMcpApprovalMarker(message.content);
           if (
             message.role !== 'assistant' ||
-            parseMcpApprovalMarker(message.content)?.requestId !==
-              input.requestId
+            marker?.requestId !== input.requestId ||
+            !matchesMcpApproval(marker, input.approval)
           )
             return message;
           found = changed = true;

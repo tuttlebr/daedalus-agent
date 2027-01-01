@@ -19,6 +19,21 @@ export interface McpApprovalResult {
   content: string;
 }
 
+export function matchesMcpApproval(
+  marker: McpApprovalMarker,
+  expected: Pick<
+    McpApprovalMarker,
+    'serverName' | 'toolName' | 'target' | 'argumentsSha256'
+  >,
+): boolean {
+  return (
+    marker.serverName === expected.serverName &&
+    marker.toolName === expected.toolName &&
+    marker.target === expected.target &&
+    marker.argumentsSha256 === expected.argumentsSha256
+  );
+}
+
 export function parseMcpApprovalResult(
   value: unknown,
 ): McpApprovalResult | undefined {

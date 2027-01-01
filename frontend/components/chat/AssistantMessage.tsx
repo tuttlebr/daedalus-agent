@@ -256,6 +256,7 @@ export const AssistantMessage = memo(
           {/* Message content */}
           {mcpApproval && !isStreaming ? (
             <McpApprovalCard
+              key={mcpApproval.requestId}
               conversationId={conversationId}
               approval={mcpApproval}
               onContinueGithub={onContinueGithub}

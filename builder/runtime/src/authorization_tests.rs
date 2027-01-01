@@ -99,3 +99,27 @@ fn authorization_contracts() {
         assert_eq!(actual, case["expected"], "{}: {}", case["id"], input);
     }
 }
+
+#[test]
+fn approval_origin_is_required_on_both_checks_of_a_bound_credential() {
+    use crate::authorization::ApprovalScope;
+    let mut headers = http::HeaderMap::new();
+    headers.insert("x-daedalus-request-id", "job1".parse().unwrap());
+    headers.insert("x-conversation-id", "thread1".parse().unwrap());
+    let origin = ApprovalScope::from_headers(&headers, "intent1");
+    let valid = json!({"request_id":"intent1","conversation_id":"thread1","job_id":"job1"});
+    origin.check(&valid).unwrap();
+    origin.check(&json!({})).unwrap();
+    assert!(
+        ApprovalScope::from_headers(&headers, "")
+            .check(&valid)
+            .is_err()
+    );
+    for key in ["request_id", "conversation_id", "job_id"] {
+        for other in [json!("other"), json!(""), json!(0), Value::Null] {
+            let mut changed = valid.clone();
+            changed[key] = other;
+            assert!(origin.check(&changed).is_err());
+        }
+    }
+}
