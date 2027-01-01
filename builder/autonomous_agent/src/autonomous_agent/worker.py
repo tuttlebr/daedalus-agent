@@ -28,6 +28,7 @@ from .charter import (
     task_enabled,
     task_settings,
 )
+from .connector_jobs import run_plan
 from .prompt import StructuredOutputError, build_messages, parse_structured_output
 from .store import RedisStore, WorkerLeaseLost, now_ms
 
@@ -155,47 +156,59 @@ def run_once(
     failure = None
     diagnostics = RunDiagnostics()
     try:
-        messages = build_messages(
-            config=config, task=task, state=claim["state"], timestamp=now_ms()
-        )
-        client = backend or make_backend(user_id, config)
-        # A user can pause, revoke or edit the rule while we prepare its prompt.
-        if (
-            abort.is_set()
-            or SHUTDOWN.is_set()
-            or not store.owns_lease(user_id)
-            or store.cancel_requested(user_id, run["id"])
-            or not task_enabled(
-                store.get_config(user_id), task["kind"], task["payload"], now_ms()
+        directory = os.getenv("DAEDALUS_JOB_AUTHORITY_DIR")
+        if directory is not None:
+            output = run_plan(
+                directory,
+                user_id,
+                task_id,
+                claim,
+                store,
+                lambda: abort.is_set() or SHUTDOWN.is_set(),
+                diagnostics,
             )
-        ):
-            raise DispatchCancelled
-        custom = task["kind"] == "automation"
-        tools = (
-            task_settings(config, task["kind"], task["payload"]).allowedTools
-            if custom
-            else []
-        )
-        response = client.call(
-            messages,
-            execution_id=run["id"],
-            abort=abort,
-            diagnostics=diagnostics,
-            charter_task={
-                "id": task_id,
-                "kind": task["kind"],
-                "max_tool_calls": config.maxToolCalls,
-                **({"allowed_tools": tools} if custom else {}),
-            },
-            **(
-                {"browser_revision": task["payload"]["ruleRevision"]}
-                if "browser_tool" in tools
-                else {}
-            ),
-        )
-        if abort.is_set() or store.cancel_requested(user_id, run["id"]):
-            raise RunAbortedError("Execution stopped before result commit")
-        output = parse_structured_output(response)
+        else:
+            messages = build_messages(
+                config=config, task=task, state=claim["state"], timestamp=now_ms()
+            )
+            client = backend or make_backend(user_id, config)
+            # A user can pause, revoke or edit the rule while we prepare its prompt.
+            if (
+                abort.is_set()
+                or SHUTDOWN.is_set()
+                or not store.owns_lease(user_id)
+                or store.cancel_requested(user_id, run["id"])
+                or not task_enabled(
+                    store.get_config(user_id), task["kind"], task["payload"], now_ms()
+                )
+            ):
+                raise DispatchCancelled
+            custom = task["kind"] == "automation"
+            tools = (
+                task_settings(config, task["kind"], task["payload"]).allowedTools
+                if custom
+                else []
+            )
+            response = client.call(
+                messages,
+                execution_id=run["id"],
+                abort=abort,
+                diagnostics=diagnostics,
+                charter_task={
+                    "id": task_id,
+                    "kind": task["kind"],
+                    "max_tool_calls": config.maxToolCalls,
+                    **({"allowed_tools": tools} if custom else {}),
+                },
+                **(
+                    {"browser_revision": task["payload"]["ruleRevision"]}
+                    if "browser_tool" in tools
+                    else {}
+                ),
+            )
+            if abort.is_set() or store.cancel_requested(user_id, run["id"]):
+                raise RunAbortedError("Execution stopped before result commit")
+            output = parse_structured_output(response)
     except DispatchCancelled:
         output = CharterOutput(
             outcome=ActionOutcome(
@@ -252,13 +265,22 @@ def run_once(
         stopped.set()
         thread.join(timeout=2)
     try:
+        publication = {}
+        if diagnostics.document:
+            publication["document"] = diagnostics.document
+            if directory is not None:
+                payload = task["payload"]
+                publication["document_rule"] = (
+                    payload["ruleId"],
+                    payload["ruleRevision"],
+                )
         store.finish(
             user_id,
             task_id,
             run["id"],
             output,
             report_failure=failure,
-            **({"document": diagnostics.document} if diagnostics.document else {}),
+            **publication,
             report_correction=diagnostics.report_correction,
         )
     except ObservationError as exc:

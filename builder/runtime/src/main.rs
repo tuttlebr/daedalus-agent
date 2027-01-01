@@ -118,6 +118,7 @@ struct App {
     insecure: bool,
     runs: Runs,
     preparation: Option<Arc<preparation::Preparation>>,
+    isolated: Option<Arc<worker::Isolated>>,
     executions: Arc<authorization_routes::Executions>,
 }
 
@@ -249,6 +250,17 @@ async fn chat(State(app): State<App>, mut headers: HeaderMap, Json(body): Json<V
         .get("x-daedalus-execution-scope")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|scope| scope.eq_ignore_ascii_case("autonomy"));
+    if app.isolated.is_some()
+        && (conversation.is_empty()
+            || headers.contains_key("x-daedalus-execution-scope")
+            || body.get("autonomy_task").is_some()
+            || body.get("autonomy_output_schema").is_some())
+    {
+        return error(
+            400,
+            "Isolated connectors require an interactive conversation",
+        );
+    }
     // Like tool_choice, reject an unusable completion contract before
     // admission and preparation rather than as a failed stream.
     if autonomy_output::definition(&body, autonomy).is_err() {
@@ -282,7 +294,7 @@ async fn chat(State(app): State<App>, mut headers: HeaderMap, Json(body): Json<V
         run_id: run_id.clone(),
         sender,
     };
-    let cleanup = app.preparation.is_none().then(|| {
+    let cleanup = (app.preparation.is_none() && app.isolated.is_none()).then(|| {
         app.http
             .delete(format!("{}/runtime/run", app.tools_url))
             .headers(headers.clone())
@@ -312,7 +324,7 @@ async fn chat(State(app): State<App>, mut headers: HeaderMap, Json(body): Json<V
                 run_id,
                 supervisor,
                 events,
-                worker::dispatch(agent, body),
+                worker::dispatch(agent, body, app.isolated),
                 cleanup,
             )
             .await;
@@ -736,7 +748,7 @@ async fn close_unread_http1_body(request: Request, next: axum::middleware::Next)
 }
 
 fn router(app: App) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route(
             "/health",
             get(|| async { Json(json!({"status":"healthy","runtime":"rust"})) }),
@@ -745,6 +757,17 @@ fn router(app: App) -> Router {
             "/v1/chat/completions",
             post(chat).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
+        .route(
+            "/v1/runs/{run_id}/control",
+            post(control).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route("/health/ready", get(readiness));
+    if app.isolated.is_some() {
+        return routes
+            .layer(axum::middleware::from_fn(close_unread_http1_body))
+            .with_state(app);
+    }
+    routes
         .route(
             "/internal/model/chat/completions",
             post(model_endpoint::chat).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
@@ -761,11 +784,6 @@ fn router(app: App) -> Router {
             "/internal/autonomy/plan",
             post(model_endpoint::autonomy_plan).layer(DefaultBodyLimit::max(64 * 1024)),
         )
-        .route(
-            "/v1/runs/{run_id}/control",
-            post(control).layer(DefaultBodyLimit::max(32 * 1024)),
-        )
-        .route("/health/ready", get(readiness))
         .route("/auth/redirect", get(authorization_routes::callback))
         .route(
             "/v1/google-workspace/connections/{service}",
@@ -796,6 +814,13 @@ async fn readiness(State(app): State<App>) -> Response {
     }
     if app.internal_token.is_empty() && !app.insecure {
         return error(503, "Internal authentication is not configured");
+    }
+    if let Some(only) = &app.isolated {
+        return if only.available().await {
+            Json(json!({"status":"ready","runtime":"rust","isolated":true})).into_response()
+        } else {
+            error(503, "Connector authority unavailable")
+        };
     }
     let Some(preparation) = &app.preparation.clone() else {
         return proxy(
@@ -886,13 +911,45 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(if worker::entry().await.is_ok() { 0 } else { 1 });
     }
     logging::init();
-    let http = reqwest::Client::builder()
+    let directory = std::env::var_os("DAEDALUS_CONNECTOR_AUTHORITY_DIR");
+    let insecure =
+        config::allow_insecure_internal(std::env::var("ALLOW_INSECURE_INTERNAL").ok().as_deref());
+    let mut http = reqwest::Client::builder();
+    if directory.is_some() {
+        anyhow::ensure!(!insecure, "isolated chat forbids insecure internal access");
+        anyhow::ensure!(
+            std::env::var("DAEDALUS_AGENT_BOUNDARY").as_deref() == Ok("openshell"),
+            "isolated chat requires OpenShell"
+        );
+        http = http
+            .no_proxy()
+            .https_only(true)
+            .retry(reqwest::retry::never());
+    }
+    let http = http
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let mode = std::env::var("DAEDALUS_PREPARATION").unwrap_or_else(|_| "rust".into());
-    let preparation = match mode.as_str() {
-        "rust" => {
+    let mut isolated = None;
+    let preparation = match (mode.as_str(), directory) {
+        ("rust", Some(directory)) => {
+            let path = std::env::var("DAEDALUS_CONFIG_FILE")
+                .unwrap_or_else(|_| "/workspace/config.yaml".into());
+            let only = worker::Isolated {
+                directory: directory.into(),
+                config: config::Config::from_path(std::path::Path::new(&path))?,
+            };
+            only.validate()?;
+            if std::env::args().any(|arg| arg == "--check-config") {
+                println!("Configuration valid; preparation=rust; python_executor_required=false");
+                return Ok(());
+            }
+            isolated = Some(Arc::new(only));
+            None
+        }
+        (_, Some(_)) => anyhow::bail!("isolated chat requires Rust preparation"),
+        ("rust", None) => {
             let path = std::env::var("DAEDALUS_CONFIG_FILE")
                 .unwrap_or_else(|_| "/workspace/config.yaml".into());
             let config = config::Config::from_path(std::path::Path::new(&path))?;
@@ -911,7 +968,7 @@ async fn main() -> anyhow::Result<()> {
             }
             Some(preparation::Preparation::new(config)?)
         }
-        "python" => {
+        ("python", None) => {
             if std::env::var("DAEDALUS_AUTHORIZATION").is_ok_and(|v| v != "python") {
                 anyhow::bail!("Python preparation requires Python authorization");
             }
@@ -929,14 +986,21 @@ async fn main() -> anyhow::Result<()> {
                 .trim()
                 .to_owned(),
         ),
-        insecure: config::allow_insecure_internal(
-            std::env::var("ALLOW_INSECURE_INTERNAL").ok().as_deref(),
-        ),
+        insecure,
         runs: Arc::new(Mutex::new(HashMap::new())),
         preparation,
+        isolated,
         executions: Arc::default(),
     };
-    worker::preflight(app.preparation.is_some()).await?;
+    anyhow::ensure!(
+        app.isolated.is_none() || !app.internal_token.is_empty(),
+        "isolated chat requires internal authentication"
+    );
+    worker::preflight(
+        app.preparation.is_some() || app.isolated.is_some(),
+        app.isolated.is_some(),
+    )
+    .await?;
     let host = std::env::var("DAEDALUS_HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = std::env::var("DAEDALUS_PORT").unwrap_or_else(|_| "8000".into());
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
@@ -993,6 +1057,73 @@ mod tests {
     use super::*;
     use futures::StreamExt;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn isolated_router_exposes_only_authenticated_interactive_runs_and_health() {
+        let config = config::Config::new(
+            json!({
+                "llms":{"main":{"base_url":"https://model.invalid/v1","model_name":"fixture"}},
+                "workflow":{"_type":"daedalus_rust_agent","llm_name":"main"}
+            }),
+            HashMap::new(),
+        )
+        .unwrap();
+        let app = router(App {
+            http: reqwest::Client::new(),
+            tools_url: String::new(),
+            internal_token: Arc::new("synthetic-internal".into()),
+            insecure: false,
+            runs: Arc::default(),
+            preparation: None,
+            isolated: Some(Arc::new(worker::Isolated {
+                directory: std::env::temp_dir().join(Uuid::new_v4().to_string()),
+                config,
+            })),
+            executions: Arc::default(),
+        });
+        for path in [
+            "/internal/model/chat/completions",
+            "/internal/model/responses",
+            "/internal/autonomy/plan",
+            "/v1/mcp-approvals/fixture/execute",
+            "/runtime/v1/tools/call",
+            "/unrecognized",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::post(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 404, "{path}");
+        }
+        let readiness = app
+            .clone()
+            .oneshot(Request::get("/health/ready").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(readiness.status(), 503);
+        for (token, chat, execution, status) in [
+            ("wrong", "c", None, 401),
+            ("synthetic-internal", "", None, 400),
+            ("synthetic-internal", "c", Some("autonomy"), 400),
+            ("synthetic-internal", "c", Some("automation-owner"), 400),
+        ] {
+            let mut request = Request::post("/v1/chat/completions")
+                .header("content-type", "application/json")
+                .header("x-daedalus-internal-token", token)
+                .header("x-conversation-id", chat)
+                .header("x-user-id", "alice");
+            if let Some(scope) = execution {
+                request = request.header("x-daedalus-execution-scope", scope);
+            }
+            let req = request
+                .body(Body::from(
+                    json!({"messages":[{"role":"user","content":"hello"}]}).to_string(),
+                ))
+                .unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), status);
+        }
+    }
 
     #[tokio::test]
     async fn quiet_response_stream_sends_keepalives_without_changing_output() {
@@ -1518,6 +1649,7 @@ mod tests {
             insecure: false,
             runs: Arc::default(),
             preparation: None,
+            isolated: None,
             executions: Arc::default(),
         });
         for path in [

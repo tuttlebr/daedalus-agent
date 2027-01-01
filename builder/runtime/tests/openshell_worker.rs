@@ -103,3 +103,39 @@ async fn isolated_loop_runs_tool_continuation_and_waits_for_finish_admission() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn isolated_server_refuses_local_and_legacy_execution_before_binding() {
+    for (boundary, preparation, expected) in [
+        ("local", "rust", "requires OpenShell"),
+        ("openshell", "python", "requires Rust preparation"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_daedalus-runtime"))
+            .env_clear()
+            .env("DAEDALUS_CONNECTOR_AUTHORITY_DIR", "/fixture")
+            .env("DAEDALUS_AGENT_BOUNDARY", boundary)
+            .env("DAEDALUS_PREPARATION", preparation)
+            .arg("--check-config")
+            .output()
+            .await
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+    }
+}
+
+#[tokio::test]
+async fn isolated_server_rejects_insecure_mode_even_with_an_internal_token() {
+    let output = Command::new(env!("CARGO_BIN_EXE_daedalus-runtime"))
+        .env_clear()
+        .env("DAEDALUS_CONNECTOR_AUTHORITY_DIR", "/fixture")
+        .env("DAEDALUS_AGENT_BOUNDARY", "openshell")
+        .env("DAEDALUS_INTERNAL_API_TOKEN", "fixture-internal")
+        .env("ALLOW_INSECURE_INTERNAL", "true")
+        .arg("--check-config")
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("forbids insecure internal access"));
+}

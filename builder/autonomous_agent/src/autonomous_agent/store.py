@@ -14,7 +14,13 @@ from typing import Any
 import redis
 from pydantic import TypeAdapter, ValidationError
 
-from .charter import AutomationTools, CharterConfig, CharterOutput, task_enabled
+from .charter import (
+    AutomationTools,
+    CharterConfig,
+    CharterOutput,
+    ObservationError,
+    task_enabled,
+)
 from .scheduling import empty_state, finish, recover, schedule, select_due
 
 _ACTIVATION = TypeAdapter(AutomationTools)
@@ -109,6 +115,7 @@ class RedisStore:
         mutate: Callable[[dict, CharterConfig], Any],
         *,
         document: tuple[str, str] | None = None,
+        unless_cancelled: str | None = None,
     ) -> Any:
         """Commit work and run records together, fenced by lease AND configuration.
 
@@ -121,6 +128,9 @@ class RedisStore:
             raise WorkerLeaseLost("No worker lease")
         state_key, lease_key = key(user_id, "state"), key(user_id, "lease")
         watched = [state_key, lease_key, key(user_id, "config")]
+        if unless_cancelled:
+            cancel_key = key(user_id, f"cancel:{unless_cancelled}")
+            watched.append(cancel_key)
         if user_id in self._personal_users:
             watched.append(key(user_id, "personal"))
         for _ in range(8):
@@ -129,6 +139,8 @@ class RedisStore:
                     pipe.watch(*watched)
                     if pipe.get(lease_key) != token:
                         raise WorkerLeaseLost("Worker lease expired or transferred")
+                    if unless_cancelled and pipe.get(cancel_key):
+                        raise ObservationError("Report cancelled before publication")
                     raw_state = pipe.get(state_key)
                     state = self._decode_state(raw_state)
                     # Keep large responses out of the state read on every poll.
@@ -235,6 +247,7 @@ class RedisStore:
         report_failure: dict | None = None,
         report_correction: str | None = None,
         document: str | None = None,
+        document_rule: tuple[str, str] | None = None,
     ) -> None:
         timestamp = now_ms()
 
@@ -242,6 +255,21 @@ class RedisStore:
             task = state["actions"].get(task_id)
             if not task or task.get("runId") != run_id or task["status"] != "running":
                 raise WorkerLeaseLost("Execution is no longer current")
+            # A validated local report becomes visible only at this commit.
+            # Recheck the original rule on every WATCH retry, including edits
+            # and cancellations after the authority returned its receipt.
+            if document_rule is not None:
+                payload = task["payload"]
+                if (
+                    task["kind"] != "automation"
+                    or task.get("cancelledByUser")
+                    or (payload.get("ruleId"), payload.get("ruleRevision"))
+                    != document_rule
+                    or not task_enabled(config, task["kind"], payload, now_ms())
+                ):
+                    raise ObservationError(
+                        "Report permission changed before publication"
+                    )
             finish(state, task_id, output, config, timestamp)
             if (
                 report_failure
@@ -271,7 +299,12 @@ class RedisStore:
                     )
             state["runs"] = state["runs"][: config.maxRunsStored]
 
-        self.update(user_id, mutate, document=(run_id, document) if document else None)
+        self.update(
+            user_id,
+            mutate,
+            document=(run_id, document) if document else None,
+            unless_cancelled=run_id if document_rule is not None else None,
+        )
 
     def acquire_lease(self, user_id: str, ttl_seconds: int = 60) -> bool:
         token = uuid.uuid4().hex

@@ -6,6 +6,18 @@ import { isMcpApprovalMarkerMessage } from '@/utils/app/mcpApproval';
 import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 import { Logger } from '@/utils/logger';
 
+import {
+  finalizationJournalKey,
+  type JobFinalizationJournal,
+} from './jobState';
+import {
+  AuthorityRejected,
+  proposeRetention,
+  retentionOperation,
+  retentionStatus,
+  usingRetentionAuthority,
+} from './retentionAuthority';
+
 import { buildNatRequestHeaders } from '@/server/chat/natMessages';
 import {
   getRedis,
@@ -57,6 +69,7 @@ export interface MemoryRetentionRecord {
   jobId: string;
   userId: string;
   operationId: string;
+  authorityTicket?: string;
   status: MemoryRetentionStatus;
   acceptedAt: number;
   updatedAt: number;
@@ -72,26 +85,30 @@ export interface MemoryRetentionRecord {
 export interface MemoryRetentionHealth {
   total: number;
   counts: Record<MemoryRetentionStatus, number>;
-  recent: Array<Omit<MemoryRetentionRecord, 'userId'>>;
+  recent: Array<Omit<MemoryRetentionRecord, 'userId' | 'authorityTicket'>>;
   attention: Pick<
     MemoryRetentionRecord,
     'jobId' | 'operationId' | 'status' | 'updatedAt'
   >[];
 }
 
-const queueKey = () => sessionKey(['memory-retention', 'queue', 'v1']);
+// Keep isolated work outside every legacy queue, including after rollback.
+// Drain or reconcile legacy submissions before migrating the owner's workers.
+const queueVersion = () => (usingRetentionAuthority() ? 'v2' : 'v1');
+const queueKey = () =>
+  sessionKey(['memory-retention', 'queue', queueVersion()]);
 // Submissions have their own queue: a poller from an earlier version drops
 // queue entries that have no accepted record, which a submission lacks.
 const submissionQueueKey = () =>
-  sessionKey(['memory-retention', 'submission-queue', 'v1']);
+  sessionKey(['memory-retention', 'submission-queue', queueVersion()]);
 const submissionKey = (jobId: string) =>
-  sessionKey(['memory-retention', 'submission', 'v1', jobId]);
+  sessionKey(['memory-retention', 'submission', queueVersion(), jobId]);
 const recordKey = (jobId: string) =>
-  sessionKey(['memory-retention', 'record', 'v1', jobId]);
+  sessionKey(['memory-retention', 'record', queueVersion(), jobId]);
 const recordLockKey = (jobId: string) =>
-  sessionKey(['memory-retention', 'lock', 'v1', jobId]);
+  sessionKey(['memory-retention', 'lock', queueVersion(), jobId]);
 const userIndexKey = (userId: string) =>
-  sessionKey(['memory-retention', 'user', userId, 'v1']);
+  sessionKey(['memory-retention', 'user', userId, queueVersion()]);
 
 /**
  * A completed turn waiting to be sent to the backend's memory service. The
@@ -111,6 +128,15 @@ export interface MemoryRetentionSubmission {
   createdAt: number;
   attempts: number;
 }
+
+type AuthoritySubmission = Pick<
+  MemoryRetentionSubmission,
+  'jobId' | 'userId' | 'createdAt' | 'attempts'
+> & {
+  version: 2;
+  ticket?: string;
+};
+type Submission = MemoryRetentionSubmission | AuthoritySubmission;
 
 export interface MemoryRetentionSubmissionWrite {
   key: string;
@@ -186,8 +212,7 @@ function sanitizeRetentionText(value: string): string {
   );
 }
 
-/** The submission for a successfully completed, still-owned turn, if any. */
-export function buildMemoryRetentionSubmission(input: {
+interface CompletedTurn {
   jobId: string;
   userId: string;
   conversationId: string;
@@ -195,7 +220,9 @@ export function buildMemoryRetentionSubmission(input: {
   messages: unknown;
   content: string;
   createdAt: number;
-}): MemoryRetentionSubmissionWrite | null {
+}
+
+function sanitizedTurn(input: CompletedTurn): MemoryRetentionSubmission | null {
   if (isMcpApprovalMarkerMessage(input.content)) return null;
   const turn = turnUserParts(input.messages);
   const request = sanitizeRetentionText(turn.request);
@@ -211,7 +238,7 @@ export function buildMemoryRetentionSubmission(input: {
     ].join('\n\n'),
     RETAIN_MAX_PART_CHARS,
   );
-  const submission: MemoryRetentionSubmission = {
+  return {
     version: 1,
     jobId: input.jobId,
     userId: input.userId,
@@ -222,6 +249,24 @@ export function buildMemoryRetentionSubmission(input: {
     createdAt: input.createdAt,
     attempts: 0,
   };
+}
+
+/** The journal and this reference commit atomically. Protected queues never
+ * copy turn content, secrets or caller-provided eligibility assertions. */
+export function buildMemoryRetentionSubmission(
+  input: CompletedTurn,
+): MemoryRetentionSubmissionWrite | null {
+  const turn = sanitizedTurn(input);
+  if (!turn) return null;
+  const submission: Submission = usingRetentionAuthority()
+    ? {
+        version: 2,
+        jobId: input.jobId,
+        userId: input.userId,
+        createdAt: input.createdAt,
+        attempts: 0,
+      }
+    : turn;
   return {
     key: submissionKey(input.jobId),
     queueKey: submissionQueueKey(),
@@ -231,15 +276,29 @@ export function buildMemoryRetentionSubmission(input: {
   };
 }
 
-async function readSubmission(
-  jobId: string,
-): Promise<MemoryRetentionSubmission | null> {
+async function readSubmission(jobId: string): Promise<Submission | null> {
   const raw = await getRedis().get(submissionKey(jobId));
   if (!raw) return null;
   try {
-    const submission = JSON.parse(raw) as MemoryRetentionSubmission;
-    if (submission?.version === 1 && submission.jobId === jobId) {
-      return submission;
+    const submission = JSON.parse(raw) as Submission;
+    if (submission?.jobId === jobId) {
+      if (!usingRetentionAuthority() && submission.version === 1)
+        return submission;
+      if (
+        usingRetentionAuthority() &&
+        submission.version === 2 &&
+        typeof submission.userId === 'string' &&
+        submission.userId &&
+        Number.isSafeInteger(submission.createdAt) &&
+        submission.createdAt <= Date.now() &&
+        Number.isSafeInteger(submission.attempts) &&
+        submission.attempts >= 0 &&
+        (submission.ticket === undefined ||
+          (typeof submission.ticket === 'string' &&
+            /^[\w-]{43}$/.test(submission.ticket)))
+      ) {
+        return submission;
+      }
     }
   } catch {
     // Fall through: an unreadable submission cannot be sent.
@@ -289,9 +348,83 @@ async function submitRetention(
   return body.operation_id;
 }
 
-/** Send a queued turn; retry with backoff until the retention deadline. */
+/** Authenticate only a completed finalizer journal. An isolated compatibility
+ * request has no saved turn, or an approval conversation excluded from memory. */
+async function proposeCompletedTurn(submission: AuthoritySubmission) {
+  const { jobId, userId, createdAt } = submission;
+  const raw = await getRedis().get(finalizationJournalKey(jobId));
+  if (!raw) throw new AuthorityRejected();
+  let journal: JobFinalizationJournal;
+  try {
+    journal = JSON.parse(raw);
+  } catch {
+    throw new AuthorityRejected();
+  }
+  const chat = journal?.conversation;
+  if (
+    journal?.version !== 1 ||
+    journal.jobId !== jobId ||
+    journal.userId !== userId ||
+    journal.state !== 'completed' ||
+    journal.outcome !== 'completed' ||
+    !Number.isSafeInteger(journal.finalizedAt) ||
+    journal.finalizedAt <= 0 ||
+    journal.finalizedAt > Date.now() ||
+    journal.conversationSuppressedAt !== undefined ||
+    !journal.conversationAppliedAt ||
+    !journal.memoryRetentionAttemptedAt ||
+    !chat ||
+    chat.isPartial !== false ||
+    chat.error ||
+    chat.stopped ||
+    chat.create ||
+    chat.skipMemoryRetention ||
+    !chat.id ||
+    !chat.assistantMessageId ||
+    typeof chat.content !== 'string'
+  ) {
+    throw new AuthorityRejected();
+  }
+  const turn = sanitizedTurn({
+    jobId,
+    userId,
+    createdAt,
+    conversationId: chat.id,
+    assistantMessageId: chat.assistantMessageId,
+    messages: chat.messages,
+    content: chat.content,
+  });
+  if (!turn) throw new AuthorityRejected();
+  // A later queue write or retry must not make a pre-consent turn eligible.
+  return proposeRetention(turn, chat.turnId ?? jobId, journal.finalizedAt);
+}
+
+// Persist the only right to dispatch before sending. A lost Redis reply or
+// worker crash can leave a ready ticket for reconciliation, never a replay.
+async function saveAuthoritySubmission(
+  previous: AuthoritySubmission,
+  next: AuthoritySubmission,
+  lock: string,
+) {
+  return (
+    (await getRedis().eval(
+      "if redis.call('get', KEYS[1]) ~= ARGV[1] or redis.call('get', KEYS[2]) ~= ARGV[2] then return 0 end " +
+        "redis.call('set', KEYS[2], ARGV[3], 'KEEPTTL') return 1",
+      2,
+      recordLockKey(previous.jobId),
+      submissionKey(previous.jobId),
+      lock,
+      JSON.stringify(previous),
+      JSON.stringify(next),
+    )) === 1
+  );
+}
+
+/** Retry proposals and read-only receipts with backoff. An isolated dispatch
+ * gets just one attempt, even after an ambiguous timeout. */
 async function processSubmission(
-  submission: MemoryRetentionSubmission,
+  submission: Submission,
+  lock: string,
 ): Promise<void> {
   const redis = getRedis();
   const { jobId } = submission;
@@ -307,37 +440,59 @@ async function processSubmission(
     return;
   }
   if (now - submission.createdAt >= RETENTION_TIMEOUT_MS) {
-    logger.warn(`Retention submission for ${jobId} expired unsent`);
+    logger.warn(`Retention submission for ${jobId} expired without a receipt`);
     await redis.del(submissionKey(jobId));
     await redis.zrem(submissionQueueKey(), jobId);
     return;
   }
   let operationId: string;
   try {
-    operationId = await submitRetention(submission);
+    if (submission.version === 1) {
+      operationId = await submitRetention(submission);
+    } else if (submission.ticket) {
+      operationId = await retentionOperation(
+        submission.userId,
+        submission.ticket,
+        'receipt',
+      );
+    } else {
+      const { ticket, ready } = await proposeCompletedTurn(submission);
+      const claimed = { ...submission, ticket };
+      if (!(await saveAuthoritySubmission(submission, claimed, lock))) return;
+      submission = claimed;
+      operationId = await retentionOperation(
+        submission.userId,
+        ticket,
+        ready ? 'dispatch' : 'receipt',
+      );
+    }
   } catch (error) {
-    // The optional memory service may be unavailable; chat completion has
-    // already been published. A transient failure is retried with backoff.
-    logger.warn(`Automatic memory retention failed for ${jobId}`, error);
+    // Chat completion has already been published. Only recovery work is
+    // retried after the authority received a dispatch.
+    logger.warn(`Automatic memory retention failed for ${jobId}`);
     const permanent =
-      error instanceof RetentionRejectedError &&
-      (error.status === undefined ||
-        !RETRYABLE_SUBMISSION_STATUSES.has(error.status));
+      error instanceof AuthorityRejected ||
+      (error instanceof RetentionRejectedError &&
+        (error.status === undefined ||
+          !RETRYABLE_SUBMISSION_STATUSES.has(error.status)));
     if (permanent || submission.attempts + 1 >= MAX_SUBMISSION_ATTEMPTS) {
       await redis.del(submissionKey(jobId));
       await redis.zrem(submissionQueueKey(), jobId);
       return;
     }
-    const retry: MemoryRetentionSubmission = {
+    const retry: Submission = {
       ...submission,
       attempts: submission.attempts + 1,
     };
-    await redis.set(
-      submissionKey(jobId),
-      JSON.stringify(retry),
-      'EX',
-      SUBMISSION_TTL_SECONDS,
-    );
+    if (submission.version === 2 && retry.version === 2) {
+      if (!(await saveAuthoritySubmission(submission, retry, lock))) return;
+    } else
+      await redis.set(
+        submissionKey(jobId),
+        JSON.stringify(retry),
+        'EX',
+        SUBMISSION_TTL_SECONDS,
+      );
     await redis.zadd(
       submissionQueueKey(),
       now +
@@ -348,12 +503,13 @@ async function processSubmission(
     );
     return;
   }
-  // Record the accepted operation before dropping the submission: a crash in
-  // between re-sends the same idempotent request instead of losing it.
+  // Persist the accepted receipt before removing the submission. Recovery
+  // uses the ticket on the protected path and the legacy idempotent ID otherwise.
   await enqueueMemoryRetention({
     jobId,
     userId: submission.userId,
     operationId,
+    ...(submission.version === 2 ? { authorityTicket: submission.ticket } : {}),
     acceptedAt: now,
   });
   await redis.del(submissionKey(jobId));
@@ -365,6 +521,7 @@ async function persistRecord(
   nextPollAt?: number,
 ): Promise<void> {
   const redis = getRedis();
+  if (nextPollAt === undefined) delete record.authorityTicket;
   await jsonSetWithExpiry(
     recordKey(record.jobId),
     record,
@@ -388,8 +545,11 @@ export async function enqueueMemoryRetention(input: {
   jobId: string;
   userId: string;
   operationId: string;
+  authorityTicket?: string;
   acceptedAt?: number;
 }): Promise<MemoryRetentionRecord> {
+  if (usingRetentionAuthority() !== Boolean(input.authorityTicket))
+    throw new AuthorityRejected();
   const acceptedAt = input.acceptedAt ?? Date.now();
   const existing = (await jsonGet(
     recordKey(input.jobId),
@@ -406,6 +566,9 @@ export async function enqueueMemoryRetention(input: {
     jobId: input.jobId,
     userId: input.userId,
     operationId: input.operationId,
+    ...(input.authorityTicket
+      ? { authorityTicket: input.authorityTicket }
+      : {}),
     status: 'accepted',
     acceptedAt,
     updatedAt: acceptedAt,
@@ -461,7 +624,7 @@ export async function processMemoryRetention(jobId: string): Promise<void> {
   try {
     const submission = await readSubmission(jobId);
     if (submission) {
-      await processSubmission(submission);
+      await processSubmission(submission, token);
       return;
     }
     const record = (await jsonGet(
@@ -481,36 +644,43 @@ export async function processMemoryRetention(jobId: string): Promise<void> {
       return;
     }
 
-    let response: Response;
-    try {
-      response = await backendRequest(record, 'GET');
-    } catch (error) {
-      logger.warn(`Retention status request failed for ${jobId}`, error);
-      record.updatedAt = now;
-      record.pollIndex += 1;
-      await persistRecord(record, now + nextDelay(record));
-      return;
-    }
     let body: {
       status?: MemoryRetentionStatus;
       unit_ids_count?: number;
       extraction_errors_count?: number;
       retry_count?: number;
-    } | null = null;
-    if (response.ok) {
-      body = await response.json().catch(() => null);
-    } else {
-      // fetchWithTimeout holds its deadline and connection until the body is
-      // consumed or cancelled; the status code is the whole result here.
-      await response.body?.cancel().catch(() => undefined);
-    }
-    if (!body || typeof body !== 'object') {
-      logger.warn(
-        `Retention status returned an unusable HTTP ${response.status} response for ${jobId}`,
-      );
+    };
+    try {
+      if (usingRetentionAuthority()) {
+        if (!record.authorityTicket) throw new AuthorityRejected();
+        body = await retentionStatus(
+          record.userId,
+          record.authorityTicket,
+          record.operationId,
+        );
+      } else {
+        if (record.authorityTicket) throw new AuthorityRejected();
+        const response = await backendRequest(record, 'GET');
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new Error('Unavailable status');
+        }
+        body = await response.json();
+        if (!body || typeof body !== 'object')
+          throw new Error('Invalid status');
+      }
+    } catch (error) {
       record.updatedAt = now;
-      record.pollIndex += 1;
-      await persistRecord(record, now + nextDelay(record));
+      if (error instanceof AuthorityRejected) {
+        // Revocation stops polling. It does not prove Hindsight cancelled
+        // an already accepted write. Keep its last state until the deadline.
+        delete record.authorityTicket;
+        await persistRecord(record, record.acceptedAt + RETENTION_TIMEOUT_MS);
+      } else {
+        logger.warn(`Retention status request failed for ${jobId}`);
+        record.pollIndex += 1;
+        await persistRecord(record, now + nextDelay(record));
+      }
       return;
     }
     const status = body.status || 'not_found';
@@ -530,7 +700,7 @@ export async function processMemoryRetention(jobId: string): Promise<void> {
       return;
     }
     if (status === 'failed') {
-      if (!record.retrySubmitted) {
+      if (!usingRetentionAuthority() && !record.retrySubmitted) {
         const retry = await backendRequest(record, 'POST', '/retry').catch(
           () => null,
         );
@@ -638,6 +808,8 @@ export async function getMemoryRetentionHealth(
       })),
     recent: records
       .slice(0, 20)
-      .map(({ userId: _userId, ...record }) => record),
+      .map(
+        ({ userId: _userId, authorityTicket: _ticket, ...record }) => record,
+      ),
   };
 }

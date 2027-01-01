@@ -415,6 +415,7 @@ mod tests {
         )
         .unwrap();
         let app = crate::router(crate::App {
+            isolated: None,
             http: reqwest::Client::new(),
             tools_url: base,
             internal_token: Arc::new("synthetic-internal".into()),
@@ -534,6 +535,7 @@ mod tests {
         )
         .unwrap();
         let app = crate::router(crate::App {
+            isolated: None,
             http: reqwest::Client::new(),
             tools_url: "http://127.0.0.1:1".into(),
             internal_token: Arc::new("synthetic-internal".into()),

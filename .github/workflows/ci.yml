@@ -103,6 +103,10 @@ jobs:
           sudo apt-get install --no-install-recommends -y libjpeg-dev libwebp-dev zlib1g-dev
           uv pip install --system -e ".[test]"
 
+      - name: Test the isolated permission service and all matrix decisions
+        run: |
+          uv run --no-project --python 3.12 --with-requirements connectors/requirements.txt python -m unittest discover -s connector_tests
+
       # Chart, deploy and network-policy regressions render the real chart.
       # Their Helm gate fails instead of skipping when CI is set.
       - name: Set up Helm for rendered-chart tests

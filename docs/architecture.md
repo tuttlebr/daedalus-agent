@@ -4,6 +4,11 @@ You can trace a chat request with the [local chat setup](../README.md#local-setu
 For the toolchains and tests needed to change it, see
 [development and checks](../CONTRIBUTING.md#development-and-checks).
 
+The [separate connector policy](connector-permissions.md) is disabled by
+default. Its isolated clients use a local permission service for interactive
+tools, saved jobs and chat retention. The following path describes the
+standard configuration.
+
 ## Request path
 
 The browser connects to the Next.js application and its authenticated WebSocket

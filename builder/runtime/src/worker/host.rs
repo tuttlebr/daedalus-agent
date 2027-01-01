@@ -1,5 +1,6 @@
 //! The only side of the pipe with authority. Requests carry no target URL,
 //! user ID, credentials, policy, environment or executable.
+use super::connectors::{Connectors, Isolated};
 use super::{
     Agent, Arc, CHUNK, Context, HashMap, MAX_FRAME, Mutex, Ordering, Reply, Request, Result, Start,
     Value, bail, ensure, json, mpsc,
@@ -265,13 +266,18 @@ fn check_model_request(body: &Value, responses: bool) -> Result<()> {
     Ok(())
 }
 
+enum Services {
+    Legacy(Arc<Preparation>),
+    Isolated(Connectors),
+}
+
 struct Host {
     http: reqwest::Client,
     tools_url: String,
     headers: http::HeaderMap,
     events: crate::events::Events,
     handle: Arc<crate::control::RunHandle>,
-    preparation: Arc<Preparation>,
+    services: Services,
     model: ModelConfig,
     task_route: TaskRoute,
     authority: Mutex<Authority>,
@@ -289,24 +295,19 @@ impl Host {
         let reply = match request {
             Request::Model { body, .. } => return self.model(id, body).await,
             Request::Archive(content) => {
-                ensure!(
-                    content.len()
-                        <= self
-                            .preparation
-                            .outputs
-                            .settings
-                            .max_original
-                            .saturating_mul(4)
-                );
+                let Services::Legacy(p) = &self.services else {
+                    return self.send(id, Reply::Value(json!(false))).await;
+                };
+                ensure!(content.len() <= p.outputs.settings.max_original.saturating_mul(4));
                 let reference = crate::output::reference(&content);
                 json!(
-                    self.preparation
-                        .outputs
+                    p.outputs
                         .persist(&self.handle.user, &content, &reference)
                         .await
                 )
             }
             Request::Validate(value) => {
+                ensure!(matches!(self.services, Services::Legacy(_)));
                 let kind = self
                     .authority
                     .lock()
@@ -351,16 +352,21 @@ impl Host {
                     event = "tool_call_started",
                     tool = crate::logging::label(&name)
                 );
-                let mut result = Agent::tool_response(
-                    self.http.clone(),
-                    self.headers.clone(),
-                    format!("{}/runtime/v1/tools/call", self.tools_url),
-                    self.events.clone(),
-                    (&name, &arguments),
-                    Some(self.preparation.clone()),
-                    context,
-                )
-                .await?;
+                let mut result = match &self.services {
+                    Services::Isolated(client) => client.invoke(&name, &arguments).await,
+                    Services::Legacy(p) => {
+                        Agent::tool_response(
+                            self.http.clone(),
+                            self.headers.clone(),
+                            format!("{}/runtime/v1/tools/call", self.tools_url),
+                            self.events.clone(),
+                            (&name, &arguments),
+                            Some(p.clone()),
+                            context,
+                        )
+                        .await?
+                    }
+                };
                 tracing::info!(
                     event = "tool_call_finished",
                     tool = crate::logging::label(&name),
@@ -429,6 +435,16 @@ impl Host {
         tracing::info!(event="worker_model_call",correlation_id=%correlation,model_call=call);
         let response = request.send().await?;
         let status = response.status();
+        if matches!(self.services, Services::Isolated(_)) {
+            ensure!(
+                response
+                    .headers()
+                    .get_all("x-model-router-selected-model")
+                    .iter()
+                    .all(|selected| selected.as_bytes() == model.as_bytes()),
+                "isolated model changed"
+            );
+        }
         self.task_route.record(status, response.headers());
         let headers = [
             "content-type",
@@ -544,8 +560,9 @@ fn endpoint() -> Result<Option<String>> {
 
 /// A new backend must complete a worker round trip before joining the Service.
 /// The probe carries no prompt and cannot call a model or a tool.
-pub async fn preflight(rust_preparation: bool) -> Result<()> {
+pub async fn preflight(rust_preparation: bool, isolated: bool) -> Result<()> {
     let Some(endpoint) = endpoint()? else {
+        ensure!(!isolated, "isolated chat requires OpenShell");
         return Ok(());
     };
     ensure!(rust_preparation, "OpenShell requires Rust preparation");
@@ -602,21 +619,30 @@ async fn prepare_during_launch<P, S, L: Future<Output = Result<S>> + Unpin>(
     }
 }
 
-pub async fn dispatch(agent: Agent, body: Value) -> Result<()> {
+pub async fn dispatch(agent: Agent, body: Value, isolated: Option<Arc<Isolated>>) -> Result<()> {
     let Some(endpoint) = endpoint()? else {
+        ensure!(isolated.is_none(), "isolated chat requires OpenShell");
         return agent.run(body).await;
     };
     let id = uuid::Uuid::new_v4().to_string();
-    dispatch_worker(agent, body, &endpoint, &id)
+    dispatch_worker(agent, body, &endpoint, &id, isolated)
         .await
         .inspect_err(|_| tracing::warn!(event = "worker_failed", request_id = %id))
 }
 
-async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str) -> Result<()> {
-    let p = agent
-        .preparation
-        .clone()
-        .context("OpenShell requires Rust preparation")?;
+async fn dispatch_worker(
+    mut agent: Agent,
+    body: Value,
+    endpoint: &str,
+    id: &str,
+    isolated: Option<Arc<Isolated>>,
+) -> Result<()> {
+    if isolated.is_some() {
+        ensure!(
+            !agent.handle.autonomy && agent.preparation.is_none(),
+            "interactive connector runs only"
+        );
+    }
     let mut authority = Authority {
         task: Task::parse(&body, agent.handle.autonomy)?,
         ..Default::default()
@@ -629,15 +655,37 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
     tokio::pin!(launch);
     // Only the authenticated pipe can open early. Nothing is sent to the
     // worker until the host has prepared the run and checked its tool scope.
-    let (mut prepared, stream) = prepare_during_launch(
-        p.prepare(&agent.http, &agent.tools_url, &agent.headers, &body),
-        launch,
-    )
-    .await?;
+    let prepare = async {
+        if let Some(only) = &isolated {
+            let (prepared, connectors) = only
+                .prepare(
+                    &agent.handle.user,
+                    &agent.events.run_id,
+                    &agent.handle.conversation,
+                    &body,
+                )
+                .await?;
+            Ok((prepared, Services::Isolated(connectors)))
+        } else {
+            let p = agent
+                .preparation
+                .clone()
+                .context("OpenShell requires Rust preparation")?;
+            let prepared = p
+                .prepare(&agent.http, &agent.tools_url, &agent.headers, &body)
+                .await?;
+            Ok((prepared, Services::Legacy(p)))
+        }
+    };
+    let ((mut prepared, services), stream) = prepare_during_launch(prepare, launch).await?;
     authority.initial_menu(&body, &mut prepared.tools)?;
     agent.headers.remove("traceparent");
     agent.headers.remove("tracestate");
-    if let Some(telemetry) = &p.telemetry {
+    if let Some(telemetry) = agent
+        .preparation
+        .as_ref()
+        .and_then(|p| p.telemetry.as_ref())
+    {
         let mut span = telemetry.start(&prepared, &body, agent.handle.autonomy);
         span.boundary(id);
         tracing::info!(event = "telemetry_started", trace_id = %span.trace_id(), request_id = %id);
@@ -654,7 +702,13 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
     let searches = prepared
         .tools
         .iter()
-        .filter(|t| p.mcp.as_ref().is_some_and(|m| m.is_source_search(&t.name)))
+        .filter(|t| {
+            agent
+                .preparation
+                .as_ref()
+                .and_then(|p| p.mcp.as_ref())
+                .is_some_and(|m| m.is_source_search(&t.name))
+        })
         .map(|t| t.name.clone())
         .collect();
     let model = ModelConfig {
@@ -677,7 +731,13 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
     let start = Start {
         prepared,
         body: controls,
-        config: worker_config(&p.config.raw),
+        config: match &services {
+            Services::Legacy(p) => worker_config(&p.config.raw),
+            Services::Isolated(_) => json!({"functions":{}, "function_groups":{}, "workflow":{
+                "context_management_enabled":false, "context_model_edits_enabled":false,
+                "tool_output_compaction_enabled":false
+            }}),
+        },
         limits,
         searches,
         autonomy: agent.handle.autonomy,
@@ -699,7 +759,7 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         headers: agent.headers,
         events: agent.events,
         handle: agent.handle,
-        preparation: p,
+        services,
         model,
         task_route,
         authority: Mutex::new(authority),
