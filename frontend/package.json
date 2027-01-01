@@ -59,7 +59,7 @@
     "sharp": "$sharp",
     "katex": "$katex",
     "postcss-selector-parser": "^6.1.6",
-    "rimraf": "^6.1.4",
+    "rimraf": "^6.1.7",
     "minimatch@10": "^11.0.12"
   },
   "devDependencies": {
