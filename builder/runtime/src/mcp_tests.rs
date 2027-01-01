@@ -172,10 +172,13 @@ fn config(url: &str) -> Config {
 fn emit() -> (Emitter, tokio::sync::mpsc::Receiver<bytes::Bytes>) {
     let (sender, receiver) = tokio::sync::mpsc::channel(128);
     (
-        Emitter::Chat(Events {
-            run_id: "synthetic".into(),
-            sender,
-        }),
+        Emitter::Chat(
+            Events {
+                run_id: "synthetic".into(),
+                sender,
+            },
+            Default::default(),
+        ),
         receiver,
     )
 }

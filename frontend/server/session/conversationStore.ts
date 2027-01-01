@@ -71,6 +71,14 @@ export async function readConversationForUser(
   username: string,
   id: string,
 ): Promise<Record<string, any> | null> {
+  return (await readConversationSnapshotForUser(username, id)).current;
+}
+
+/** Keep the original bytes for a later atomic compare-and-set. */
+export async function readConversationSnapshotForUser(
+  username: string,
+  id: string,
+): Promise<{ current: Record<string, any> | null; raw: string }> {
   const [raw, member] = (await getRedis().eval(
     SNAPSHOT,
     2,
@@ -81,7 +89,7 @@ export async function readConversationForUser(
   const current = raw ? JSON.parse(raw) : null;
   if (member !== 1 || (current?.ownerId && current.ownerId !== username))
     throw new ConversationWriteError('forbidden');
-  return current;
+  return { current, raw };
 }
 
 /**

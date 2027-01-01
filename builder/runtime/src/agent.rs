@@ -2825,7 +2825,10 @@ impl Agent {
         {
             let user = crate::preparation::header(&headers, "x-user-id");
             let token = crate::preparation::header(&headers, "x-daedalus-approval-token");
-            let emit = crate::oauth::Emitter::Chat(events.clone());
+            let emit = crate::oauth::Emitter::Chat(
+                events.clone(),
+                crate::authorization::ApprovalScope::from_headers(&headers, ""),
+            );
             let background = crate::preparation::header(&headers, "x-daedalus-execution-scope")
                 .eq_ignore_ascii_case("autonomy");
             let call = mcp.call(name, arguments, user, token, &emit, background);

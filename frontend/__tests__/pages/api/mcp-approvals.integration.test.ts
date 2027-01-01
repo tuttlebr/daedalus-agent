@@ -29,7 +29,7 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
       redis?.getPublisher().disconnect();
     });
 
-    it.each(['immediate', 'polled', 'expired-job'])(
+    it.each(['immediate', 'polled', 'expired-job', 'legacy'])(
       'delivers %s execution output to the saved conversation without replaying the call',
       async (mode) => {
         const { saveConversationForUser, readConversationForUser } =
@@ -68,6 +68,10 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
           pendingKey,
           JSON.stringify({
             request_id: requestId,
+            ...(mode !== 'legacy' && {
+              conversation_id: conversationId,
+              job_id: jobId,
+            }),
             user_id: 'alice',
             action_type: 'mcp_mutation',
             action: 'Read pods',
@@ -133,14 +137,86 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
           } as any);
         try {
           const first = response();
-          await handler(
-            {
-              method: 'POST',
-              query: { requestId },
-              body: { decision: 'approved', jobId, conversationId },
-            } as any,
-            first,
-          );
+          const otherId = randomUUID();
+          const decision = {
+            method: 'POST',
+            query: { requestId },
+            body: { decision: 'approved', jobId, conversationId },
+          } as any;
+          if (mode === 'immediate') {
+            const saved = (await client.get(pendingKey))!;
+            await client.set(
+              pendingKey,
+              JSON.stringify({ ...JSON.parse(saved), target: 'different' }),
+              'EX',
+              120,
+            );
+            const changed = response();
+            await handler(decision, changed);
+            expect(changed.status).toHaveBeenCalledWith(409);
+            expect(fetchStatus).not.toHaveBeenCalled();
+            await client.set(pendingKey, saved, 'EX', 120);
+
+            // Ownership lost between the initial read and token issuance.
+            const owners = redis.sessionKey(['user', 'alice', 'conversations']);
+            const evaluate = client.eval.bind(client);
+            const race = vi
+              .spyOn(client, 'eval')
+              .mockImplementation(async (...args: any[]) => {
+                if (args[2] === pendingKey)
+                  await client.srem(owners, conversationId);
+                return evaluate(...(args as Parameters<typeof client.eval>));
+              });
+            try {
+              const revoked = response();
+              await handler(decision, revoked);
+              expect(revoked.status).toHaveBeenCalledWith(409);
+              expect(fetchStatus).not.toHaveBeenCalled();
+              expect(await client.exists(pendingKey)).toBe(1);
+            } finally {
+              race.mockRestore();
+              await client.sadd(owners, conversationId);
+            }
+          }
+          // Copying a valid card into a different, owned conversation cannot
+          // change its origin. Nor can the client swap in a different job.
+          if (mode !== 'legacy') {
+            await saveConversationForUser(
+              'alice',
+              otherId,
+              () => ({
+                id: otherId,
+                messages: [
+                  { role: 'assistant', content: marker, metadata: { jobId } },
+                ],
+              }),
+              true,
+            );
+            try {
+              for (const body of [
+                { decision: 'approved', conversationId: otherId },
+                { decision: 'denied', jobId, conversationId: otherId },
+                { decision: 'approved', jobId: otherId, conversationId },
+                { decision: 'approved' },
+              ]) {
+                const refused = response();
+                await handler(
+                  { method: 'POST', query: { requestId }, body } as any,
+                  refused,
+                );
+                expect(refused.status).toHaveBeenCalledWith(409);
+                expect(fetchStatus).not.toHaveBeenCalled();
+                expect(await client.exists(pendingKey)).toBe(1);
+              }
+            } finally {
+              await client.del(redis.sessionKey(['conversation', otherId]));
+              await client.srem(
+                redis.sessionKey(['user', 'alice', 'conversations']),
+                otherId,
+              );
+            }
+          }
+          await handler(decision, first);
           let completed = first;
           if (mode === 'polled') {
             completed = response();
@@ -180,6 +256,25 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
           ).toHaveLength(1);
           expect(fetchStatus).toHaveBeenCalledTimes(mode === 'polled' ? 2 : 1);
           expect(await client.exists(pendingKey)).toBe(0);
+          const headers = vi.mocked(fetchStatus).mock.calls[0][1]!
+            .headers as Record<string, string>;
+          expect(headers['x-conversation-id']).toBe(conversationId);
+          expect(headers['x-daedalus-request-id']).toBe(
+            mode === 'legacy' ? requestId : jobId,
+          );
+          const token = headers['x-daedalus-approval-token'];
+          const issued = JSON.parse(
+            (await client.get(`approval:${safeUser}:${token}`))!,
+          );
+          expect(issued).toMatchObject({
+            request_id: requestId,
+            conversation_id: conversationId,
+            ...(mode !== 'legacy' && { job_id: jobId }),
+          });
+          const replay = response();
+          await handler(decision, replay);
+          expect(replay.status).toHaveBeenCalledWith(409);
+          expect(fetchStatus).toHaveBeenCalledTimes(mode === 'polled' ? 2 : 1);
         } finally {
           // The synthetic backend does not consume the real one-use credential.
           const headers = vi.mocked(fetchStatus).mock.calls[0]?.[1]

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   formatMcpApprovalResult,
+  matchesMcpApproval,
   type GithubContinuation,
   requiresAdditionalMcpConfirmation,
   parseMcpApprovalResult,
@@ -62,7 +63,7 @@ export function McpApprovalCard({
   const statusReadSequence = useRef(0);
   const latestStatusApplied = useRef(0);
   const requiresAdditionalConfirmation =
-    requiresAdditionalMcpConfirmation(approval);
+    details && requiresAdditionalMcpConfirmation(details);
   const invalidateStatusReads = useCallback(() => {
     latestStatusApplied.current = ++statusReadSequence.current;
   }, []);
@@ -100,7 +101,10 @@ export function McpApprovalCard({
     const read = ++statusReadSequence.current;
     try {
       const response = await fetch(
-        `/api/mcp-approvals/${encodeURIComponent(approval.requestId)}`,
+        `/api/mcp-approvals/${encodeURIComponent(approval.requestId)}` +
+          (conversationId
+            ? `?conversationId=${encodeURIComponent(conversationId)}`
+            : ''),
         { credentials: 'include', cache: 'no-store' },
       );
       if (response.status === 404) {
@@ -117,6 +121,19 @@ export function McpApprovalCard({
       // An unfinished newer poll must not starve responses that take longer
       // than the polling interval. Only a newer applied response wins.
       latestStatusApplied.current = read;
+      // Conversation text can supply a marker but cannot describe or
+      // downgrade the action being approved.
+      if (
+        payload.status === 'pending' &&
+        (!payload.approval || !matchesMcpApproval(approval, payload.approval))
+      ) {
+        setDetails(undefined);
+        setState('failed');
+        setError(
+          'This review no longer matches the requested action. Reopen the original chat.',
+        );
+        return;
+      }
       setState(approvalState(payload.status));
       setResult(parseMcpApprovalResult(payload.result));
       setConversationPending(payload.conversationPending === true);
@@ -133,7 +150,7 @@ export function McpApprovalCard({
         throw error;
       }
     }
-  }, [approval.requestId, deliverResult]);
+  }, [approval, conversationId, deliverResult]);
 
   useEffect(() => {
     void readStatus().catch(() => {});
@@ -161,6 +178,7 @@ export function McpApprovalCard({
   }, [readStatus, state, conversationPending]);
 
   const decide = async (decision: 'approved' | 'denied') => {
+    if (!details || !matchesMcpApproval(approval, details)) return;
     if (
       decision === 'approved' &&
       requiresAdditionalConfirmation &&
@@ -230,7 +248,7 @@ export function McpApprovalCard({
               : 'Approval required'}
           </div>
           <div className="mt-1 text-sm text-dark-text-secondary">
-            {approval.summary}
+            {details?.action}
           </div>
           <div className="mt-1 text-xs text-dark-text-muted">
             The exact action and argument hash are locked to this request.
@@ -308,46 +326,48 @@ export function McpApprovalCard({
             </a>
           )}
 
-          {state === 'pending' && (
-            <div className="mt-4">
-              {onContinueGithub &&
-                approval.serverName === 'github_mcp_server' && (
-                  <p className="mb-3 text-sm text-dark-text-secondary">
-                    After this action succeeds, the agent will continue your
-                    request. Each new write needs your approval.
-                  </p>
+          {state === 'pending' &&
+            details &&
+            matchesMcpApproval(approval, details) && (
+              <div className="mt-4">
+                {onContinueGithub &&
+                  details.serverName === 'github_mcp_server' && (
+                    <p className="mb-3 text-sm text-dark-text-secondary">
+                      After this action succeeds, the agent will continue your
+                      request. Each new write needs your approval.
+                    </p>
+                  )}
+                {confirmingHighImpact && (
+                  <div
+                    role="alert"
+                    className="mb-3 flex items-start gap-2 rounded-lg border border-nvidia-yellow/40 bg-nvidia-yellow/10 p-3 text-xs text-dark-text-primary"
+                  >
+                    <IconAlertTriangle
+                      size={16}
+                      className="mt-0.5 flex-shrink-0 text-nvidia-yellow"
+                    />
+                    This is a high-impact operation. Review the server, target,
+                    and redacted arguments, then confirm once more.
+                  </div>
                 )}
-              {confirmingHighImpact && (
-                <div
-                  role="alert"
-                  className="mb-3 flex items-start gap-2 rounded-lg border border-nvidia-yellow/40 bg-nvidia-yellow/10 p-3 text-xs text-dark-text-primary"
-                >
-                  <IconAlertTriangle
-                    size={16}
-                    className="mt-0.5 flex-shrink-0 text-nvidia-yellow"
-                  />
-                  This is a high-impact operation. Review the server, target,
-                  and redacted arguments, then confirm once more.
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void decide('approved')}
+                    className="rounded-lg bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    {confirmingHighImpact ? 'Confirm approval' : 'Approve'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void decide('denied')}
+                    className="rounded-lg border border-separator/70 px-4 py-2 text-sm font-medium text-dark-text-primary hover:bg-fill/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-separator/70"
+                  >
+                    Deny
+                  </button>
                 </div>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void decide('approved')}
-                  className="rounded-lg bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                >
-                  {confirmingHighImpact ? 'Confirm approval' : 'Approve'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void decide('denied')}
-                  className="rounded-lg border border-separator/70 px-4 py-2 text-sm font-medium text-dark-text-primary hover:bg-fill/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-separator/70"
-                >
-                  Deny
-                </button>
               </div>
-            </div>
-          )}
+            )}
         </div>
       </div>
     </div>

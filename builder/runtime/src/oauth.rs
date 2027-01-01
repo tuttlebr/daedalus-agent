@@ -28,15 +28,15 @@ pub const STATE_ERROR: &str = "OAuth state is missing, expired, or already used"
 const NON_INTERACTIVE_WAIT: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub enum Emitter {
-    Chat(Events),
-    Execution(watch::Sender<Value>),
+    Chat(Events, crate::authorization::ApprovalScope),
+    Execution(watch::Sender<Value>, crate::authorization::ApprovalScope),
 }
 impl Emitter {
     pub async fn emit(&self, value: Value) -> Result<()> {
         tracing::info!(event = "oauth_required");
         match self {
-            Self::Chat(events) => events.event("oauth_required", value).await,
-            Self::Execution(sender) => {
+            Self::Chat(events, _) => events.event("oauth_required", value).await,
+            Self::Execution(sender, _) => {
                 sender.send_replace(json!({"status":"oauth_required","auth_url":value["auth_url"],"oauth_state":value["oauth_state"]}));
                 Ok(())
             }

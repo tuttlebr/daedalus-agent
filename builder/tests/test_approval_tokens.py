@@ -106,3 +106,29 @@ def test_pending_mcp_approval_rejects_empty_action_or_reason():
                 tool_name="update_doc",
                 arguments_json='{"documentId":"doc-1","requests":[]}',
             )
+
+
+@pytest.mark.parametrize("key", ["request_id", "conversation_id", "job_id"])
+@pytest.mark.parametrize("value", ["other", "", 1, None])
+@pytest.mark.parametrize("consume", [True, False])
+def test_bound_mcp_token_rejects_mismatched_or_malformed_origin(key, value, consume):
+    from user_interaction.approval_tokens import validate_approval_token
+
+    class Store:
+        def get(self, _):
+            return json.dumps({key: value})
+
+        getdel = get
+
+    ok, reason = validate_approval_token(
+        Store(),
+        user_id="alice",
+        action_type="mcp_mutation",
+        token="token",
+        request_id="intent",
+        conversation_id="thread",
+        job_id="job",
+        consume=consume,
+    )
+    assert not ok
+    assert reason == "approval_token origin mismatch"

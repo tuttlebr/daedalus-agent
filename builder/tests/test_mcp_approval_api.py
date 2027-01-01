@@ -79,7 +79,11 @@ def approval_route(monkeypatch):
 
     def call(body, *, request_id="approval-1", token="credential"):
         request = SimpleNamespace(
-            headers={"x-daedalus-approval-token": token},
+            headers={
+                "x-daedalus-approval-token": token,
+                "x-daedalus-request-id": "job",
+                "x-conversation-id": "conversation",
+            },
             app=SimpleNamespace(
                 state=SimpleNamespace(
                     executions=Executions(),
@@ -118,6 +122,9 @@ def test_approved_execution_route_starts_only_the_exact_validated_call(
     for validation in (check, consume):
         assert validation["user_id"] == "alice"
         assert validation["token"] == "credential"
+        assert validation["request_id"] == "approval-1"
+        assert validation["conversation_id"] == "conversation"
+        assert validation["job_id"] == "job"
         assert (
             validation["arguments_sha256"]
             == hashlib.sha256(b'{"documentId":"doc-1"}').hexdigest()

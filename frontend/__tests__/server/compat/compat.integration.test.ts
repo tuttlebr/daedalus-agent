@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const users = vi.hoisted(() => ({ list: [] as any[] }));
@@ -362,15 +362,20 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
 
       const approvalJob = `${prefix}-approval`;
       const approvalRequest = await submit(approvalJob);
+      const approvalId = randomUUID();
+      const argumentsJson = '{"document_id":"doc-1"}';
+      const argumentsSha256 = createHash('sha256')
+        .update(argumentsJson)
+        .digest('hex');
       const marker = `<!--daedalus-mcp-approval:${Buffer.from(
         JSON.stringify({
           version: 1,
-          requestId: 'compat_approval_123',
+          requestId: approvalId,
           serverName: 'docs',
           toolName: 'update_doc',
           target: 'doc-1',
           summary: 'Update document doc-1',
-          argumentsSha256: 'a'.repeat(64),
+          argumentsSha256,
         }),
       ).toString('base64url')}-->`;
       await finalizeSuccess(approvalJob, approvalRequest, marker, []);
@@ -400,6 +405,51 @@ describe.skipIf(process.env.RUN_REDIS_STREAM_INTEGRATION !== '1')(
           sessionKey(['memory-retention', 'submission', 'v1', approvalJob]),
         ),
       ).toBe(0);
+      // Reopen the promoted chat after the API job expires. Only this
+      // owner's saved gate can turn the pending action into a credential.
+      await client.del(sessionKey(['async-job-request', approvalJob]));
+      const { resolveMcpApprovalDecision } = await import(
+        '@/server/chat/mcpApproval'
+      );
+      const owner = createHash('sha256')
+        .update(alice)
+        .digest('hex')
+        .slice(0, 16);
+      const chat = conversation.id;
+      const pendingKey = `approval-pending:${owner}:${approvalId}`;
+      await client.setex(
+        pendingKey,
+        120,
+        JSON.stringify({
+          user_id: alice,
+          request_id: approvalId,
+          conversation_id: chat,
+          job_id: approvalJob,
+          action_type: 'mcp_mutation',
+          action: 'Update document doc-1',
+          reason: 'Review',
+          target: 'doc-1',
+          server_name: 'docs',
+          tool_name: 'update_doc',
+          canonical_arguments: argumentsJson,
+          arguments_sha256: argumentsSha256,
+          created_at: Math.floor(Date.now() / 1000),
+        }),
+      );
+      const { approvalToken } = await resolveMcpApprovalDecision(
+        approvalId,
+        'approved',
+        alice,
+        { conversationId: chat },
+        client,
+      );
+      const tokenKey = `approval:${owner}:${approvalToken}`;
+      expect(JSON.parse((await client.getdel(tokenKey))!)).toMatchObject({
+        user_id: alice,
+        request_id: approvalId,
+        conversation_id: chat,
+        job_id: approvalJob,
+      });
     });
   },
 );

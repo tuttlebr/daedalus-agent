@@ -16,6 +16,13 @@ const approval = {
   argumentsSha256: 'a'.repeat(64),
 };
 
+function pending(marker = approval) {
+  return json({
+    status: 'pending',
+    approval: { ...marker, action: marker.summary, arguments: {} },
+  });
+}
+
 function json(body: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -37,22 +44,22 @@ describe('McpApprovalCard', () => {
   });
 
   it('shows a GitHub token denial without offering to replay the approval', async () => {
+    const fork = {
+      ...approval,
+      serverName: 'github_mcp_server',
+      toolName: 'fork_repository',
+      target: 'sample/example',
+      summary: 'Fork sample/example',
+    };
     const error = 'GitHub denied the fork (403). Check the configured token.';
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(json({ status: 'pending' }))
+      .mockResolvedValueOnce(pending(fork))
       .mockResolvedValueOnce(json({ status: 'failed', error }, 422));
     vi.stubGlobal('fetch', fetchMock);
     const container = document.createElement('div');
     const root = createRoot(container);
     try {
-      const fork = {
-        ...approval,
-        serverName: 'github_mcp_server',
-        toolName: 'fork_repository',
-        target: 'sample/example',
-        summary: 'Fork sample/example',
-      };
       await act(async () => {
         root.render(<McpApprovalCard approval={fork} jobId="job-1" />);
       });
@@ -70,11 +77,42 @@ describe('McpApprovalCard', () => {
     }
   });
 
+  it.each([
+    undefined,
+    { ...approval, target: 'another target' },
+    { ...approval, serverName: 'k8s_mcp_server' },
+    { ...approval, toolName: 'delete_document' },
+    { ...approval, argumentsSha256: 'b'.repeat(64) },
+  ])(
+    'never offers decisions for a missing or mismatched preview',
+    async (preview) => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(json({ status: 'pending', approval: preview }));
+      vi.stubGlobal('fetch', fetch);
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      try {
+        await act(async () =>
+          root.render(
+            <McpApprovalCard approval={approval} conversationId="chat1" />,
+          ),
+        );
+        expect(fetch.mock.calls[0][0]).toContain('?conversationId=chat1');
+        expect(container.querySelector('button')).toBeNull();
+        expect(container.textContent).not.toContain(approval.summary);
+        expect(container.textContent).toContain('no longer matches');
+      } finally {
+        act(() => root.unmount());
+      }
+    },
+  );
+
   it('recovers when the first status read fails', async () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValue(json({ status: 'pending' }));
+      .mockResolvedValue(pending());
     vi.stubGlobal('fetch', fetchMock);
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -103,7 +141,7 @@ describe('McpApprovalCard', () => {
     const fetchMock = vi.fn(
       () =>
         new Promise((resolve) => {
-          setTimeout(() => resolve(json({ status: 'pending' })), 2000);
+          setTimeout(() => resolve(pending()), 2000);
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -134,13 +172,13 @@ describe('McpApprovalCard', () => {
       const initial = new Promise<any>((resolve, reject) => {
         finish = () =>
           outcome === 'pending'
-            ? resolve(json({ status: 'pending' }))
+            ? resolve(pending())
             : reject(new Error('Old status failed'));
       });
       const fetchMock = vi
         .fn()
         .mockReturnValueOnce(initial)
-        .mockResolvedValueOnce(json({ status: 'pending' }))
+        .mockResolvedValueOnce(pending())
         .mockResolvedValueOnce(json({ status: 'completed' }));
       vi.stubGlobal('fetch', fetchMock);
       const container = document.createElement('div');
@@ -197,8 +235,7 @@ describe('McpApprovalCard', () => {
         result: { content: 'fork-result' },
       };
       const fetchMock = vi.fn();
-      if (mode !== 'reload')
-        fetchMock.mockResolvedValueOnce(json({ status: 'pending' }));
+      if (mode !== 'reload') fetchMock.mockResolvedValueOnce(pending(fork));
       if (mode === 'polled')
         fetchMock.mockResolvedValueOnce(json({ status: 'running' }));
       if (mode === 'delivery-retry')
@@ -260,7 +297,7 @@ describe('McpApprovalCard', () => {
       const fetchMock = vi.fn();
       if (mode === 'reload') fetchMock.mockResolvedValueOnce(completed);
       else {
-        fetchMock.mockResolvedValueOnce(json({ status: 'pending' }));
+        fetchMock.mockResolvedValueOnce(pending(kubernetesApproval));
         if (mode === 'polled')
           fetchMock.mockResolvedValueOnce(json({ status: 'running' }));
         fetchMock.mockResolvedValueOnce(completed);

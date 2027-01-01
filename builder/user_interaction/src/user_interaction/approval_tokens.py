@@ -79,6 +79,8 @@ def create_pending_mcp_approval(
     server_name: str,
     tool_name: str,
     arguments_json: str,
+    conversation_id: str = "",
+    job_id: str = "",
     ttl_seconds: int = DEFAULT_PENDING_APPROVAL_TTL_SECONDS,
 ) -> dict[str, Any]:
     """Persist an exact, non-executable MCP intent for later human approval."""
@@ -113,6 +115,10 @@ def create_pending_mcp_approval(
         "arguments_sha256": arguments_sha256,
         "created_at": int(time.time()),
     }
+    if conversation_id:
+        payload["conversation_id"] = conversation_id
+    if job_id:
+        payload["job_id"] = job_id
     redis_client.setex(
         pending_approval_key(normalized_user, request_id),
         max(1, int(ttl_seconds)),
@@ -226,6 +232,9 @@ def validate_approval_token(
     server_name: str = "",
     tool_name: str = "",
     arguments_sha256: str = "",
+    request_id: str = "",
+    conversation_id: str = "",
+    job_id: str = "",
     normalize_arguments_hash: Callable[[str], str] | None = None,
     consume: bool = True,
 ) -> tuple[bool, str]:
@@ -256,6 +265,18 @@ def validate_approval_token(
         payload = json.loads(raw)
     except json.JSONDecodeError:
         return False, "approval_token payload is invalid"
+
+    if not isinstance(payload, dict):
+        return False, "approval_token payload is invalid"
+    # Older issuers omitted these fields. A present binding is mandatory,
+    # including on the atomic spend after the non-consuming check.
+    for key, origin in (
+        ("request_id", request_id),
+        ("conversation_id", conversation_id),
+        ("job_id", job_id),
+    ):
+        if key in payload and (not origin or payload[key] != origin):
+            return False, "approval_token origin mismatch"
 
     expected = ApprovalRequest(
         user_id=_norm(user_id),

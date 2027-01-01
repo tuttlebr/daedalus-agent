@@ -68,6 +68,12 @@ struct Authority {
     pending: HashMap<String, String>,
 }
 impl Authority {
+    fn authorize_menu(&mut self, tools: &mut Vec<ToolDefinition>) -> Result<()> {
+        if let Some(task) = &self.task {
+            task.scope_tools(tools);
+        }
+        self.add(tools)
+    }
     fn add(&mut self, tools: &[ToolDefinition]) -> Result<()> {
         for tool in tools {
             self.tools
@@ -79,6 +85,7 @@ impl Authority {
     fn admit(&mut self, name: &str, arguments: &Value) -> Result<()> {
         ensure!(
             arguments.is_object()
+                && arguments.get("approval_token").is_none()
                 && self
                     .tools
                     .get(name)
@@ -100,8 +107,9 @@ impl Authority {
         self.calls += 1;
         Ok(())
     }
-    fn complete(&mut self, name: &str, args: &Value, outcome: &ToolOutcome) -> Result<()> {
+    fn complete(&mut self, name: &str, args: &Value, outcome: &mut ToolOutcome) -> Result<()> {
         if outcome.is_error || outcome.terminal {
+            outcome.tools.clear();
             return Ok(());
         }
         if self.task.is_some() {
@@ -114,8 +122,81 @@ impl Authority {
                 self.backups.insert(target);
             }
         }
-        self.add(&outcome.tools)
+        self.authorize_menu(&mut outcome.tools)
     }
+}
+
+// The provider has ambient authority too. Accept only the streaming requests
+// the Agent produces. A worker cannot request a provider-side connector,
+// attach a stored conversation, or ask a provider to fetch a file or URL.
+fn check_model_request(body: &Value, responses: bool) -> Result<()> {
+    let fields = body.as_object().context("model request required")?;
+    let messages = if responses { "input" } else { "messages" };
+    for key in fields.keys() {
+        ensure!(
+            key == messages
+                || matches!(
+                    key.as_str(),
+                    "model"
+                        | "stream"
+                        | "user"
+                        | "store"
+                        | "tools"
+                        | "tool_choice"
+                        | "parallel_tool_calls"
+                        | "temperature"
+                        | "max_tokens"
+                        | "max_output_tokens"
+                        | "stream_options"
+                        | "truncation"
+                        | "instructions"
+                ),
+            "unexpected model request field"
+        );
+    }
+    if let Some(tools) = body.get("tools") {
+        for tool in tools.as_array().context("invalid model tools")? {
+            ensure!(tool["type"] == "function", "provider tool unavailable");
+        }
+    }
+    if let Some(choice) = body.get("tool_choice") {
+        ensure!(
+            matches!(choice.as_str(), Some("auto" | "none" | "required"))
+                || choice["type"] == "function",
+            "invalid model tool choice"
+        );
+    }
+    for item in body[messages].as_array().context("invalid model input")? {
+        ensure!(
+            item.is_object()
+                && (item.get("type").is_none()
+                    || matches!(
+                        item["type"].as_str(),
+                        Some("message" | "function_call" | "function_call_output" | "reasoning")
+                    )),
+            "unexpected model item"
+        );
+        for key in ["content", "output"] {
+            if let Some(parts) = item[key].as_array() {
+                for part in parts {
+                    ensure!(
+                        matches!(
+                            part["type"].as_str(),
+                            Some(
+                                "text"
+                                    | "input_text"
+                                    | "output_text"
+                                    | "reasoning_text"
+                                    | "refusal"
+                            )
+                        ),
+                        "unexpected model content"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Host {
@@ -204,7 +285,7 @@ impl Host {
                     event = "tool_call_started",
                     tool = crate::logging::label(&name)
                 );
-                let result = Agent::tool_response(
+                let mut result = Agent::tool_response(
                     self.http.clone(),
                     self.headers.clone(),
                     format!("{}/runtime/v1/tools/call", self.tools_url),
@@ -223,7 +304,7 @@ impl Host {
                 self.authority
                     .lock()
                     .unwrap()
-                    .complete(&name, &arguments, &result)?;
+                    .complete(&name, &arguments, &mut result)?;
                 serde_json::to_value(result)?
             }
             _ => bail!("unexpected worker operation"),
@@ -237,6 +318,7 @@ impl Host {
             model == self.model.model_name && body["stream"] == true,
             "invalid model request"
         );
+        check_model_request(&body, self.model.api_type == "responses")?;
         let run = &self.events.run_id;
         let user = &self.handle.user;
         let conversation = &self.handle.conversation;
@@ -486,13 +568,7 @@ async fn dispatch_worker(mut agent: Agent, body: Value, endpoint: &str, id: &str
         launch,
     )
     .await?;
-    if let Some(task) = &authority.task {
-        let mut authorized = prepared.tools.clone();
-        task.scope_tools(&mut authorized);
-        authority.add(&authorized)?;
-    } else {
-        authority.add(&prepared.tools)?;
-    }
+    authority.authorize_menu(&mut prepared.tools)?;
     agent.headers.remove("traceparent");
     agent.headers.remove("tracestate");
     if let Some(telemetry) = &p.telemetry {
@@ -780,6 +856,70 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn provider_cannot_supply_connectors_or_load_remote_state() {
+        let request = json!({"input":[{"role":"user","content":[{"type":"input_text","text":"synthetic"}]}],
+            "tools":[{"type":"function","name":"read"}],"tool_choice":"auto"});
+        check_model_request(&request, true).unwrap();
+        check_model_request(
+            &json!({"messages":[{"role":"user","content":"synthetic"}],
+            "tools":[{"type":"function","function":{"name":"read"}}]}),
+            false,
+        )
+        .unwrap();
+        for (key, forbidden) in [
+            ("previous_response_id", json!("resp_old")),
+            ("conversation", json!("other")),
+            ("tools", json!([{"type":"mcp"}])),
+            ("tool_choice", json!({"type":"web_search"})),
+            ("input", json!([{"type":"item_reference","id":"other"}])),
+            (
+                "input",
+                json!([{"content":[{"type":"input_image","image_url":"https://invalid.example/"}]}]),
+            ),
+        ] {
+            let mut changed = request.clone();
+            changed[key] = forbidden;
+            assert!(check_model_request(&changed, true).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn task_menu_is_narrowed_before_launch_and_after_discovery() {
+        let mut auth = Authority {
+            task: Some(Task {
+                id: "run".into(),
+                kind: "automation".into(),
+                max_tool_calls: 5,
+                allowed_tools: vec!["server__read".into()],
+            }),
+            ..Default::default()
+        };
+        let tool = |name: &str| ToolDefinition {
+            name: name.into(),
+            description: String::new(),
+            parameters: json!({"type":"object"}),
+        };
+        let mut initial = vec![tool("server__connect"), tool("run_code")];
+        auth.authorize_menu(&mut initial).unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].name, "server__connect");
+        let mut result = ToolOutcome {
+            tools: vec![tool("server__read"), tool("server__delete")],
+            ..Default::default()
+        };
+        auth.complete("server__connect", &json!({}), &mut result)
+            .unwrap();
+        assert_eq!(result.tools.len(), 1);
+        assert_eq!(result.tools[0].name, "server__read");
+        assert!(!auth.tools.contains_key("server__delete"));
+        assert!(
+            auth.admit("server__read", &json!({"approval_token":"forged"}))
+                .is_err()
+        );
+        auth.admit("server__read", &json!({})).unwrap();
     }
 
     #[test]

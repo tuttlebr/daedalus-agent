@@ -12,6 +12,50 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
 };
 
+/// Trusted origin of an approval. Never read these fields from tool arguments.
+#[derive(Clone, Default)]
+pub struct ApprovalScope {
+    request_id: String,
+    conversation_id: String,
+    job_id: String,
+}
+impl ApprovalScope {
+    pub fn from_headers(headers: &http::HeaderMap, request_id: &str) -> Self {
+        use crate::preparation::header;
+        Self {
+            request_id: request_id.into(),
+            conversation_id: header(headers, "x-conversation-id").into(),
+            job_id: header(headers, "x-daedalus-request-id").into(),
+        }
+    }
+    fn record(&self, intent: &mut Value) {
+        for (key, value) in [
+            ("conversation_id", &self.conversation_id),
+            ("job_id", &self.job_id),
+        ] {
+            if !value.is_empty() {
+                intent[key] = json!(value);
+            }
+        }
+    }
+    pub(crate) fn check(&self, credential: &Value) -> Result<()> {
+        // A legacy credential may predate these bindings. Never treat a malformed
+        // binding as absent, or spend an exact-execution token on a chat turn.
+        for (key, expected) in [
+            ("request_id", &self.request_id),
+            ("conversation_id", &self.conversation_id),
+            ("job_id", &self.job_id),
+        ] {
+            if let Some(stored) = credential.get(key)
+                && (expected.is_empty() || stored.as_str() != Some(expected.as_str()))
+            {
+                bail!("approval credential origin mismatch");
+            }
+        }
+        Ok(())
+    }
+}
+
 pub const MARKER: &str = "<!--daedalus-mcp-approval:";
 pub fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -342,8 +386,10 @@ impl Approvals {
             store: Store::new(&storage)?,
         })
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn validate(
         &self,
+        scope: &ApprovalScope,
         user: &str,
         token: &str,
         server: &str,
@@ -362,6 +408,7 @@ impl Approvals {
             raw.ok_or_else(|| anyhow!("approval credential is missing, expired, or already used"))?;
         let payload: Value = serde_json::from_str(&raw)
             .map_err(|_| anyhow!("approval credential payload is invalid"))?;
+        scope.check(&payload)?;
         let mut actual = payload["arguments_sha256"]
             .as_str()
             .unwrap_or("")
@@ -393,7 +440,14 @@ impl Approvals {
         }
         Ok(payload)
     }
-    async fn pending(&self, user: &str, server: &str, tool: &str, args: &Value) -> Result<String> {
+    async fn pending(
+        &self,
+        scope: &ApprovalScope,
+        user: &str,
+        server: &str,
+        tool: &str,
+        args: &Value,
+    ) -> Result<String> {
         let (canonical, digest) = canonical(args)?;
         let mut identifiers = Vec::new();
         for key in [
@@ -436,7 +490,8 @@ impl Approvals {
             format!("Run {server}.{tool} on {target} ({kib} KiB payload)")
         };
         let request = nonce();
-        let payload = json!({"request_id":request,"user_id":user.trim(),"action_type":"mcp_mutation","action":summary,"reason":"This MCP operation changes external data.","target":target,"server_name":server.trim(),"tool_name":tool.trim(),"canonical_arguments":canonical,"arguments_sha256":digest,"created_at":now() as u64});
+        let mut payload = json!({"request_id":request,"user_id":user.trim(),"action_type":"mcp_mutation","action":summary,"reason":"This MCP operation changes external data.","target":target,"server_name":server.trim(),"tool_name":tool.trim(),"canonical_arguments":canonical,"arguments_sha256":digest,"created_at":now() as u64});
+        scope.record(&mut payload);
         self.store
             .set(
                 &format!("approval-pending:{}:{request}", safe_user(user)),
@@ -456,6 +511,7 @@ impl Approvals {
     #[allow(clippy::too_many_arguments)]
     pub async fn gate(
         &self,
+        scope: &ApprovalScope,
         user: &str,
         token: &str,
         server: &str,
@@ -486,7 +542,7 @@ impl Approvals {
                     false,
                 );
             }
-            return match self.pending(user, server, tool, args).await {
+            return match self.pending(scope, user, server, tool, args).await {
                 Ok(marker) => Gate::Denied(marker, true),
                 Err(_) => Gate::Denied("protected approval creation is unavailable".into(), false),
             };
@@ -495,19 +551,24 @@ impl Approvals {
             Ok((_, d)) => d,
             Err(_) => return Gate::Denied("approval validation is unavailable".into(), false),
         };
-        self.consume(user, token, server, tool, &digest).await
+        self.consume(scope, user, token, server, tool, &digest)
+            .await
     }
     /// Exact-execution requests always consume their credential, including an
     /// operation that is otherwise auto-approved for an agent call.
     pub async fn consume(
         &self,
+        scope: &ApprovalScope,
         user: &str,
         token: &str,
         server: &str,
         tool: &str,
         digest: &str,
     ) -> Gate {
-        match self.validate(user, token, server, tool, digest, true).await {
+        match self
+            .validate(scope, user, token, server, tool, digest, true)
+            .await
+        {
             Ok(_) => Gate::Allowed,
             Err(error) => {
                 let message = error.to_string();

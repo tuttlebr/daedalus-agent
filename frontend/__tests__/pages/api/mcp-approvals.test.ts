@@ -101,7 +101,7 @@ describe('MCP approval rejection', () => {
         {
           method: 'POST',
           query: { requestId: 'approval_request_12345' },
-          body: { decision: 'approved' },
+          body: { decision: 'approved', conversationId: 'chat' },
         } as any,
         res,
       );
@@ -156,7 +156,7 @@ describe('MCP approval rejection', () => {
         {
           method: 'POST',
           query: { requestId: 'approval_request_12345' },
-          body: { decision: 'approved' },
+          body: { decision: 'approved', conversationId: 'chat' },
         } as any,
         res,
       );
@@ -244,13 +244,35 @@ describe('MCP approval rejection', () => {
           {
             method,
             query: { requestId },
-            body: { decision: 'approved' },
+            body: { decision: 'approved', conversationId: 'chat' },
           } as any,
           res,
         );
         expect(res.status).toHaveBeenCalledWith(400);
       }
       expect(jsonGet).not.toHaveBeenCalled();
+      expect(resolveMcpApprovalDecision).not.toHaveBeenCalled();
+      expect(fetchWithTimeout).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' },
+    { 'content-type': 'application/x-www-form-urlencoded' },
+  ])(
+    'rejects cross-origin and form decisions without minting a token',
+    async (headers) => {
+      const res = response();
+      await handler(
+        {
+          method: 'POST',
+          headers,
+          query: { requestId: 'approval_request_12345' },
+          body: { decision: 'approved', conversationId: 'chat' },
+        } as any,
+        res,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
       expect(resolveMcpApprovalDecision).not.toHaveBeenCalled();
       expect(fetchWithTimeout).not.toHaveBeenCalled();
     },
@@ -277,6 +299,8 @@ describe('MCP approval rejection', () => {
     expect(getMcpApprovalPreview).toHaveBeenCalledWith(
       'approval_request_12345',
       'alice',
+      undefined,
+      undefined,
     );
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).not.toHaveBeenCalledWith(
@@ -294,6 +318,7 @@ describe('MCP approval rejection', () => {
       }),
     );
     const bobJob = {
+      jobId: 'job-bob',
       userId: 'bob',
       natBaseUrl: 'http://10.9.9.9:8000',
       natSessionId: 'bob-session',
@@ -315,26 +340,16 @@ describe('MCP approval rejection', () => {
     await approve(bobJob);
 
     expect(jsonGet).toHaveBeenCalledWith('async-job-request:job-bob');
-    expect(vi.mocked(fetchWithTimeout).mock.calls[0][0]).toBe(
-      'http://backend:8000/v1/mcp-approvals/approval_request_12345/execute',
-    );
-    expect(vi.mocked(buildNatRequestHeaders).mock.calls[0]).toEqual([
-      'alice',
-      { 'Content-Type': 'application/json' },
-      'alice',
-      undefined,
-      undefined,
-      'approval_request_12345',
-      'synthetic-token',
-    ]);
+    expect(resolveMcpApprovalDecision).not.toHaveBeenCalled();
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
 
     // The same job owned by the approver supplies its backend and context.
     await approve({ ...bobJob, userId: 'alice' });
 
-    expect(vi.mocked(fetchWithTimeout).mock.calls[1][0]).toBe(
+    expect(vi.mocked(fetchWithTimeout).mock.calls[0][0]).toBe(
       'http://10.9.9.9:8000/v1/mcp-approvals/approval_request_12345/execute',
     );
-    expect(vi.mocked(buildNatRequestHeaders).mock.calls[1][2]).toBe(
+    expect(vi.mocked(buildNatRequestHeaders).mock.calls[0][2]).toBe(
       'bob-session',
     );
   });
@@ -356,7 +371,7 @@ describe('MCP approval rejection', () => {
       {
         method: 'POST',
         query: { requestId: 'approval_request_12345' },
-        body: { decision: 'approved' },
+        body: { decision: 'approved', conversationId: 'chat' },
       } as any,
       response(),
     );
