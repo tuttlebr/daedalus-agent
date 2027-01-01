@@ -10,9 +10,13 @@ The three vendor images pin Alpine's `busybox`, `busybox-binsh` and
 `ssl_client` to 1.37.0-r35. The frontend requires at least that version for
 all three packages. [Alpine advisory for CVE-2026-140044](https://security.alpinelinux.org/vuln/CVE-2026-140044)
 
-All three runtime rebuilds install signed Alpine musl and musl-utils 1.2.6-r3
-to fix [CVE-2026-107891](https://security.alpinelinux.org/vuln/CVE-2026-107891).
-The frontend image also requires at least these patched package versions.
+All three vendor images pin Alpine's `musl` and `musl-utils` to 1.2.6-r5.
+The frontend requires at least that revision. It includes the fix for
+[CVE-2026-107891](https://security.alpinelinux.org/vuln/CVE-2026-107891).
+When Alpine replaces a revision, check `apk policy --no-cache musl musl-utils`
+in the pinned base image. Update both packages together, including the frontend
+minimum and the image tags in Compose, the browser fixture and the inventory.
+
 For CVE-2026-124709, the vendor rebuilds pin Alpine’s libcrypto3 and libssl3
 to 3.5.10-r0. The frontend requires 3.5.9-r2 or later for both libraries.
 [OpenSSL advisory](https://openssl-library.org/news/secadv/20261117.txt)

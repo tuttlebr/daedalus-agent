@@ -182,7 +182,8 @@ def build_derived_image(item, platform):
     docker = shutil.which("docker")
     if docker is None:
         raise FileNotFoundError("Required executable not found: docker")
-    tag = item["image"] + "-scan-" + platform.split("/")[1]
+    # A release tag can already use all 128 characters Docker permits.
+    tag = f"inventory.invalid/daedalus:{item['id']}-scan-{platform.split('/')[1]}"
     print(f"Building derived image {tag} from {item['context']}", flush=True)
     # Tracked build context and image name, resolved executable, no shell.
     subprocess.run(  # nosec B603

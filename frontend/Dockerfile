@@ -7,8 +7,8 @@ RUN apk add --no-cache \
         'busybox-binsh>=1.37.0-r35' \
         'libcrypto3>=3.5.9-r2' \
         'libssl3>=3.5.9-r2' \
-        'musl>=1.2.6-r3' \
-        'musl-utils>=1.2.6-r3' \
+        'musl>=1.2.6-r5' \
+        'musl-utils>=1.2.6-r5' \
         'ssl_client>=1.37.0-r35' \
         'zlib>=1.4-r0' \
         tzdata && \

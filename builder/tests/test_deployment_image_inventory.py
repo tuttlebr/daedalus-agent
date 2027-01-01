@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+MUSL_VERSION = "1.2.6-r5"
 sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location(
     "check_image_inventory", ROOT / "scripts/check_image_inventory.py"
@@ -199,13 +200,19 @@ def test_derived_services_cannot_change_or_omit_the_declared_build(monkeypatch, 
 
 
 def test_derived_scan_uses_an_immutable_id_and_rejects_wrong_architecture(monkeypatch):
-    item = {"image": "fixture:patched", "context": "vendor-images/nginx"}
+    item = {
+        "id": "nginx-compose",
+        "image": "fixture:" + "a" * 128,
+        "context": "vendor-images/nginx",
+    }
     metadata = {"Os": "linux", "Architecture": "arm64", "Id": "sha256:immutable"}
     monkeypatch.setattr(inventory_module.shutil, "which", lambda _: "/fixture/docker")
 
     def build(argv, **kwargs):
         assert kwargs["check"] and kwargs["shell"] is False
         assert argv[argv.index("--platform") + 1] == "linux/arm64"
+        tag = argv[argv.index("--tag") + 1]
+        assert tag == "inventory.invalid/daedalus:nginx-compose-scan-arm64"
 
     monkeypatch.setattr(inventory_module.subprocess, "run", build)
     monkeypatch.setattr(
@@ -270,8 +277,9 @@ def test_helm_nginx_rebuild_keeps_the_upstream_unprivileged_interface():
     assert instructions[1][1] == "root"
     assert instructions[2][1] == (
         "apk add --no-cache 'busybox=1.37.0-r35' 'busybox-binsh=1.37.0-r35' "
-        "'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' 'musl=1.2.6-r3' "
-        "'musl-utils=1.2.6-r3' 'ssl_client=1.37.0-r35' 'zlib=1.4-r0'"
+        "'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' "
+        f"'musl={MUSL_VERSION}' 'musl-utils={MUSL_VERSION}' "
+        "'ssl_client=1.37.0-r35' 'zlib=1.4-r0'"
     )
     # Upstream runs as numeric user 101; the chart pins the same identity.
     values = yaml.safe_load((ROOT / "helm/daedalus/values.yaml").read_text())
@@ -279,6 +287,21 @@ def test_helm_nginx_rebuild_keeps_the_upstream_unprivileged_interface():
     assert values["nginx"]["containerSecurityContext"]["readOnlyRootFilesystem"]
     assert values["nginx"]["containerPort"] == 8080
     assert values["nginx"]["https"]["containerPort"] == 8443
+
+
+def test_compose_images_and_frontend_track_the_helm_nginx_musl_revision():
+    inventory = inventory_module.load_inventory()
+    derived = {item["id"]: item for item in inventory["derived"]}
+    for name, prefix in (("nginx-compose", "-musl-"), ("seaweedfs", "-musl")):
+        image = derived[name]
+        dockerfile = (ROOT / image["context"] / "Dockerfile").read_text()
+        assert f"'musl={MUSL_VERSION}'" in dockerfile
+        assert f"'musl-utils={MUSL_VERSION}'" in dockerfile
+        assert f"{prefix}{MUSL_VERSION}-" in image["image"]
+
+    frontend = (ROOT / "frontend/Dockerfile").read_text()
+    assert f"'musl>={MUSL_VERSION}'" in frontend
+    assert f"'musl-utils>={MUSL_VERSION}'" in frontend
 
 
 def test_every_built_service_flows_through_every_release_path():
