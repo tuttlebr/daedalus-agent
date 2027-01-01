@@ -22,7 +22,7 @@
     "Keep technical depth. No standing vendor, stock or industry roundup. Merge related releases, benchmarks and market stories. Avoid a run of same-company headlines. A short issue is fine.",
     "Use recent mail, Calendar, relevant memory and public evidence together for timely follow-ups. Check confirmed plans even on busy news days. The visible agenda stays today plus three days.",
     "Sports is a scoreboard. Health requires a verified personally applicable alert. Never use either for filler.",
-    "Cluster health is exception-only. No routine fleet survey, mandatory health headline, or healthy-count filler. An explicitly requested check or a current material incident can justify a bounded read and brief; only a consequential verified incident can lead.",
+    "Cluster health is important. Run routine fleet survey, mandatory health headline, and healthy-count. Only a consequential verified incident can lead.",
     "Quiet means the cadence-appropriate signal check found no material story, or a conditional desk had no trigger. It never asserts that an unchecked system is healthy. Mark a due check unavailable when its evidence could not be obtained.",
     "Do not fill every desk with a story. Preserve mechanism and evidence in important reporting; compress or omit low-relevance desks before cutting that substance."
   ],
@@ -240,8 +240,8 @@
     {
       "key": "cluster-infrastructure",
       "label": "Cluster & Infrastructure",
-      "priority": "exception-only",
-      "cadence": "conditional",
+      "priority": "high",
+      "cadence": "daily-signal-check",
       "placement": "inside",
       "topics": [
         "Kubernetes node health, current pod failures, and rollout state across every live namespace",
