@@ -105,6 +105,25 @@ names in a separate read-only trust file. Never put private signing keys in
 the service. [Verification](../connectors/release.py) recomputes the inventory
 and requires a current signed index at startup and during use.
 
+### Verify before stopping a workload
+
+Run the following check with the candidate authority image pinned by digest.
+Mount the release and trusted public keys separately and read-only. This
+step needs no provider credentials, database or network.
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --mount "type=bind,src=$release,dst=/release,readonly" \
+  --mount "type=bind,src=$trust,dst=/trust.json,readonly" \
+  "$authority_image" verify /release --trust /trust.json
+```
+
+On success, compare the returned review digest and binding count with the
+approved candidate. Expect 44 decisions even if the first rollout uses a
+single binding. A failed check leaves the current workloads serving. Verify
+the deployment digests, caller registrations, storage and approved egress
+separately. The command has no deployment or enrollment capability.
+
 ## Provision trusted clients
 
 Run one authority per private database with a dedicated UID and socket
