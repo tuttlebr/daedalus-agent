@@ -12,7 +12,7 @@ description = "Test suite for Daedalus builder packages"
 test = [
     "cachetools>=6.2.1",
     "certifi>=2026.10.19,<2027",
-    "c2pa-python==0.37.10",
+    "c2pa-python==0.39.2",
     "pytest>=9.0.3",
     "pytest-cov>=5",
     "pydantic>=2",
