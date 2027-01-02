@@ -2287,7 +2287,7 @@ def test_daily_summary_contracts_structured_briefing():
             "travel",
             "michigan-region",
         } <= set(desks), path
-        assert desks["cluster-infrastructure"]["cadence"] == "conditional", path
+        assert desks["cluster-infrastructure"]["cadence"] == "daily-signal-check", path
 
 
 def test_source_policy_metadata_is_self_describing():

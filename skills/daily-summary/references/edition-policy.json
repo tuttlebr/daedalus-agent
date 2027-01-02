@@ -251,7 +251,7 @@
         "Synology storage health and the rsync mirror to /volume2/daedalus/datasets/cluster-maintenance/"
       ],
       "rules": [
-        "No routine survey. Check only an explicitly requested scope or a timely material incident signal; omit healthy-count recaps.",
+        "Check cluster health daily. Give a brief headline and the verified healthy count out of the total checked. Identify any gaps in coverage.",
         "Separate present degradation from cumulative events, resolved incidents and source-only changes. Validate current impact before publishing; never reuse a remembered incident as live.",
         "Keep any warranted detail in an optional operations continuation. Unavailable credentials are an evidence gap, not an outage."
       ]

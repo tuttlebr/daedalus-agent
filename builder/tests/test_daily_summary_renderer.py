@@ -948,8 +948,14 @@ def test_rejects_unrelated_health_missing_takeaway_and_unsupported_score():
 
 def test_daily_discovery_covers_interests_without_routine_market_or_health_checks():
     policy = {desk["key"]: desk for desk in _policy()["desks"]}
-    for key in ("technology", "michigan-region", "outdoors-field", "culture-leisure"):
+    for key in (
+        "technology",
+        "michigan-region",
+        "outdoors-field",
+        "culture-leisure",
+        "cluster-infrastructure",
+    ):
         assert policy[key]["cadence"] == "daily-signal-check"
         assert policy[key]["priority"] == "high"
-    for key in ("business", "health", "cluster-infrastructure"):
+    for key in ("business", "health"):
         assert policy[key]["cadence"] == "conditional"
